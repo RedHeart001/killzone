@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KillZone Local — Kill Team 本地 AI 对战与知识库系统 · 项目方案 v3</title>
+<style>
+  :root{
+    --ink:#191a1d;
+    --muted:#5b5d68;
+    --line:#e0e1e7;
+    --line-strong:#c9cad2;
+    --accent:#5b34c9;
+    --accent-soft:#f5f2ff;
+    --warn:#a2560a;
+    --warn-soft:#fff8ec;
+    --ok:#0a6b4d;
+    --ok-soft:#eefaf5;
+    --code-bg:#f6f6f8;
+  }
+  *{ box-sizing:border-box; }
+
+  @page{
+    size:A4;
+    margin:17mm 15mm 16mm 15mm;
+  }
+
+  html{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+
+  body{
+    margin:0;
+    padding:48px 34px 80px;
+    max-width:860px;
+    margin-left:auto; margin-right:auto;
+    background:#fff;
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:10.5pt;
+    line-height:1.75;
+    text-rendering:optimizeLegibility;
+  }
+
+  /* ---------- 封面 ---------- */
+  .cover{ padding-bottom:26px; border-bottom:3px solid var(--ink); margin-bottom:30px; }
+  .kicker{ font-size:8.5pt; letter-spacing:.2em; font-weight:700; color:var(--accent); text-transform:uppercase; }
+  h1{ font-size:21pt; line-height:1.28; margin:12px 0 8px; letter-spacing:-.01em; }
+  .subtitle{ font-size:11pt; color:var(--muted); margin:0 0 20px; }
+  .meta{ width:100%; border-collapse:collapse; font-size:9pt; }
+  .meta td{ border:none; padding:2.5px 0; vertical-align:top; }
+  .meta td.k{ width:86px; color:var(--muted); font-weight:600; }
+
+  /* ---------- 目录 ---------- */
+  .toc{ background:#fafafb; border:1px solid var(--line); border-radius:8px; padding:16px 20px; margin:0 0 34px; }
+  .toc h2{ font-size:10.5pt; margin:0 0 8px; border:none; padding:0; letter-spacing:.04em; }
+  .toc ol{ margin:0; padding-left:20px; font-size:9.5pt; color:#33343c; columns:2; column-gap:28px; }
+  .toc li{ margin:3px 0; break-inside:avoid; }
+
+  /* ---------- 标题层级 ---------- */
+  h2{
+    font-size:14pt; margin:36px 0 12px; padding-bottom:7px;
+    border-bottom:2px solid var(--ink); letter-spacing:-.005em;
+    break-after:avoid; page-break-after:avoid;
+  }
+  h3{ font-size:11.5pt; margin:24px 0 8px; color:#2b2c33; break-after:avoid; page-break-after:avoid; }
+  h4{ font-size:10pt; margin:16px 0 6px; color:var(--muted); break-after:avoid; page-break-after:avoid; }
+  p{ margin:8px 0; }
+  ul,ol{ margin:8px 0; padding-left:22px; }
+  li{ margin:4px 0; }
+
+  /* ---------- 强调块 ---------- */
+  .lead{ font-size:10.5pt; color:#2b2c33; }
+  .note{ background:var(--accent-soft); border-left:3px solid var(--accent); border-radius:0 6px 6px 0; padding:10px 14px; margin:13px 0; }
+  .note p{ margin:0; }
+  .warn{ background:var(--warn-soft); border-left:3px solid var(--warn); border-radius:0 6px 6px 0; padding:10px 14px; margin:13px 0; }
+  .warn p{ margin:0; }
+  .ok{ background:var(--ok-soft); border-left:3px solid var(--ok); border-radius:0 6px 6px 0; padding:10px 14px; margin:13px 0; }
+  .ok p{ margin:0; }
+
+  /* ---------- 代码 ---------- */
+  code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    font-size:9pt; background:var(--code-bg); padding:1px 5px; border-radius:3px;
+  }
+  pre{
+    background:var(--code-bg); border:1px solid var(--line); border-radius:6px;
+    padding:12px 14px; margin:11px 0; overflow-x:auto;
+    break-inside:avoid; page-break-inside:avoid;
+  }
+  pre code{ background:none; padding:0; font-size:8.6pt; line-height:1.62; display:block; }
+
+  /* ---------- 表格 ---------- */
+  table.data{
+    width:100%; border-collapse:collapse; margin:13px 0;
+    font-size:9.3pt; break-inside:auto;
+  }
+  table.data thead{ display:table-header-group; }
+  table.data tr{ break-inside:avoid; page-break-inside:avoid; }
+  table.data th{
+    text-align:left; background:#f1f1f4; font-weight:700;
+    border:1px solid var(--line-strong); padding:7px 9px;
+  }
+  table.data td{ border:1px solid var(--line); padding:7px 9px; vertical-align:top; }
+  table.data td.mono{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:8.4pt; }
+  caption{
+    caption-side:top; text-align:left; font-size:9pt; font-weight:700;
+    color:#2b2c33; padding:0 0 5px; letter-spacing:.02em;
+  }
+
+  /* ---------- 标签 ---------- */
+  .tag{
+    display:inline-block; font-size:7.8pt; font-weight:700; line-height:1.5;
+    padding:0 6px; border-radius:9px; border:1px solid currentColor;
+    vertical-align:1px; white-space:nowrap;
+  }
+  .tag.auto{ color:var(--ok); background:var(--ok-soft); }
+  .tag.manual{ color:var(--warn); background:var(--warn-soft); }
+  .tag.no{ color:#b02a2a; background:#fdf1f1; }
+  .tag.core{ color:var(--accent); background:var(--accent-soft); }
+
+  .divider{ height:1px; background:var(--line); margin:30px 0; border:none; }
+
+  /* ---------- 页脚 ---------- */
+  .foot{
+    margin-top:40px; padding-top:14px; border-top:1px solid var(--line);
+    font-size:8.5pt; color:var(--muted);
+  }
+
+  @media print{
+    body{ padding:0; max-width:none; font-size:10pt; }
+    .no-print{ display:none !important; }
+    h2{ margin-top:26px; }
+    pre{ font-size:8.4pt; }
+    .toc{ background:none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ 封面 ============ -->
+<header class="cover">
+  <div class="kicker">Technical Proposal · v3 Final</div>
+  <h1>KillZone Local<br>Kill Team 本地 AI 对战与知识库系统</h1>
+  <p class="subtitle">只做 Kill Team 的单机数字对战台：规则按官方 PDF 实现，随时能跟 AI 对手打一局，资料状态可自查。</p>
+  <table class="meta">
+    <tr><td class="k">文档版本</td><td>v3.0（整合 v1 调研 / v2 范围收敛 / 知识库模块）</td></tr>
+    <tr><td class="k">日期</td><td>2026-10-15</td></tr>
+    <tr><td class="k">适用范围</td><td>Kill Team 单一规则系统，<strong>不含</strong> Warhammer 40,000 大桌规则</td></tr>
+    <tr><td class="k">形态前提</td><td>单机自托管 · 不联网对战 · 不商业化 · 规则源以官方 PDF 为权威</td></tr>
+    <tr><td class="k">规则版本</td><td>以手上官方 KT PDF 的版本号为准（下文标注 2024.x 为示例基线）</td></tr>
+  </table>
+</header>
+
+<!-- ============ 目录 ============ -->
+<nav class="toc">
+  <h2>目录</h2>
+  <ol>
+    <li>项目定位</li>
+    <li>需求清单</li>
+    <li>系统架构</li>
+    <li>模块详解</li>
+    <li>技术选型</li>
+    <li>里程碑与交付节奏</li>
+    <li>风险与对策</li>
+    <li>IP 与合规边界</li>
+    <li>附录 A：数据文件结构速查</li>
+    <li>附录 B：相对上一版的变更清单</li>
+  </ol>
+</nav>
+
+<!-- ============ 1 ============ -->
+<h2>一、项目定位</h2>
+
+<table class="data">
+  <caption>表 1-1　项目定位</caption>
+  <thead>
+    <tr><th style="width:22%">维度</th><th>内容</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>项目名</td><td>KillZone Local</td></tr>
+    <tr><td>一句话</td><td>只做 Kill Team 的本地数字对战台：规则按官方 PDF 实现，随时能跟 AI 对手打一局，资料库可按需自查是否过期。</td></tr>
+    <tr><td>目标用户</td><td>手上有 Kill Team 模型但约不到对手的玩家；想反复演练同一套阵容的人。</td></tr>
+    <tr><td>核心价值</td><td>规则可复现 · AI 不掷赖 · 完全离线可玩 · 资料状态透明。</td></tr>
+    <tr><td>明确不做</td><td>联网对战、账号与云端同步、40K 大桌规则、收费发布、分发官方美术与规则原文。</td></tr>
+  </tbody>
+</table>
+
+<p class="lead">范围收到这么窄，原因只有一条：<strong>Kill Team 的数据粒度和 AI 需求是自洽的一小块</strong>。每方约十枚模型、交替激活、逐模型状态——这套东西一个人能实现完整；而 40K 的大编队聚合、分遣队点数、上百棋子的渲染优化是另一个量级的工程量，混进来只会让两边都做不干净。</p>
+
+<h3>1.1 三个结构性简化</h3>
+<table class="data">
+  <caption>表 1-2　砍掉 40K 之后的变化</caption>
+  <thead>
+    <tr><th style="width:24%">维度</th><th style="width:38%">40K 大桌</th><th>Kill Team（本项目）</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>模型数量</td><td>上百枚，渲染压力显著</td><td>约十枚，<strong>2D 俯视足够，3D 降为可选项</strong></td></tr>
+    <tr><td>数据粒度</td><td>编队聚合、分数核对</td><td><strong>单模型状态</strong>（APL 余额、ready/expended、order、伤口）</td></tr>
+    <tr><td>激活方式</td><td>整军回合激活</td><td>交替激活，敌方激活时必须完整结算完才轮换</td></tr>
+    <tr><td>AI 的地位</td><td>附加功能</td><td><strong>核心功能</strong>，因此需要一条不可越界的安全边界</td></tr>
+    <tr><td>战场与测距</td><td>44"×60" 以上</td><td>较小棋盘，掩体判定为锥形几何，俯视图更易读</td></tr>
+  </tbody>
+</table>
+
+<h3>1.2 贯穿全案的一条边界</h3>
+<div class="note">
+  <p><strong>引擎管「能不能做」，AI 只管「想做哪个」。</strong>引擎是纯函数状态机：输入当前状态加一个动作，输出新状态并首先验证合法性。AI 拿到的是一份引擎枚举好的合法动作清单，永远只能在里面挑。因此 AI 不可能造出非法状态，整局也能用种子复现。</p>
+</div>
+
+<!-- ============ 2 ============ -->
+<h2>二、需求清单</h2>
+
+<h3>2.1 功能需求</h3>
+<table class="data">
+  <caption>表 2-1　功能需求</caption>
+  <thead>
+    <tr><th style="width:9%">编号</th><th style="width:24%">需求</th><th>说明</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>F1</td><td>军表构筑与点数校验</td><td>从队伍数据组装 kill team，校验人员上限、点数上限、装备约束。</td></tr>
+    <tr><td>F2</td><td>棋盘测距与视线判定</td><td>按英寸测距，处理 Cover line、遮蔽、目标合法性。</td></tr>
+    <tr><td>F3</td><td>交替激活与 APL 管理</td><td>逐模型激活，管理行动点消耗与 ready/expended 状态。</td></tr>
+    <tr><td>F4</td><td>射击与近战结算</td><td>实现官方结算序列：命中、致伤、防御骰、伤害分配。</td></tr>
+    <tr><td>F5</td><td>AI 对手对局</td><td>由 AI 完成一方的全部激活决策。</td></tr>
+    <tr><td>F6</td><td>知识库校验</td><td>手动触发，比对本地资料与上游版本，产出候选差异。</td></tr>
+    <tr><td>F7</td><td>战报与回放</td><td>记录动作序列与随机种子，支持逐步回放。</td></tr>
+  </tbody>
+</table>
+
+<h3>2.2 非功能需求</h3>
+<table class="data">
+  <caption>表 2-2　非功能需求</caption>
+  <thead>
+    <tr><th style="width:9%">编号</th><th style="width:24%">需求</th><th>指标</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>N1</td><td>完全离线可玩</td><td>LLM 不可用时，AI 仍能完整打完一局。</td></tr>
+    <tr><td>N2</td><td>可复现</td><td>同一随机种子 + 同一动作序列 → 同一结果。</td></tr>
+    <tr><td>N3</td><td>决策延迟</td><td>单次 AI 决策 &lt; 500ms（不含 LLM 调用）。</td></tr>
+    <tr><td>N4</td><td>资料可追溯</td><td>每份规则数据带版本戳或提交哈希。</td></tr>
+    <tr><td>N5</td><td>可回滚</td><td>任意一次资料更新都能退回上一快照。</td></tr>
+  </tbody>
+</table>
+
+<h3>2.3 硬约束</h3>
+<div class="warn">
+  <p><strong>官方没有公开的规则 API。</strong>这决定了整套方案的数据策略：规则正文只能来自手上的官方 PDF，结构化数值来自社区规则仓库，而「规则是法律文本、不是数据」这件事必须人工转译。任何指望自动同步官方规则的设计都是空中楼阁。</p>
+</div>
+
+<!-- ============ 3 ============ -->
+<h2>三、系统架构</h2>
+
+<p>分五层，数据单向向下流，控制反向向上。</p>
+
+<pre><code>┌──────────────────────────────────────────────────────────┐
+│  表现层    棋盘界面 · 军表界面 · 校验报告台 · 回放控制台      │
+├──────────────────────────────────────────────────────────┤
+│  智能层    AI 决策（效用评分 / 行为树 / LLM 战术意图）        │
+├──────────────────────────────────────────────────────────┤
+│  引擎层    规则引擎（纯函数状态机）· 几何感知 · 随机数发生器   │
+├──────────────────────────────────────────────────────────┤
+│  知识层    知识库校验台（手动触发）· 快照管理 · 差异候选裁决   │
+├──────────────────────────────────────────────────────────┤
+│  数据层    数据管道（社区仓库解析 + PDF 转译录入）· SQLite     │
+└──────────────────────────────────────────────────────────┘</code></pre>
+
+<p>关键的架构纪律：<strong>引擎层不认识表现层，也不认识智能层。</strong>引擎的输入是「状态 + 动作」，输出是新状态，仅此而已。这样 AI 和人类玩家对引擎来说完全一样，都是「提交一个动作」。</p>
+
+<h3>3.1 一次激活的数据流</h3>
+
+<pre><code>人类玩家 / AI
+      │
+      │ ① 请求合法动作清单
+      ▼
+   规则引擎 ──── 枚举 can_execute() == true 的动作 ────► 动作清单
+      │                                                    │
+      │                                    ② 在其中选择一个动作
+      │                                                    ▼
+      │◄──────────── Action.apply(state, ctx) ──────────────┘
+      │
+      │ ③ 返回新状态（纯函数，不改旧状态）
+      ▼
+   状态提交 ──► ④ 写入回放日志（动作 + 消耗的随机数序号）
+      │
+      ▼
+   棋盘界面重绘 / AI 重新枚举</code></pre>
+
+<div class="ok">
+  <p>第 ③ 步必须是纯函数：动作中途无法完成时，引擎<strong>丢弃新状态、保留旧状态</strong>，行动点自然没扣。这就是 KT「动作无法完成则回滚」那条规则落到代码里的样子。</p>
+</div>
+
+<!-- ============ 4 ============ -->
+<h2>四、模块详解</h2>
+
+<h3>4.1 数据管道</h3>
+
+<p>负责把外部资料变成结构化的本地数据。数据源分三层，权重完全不同。</p>
+
+<table class="data">
+  <caption>表 4-1　三层数据源</caption>
+  <thead>
+    <tr><th style="width:16%">层</th><th style="width:30%">来源</th><th style="width:28%">能拿到什么</th><th>性质</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>权威层</strong><span class="tag core">基准</span></td>
+      <td>手上的官方 Kill Team PDF</td>
+      <td>核心规则、勘误、任务包、队伍规则</td>
+      <td>法律文本，<strong>需人工转译为代码</strong></td>
+    </tr>
+    <tr>
+      <td><strong>建表层</strong></td>
+      <td>社区规则仓库的 Kill Team 目录<br><code>.gst</code> + <code>2021 - {队伍}.cat</code></td>
+      <td>模型属性、武器数值、APL、点数、约束、修饰符</td>
+      <td>结构化 XML，<strong>可自动解析</strong></td>
+    </tr>
+    <tr>
+      <td><strong>速查层</strong></td>
+      <td>社区规则镜像</td>
+      <td>条款速查</td>
+      <td>二手来源，仅用于交叉核对</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="warn">
+  <p><strong>权威层和建表层必须分清。</strong>建表层的 XML 能自动解析出「这个模型 APL 是 2、这把武器伤害是 3」，但它<strong>不含任何裁决逻辑</strong>——拿到它跑不了游戏。射击序列、视线判定、APL 怎么扣，这些全在 PDF 里，只能靠人手一条条译成代码。别指望解析工具自动生成引擎。</p>
+</div>
+
+<h4>数据管道输出</h4>
+<ul>
+  <li><strong>结构化数值</strong>（来自建表层）：干员属性、武器档案、装备、点数、队伍构成约束。</li>
+  <li><strong>规则参数</strong>（人工转译自权威层）：射击结算步骤、Cover line 判定阈值、行动点消耗表、各行动的禁令条件。</li>
+  <li><strong>版本台账</strong>：每一份来源都记一条指纹，供知识库校验台读取。</li>
+</ul>
+
+<h3>4.2 知识库校验台（手动触发）</h3>
+
+<p>这是一个「体检」入口，挂在数据管道之后。你按按钮才跑，<strong>绝不自动更新</strong>。</p>
+
+<h4>第一原则：能自动做的比想象中少</h4>
+<p>官网没有规则 API，机器读不出「官方把哪句话改了」。所以检测天然分两层：<strong>元数据层自动比</strong>，<strong>内容层只能给你「指纹变了」的信号，然后停下等你人工读</strong>。</p>
+
+<h4>四类资料，四种比法</h4>
+<p>它们的「正确」是四种不同的东西，所以不能塞进同一套逻辑。</p>
+
+<table class="data">
+  <caption>表 4-2　检测对象与粒度</caption>
+  <thead>
+    <tr><th style="width:16%">资料类型</th><th style="width:13%">检测粒度</th><th style="width:36%">能自动做什么</th><th>处理方式</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>干员数据卡</td><td>字段级</td>
+      <td>逐字段 diff，能说出「某武器伤害 3→4」</td>
+      <td><span class="tag auto">数值类可勾选采纳</span></td>
+    </tr>
+    <tr>
+      <td>核心规则</td><td>版本级</td>
+      <td>只比版本号、发布日期、页数、条款目录指纹</td>
+      <td><span class="tag manual">只提示，人工核对并改引擎代码</span></td>
+    </tr>
+    <tr>
+      <td>任务包</td><td>版本级</td>
+      <td>版本指纹 + 任务数量台账（共几个任务、各几页）</td>
+      <td><span class="tag manual">提示，人工确认</span></td>
+    </tr>
+    <tr>
+      <td>背景书</td><td>台账级</td>
+      <td>只查书名、版本、是否齐套</td>
+      <td><span class="tag no">不参与规则校验</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p><strong>为什么只做版本级：</strong>核心规则是法律文本，修正是勘误式的——可能一句话改写，也可能整条删除。自动语义比对只会给你满屏假差异。所以只做版本指纹，指纹变了就提示「第 N 页所在条款有变动，请核对」，细读必须你来。</p>
+</div>
+
+<div class="note">
+  <p><strong>背景书为什么不参与规则校验：</strong>它的作用是给 AI 提供叙事上下文，所以校验目标是「引用对得上、版本不串」，不是「数值正确」。别把它跟规则塞进同一张表。</p>
+</div>
+
+<h4>检测流程</h4>
+<pre><code>1. 你点【检测】
+2. 读取本地台账里每类资料锁定的上游指纹
+3. 只向上游取轻量标识（仓库提交哈希、PDF 文件元数据）——不下载全文
+4. 标识不一致 → 才拉新数据
+5. 生成候选差异，落库为 pending
+6. 报告给你，你逐条勾选采纳 / 忽略</code></pre>
+
+<h4>四类差异</h4>
+<table class="data">
+  <caption>表 4-3　差异分类与处理策略</caption>
+  <thead>
+    <tr><th style="width:18%">差异类型</th><th style="width:34%">例子</th><th style="width:16%">自动可采纳</th><th>理由</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>数值变更</td>
+      <td class="mono">operative.butcher.weapon.chainaxe.damage　3 → 4</td>
+      <td><span class="tag auto">是</span></td>
+      <td>改数据不动逻辑</td>
+    </tr>
+    <tr>
+      <td>新增条目</td>
+      <td class="mono">team.legionary.equipment.chaos_talisman　— → 新增</td>
+      <td><span class="tag auto">是</span></td>
+      <td>不影响既有条目</td>
+    </tr>
+    <tr>
+      <td>移除条目</td>
+      <td class="mono">某装备从数据集中消失</td>
+      <td><span class="tag no">否</span></td>
+      <td>可能有军表正在引用它，必须报警人工确认</td>
+    </tr>
+    <tr>
+      <td>规则文本变更</td>
+      <td class="mono">core_rules.p24.text_hash　改变</td>
+      <td><span class="tag no">否</span></td>
+      <td>规则是逻辑，改逻辑必须有人读一遍并改代码</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p><strong>这条线画在哪：</strong>数值是数据，改数据不动逻辑；规则是逻辑，改逻辑必须有人读一遍并改代码。工具能告诉你哪条变了，它没法告诉你这个变化会怎样影响那几百行结算代码。所以自动采纳只对数值类开放。</p>
+</div>
+
+<h4>数据结构</h4>
+<pre><code>-- 每个知识源一行，记录本地与上游的对照状态
+CREATE TABLE knowledge_source (
+  id                TEXT PRIMARY KEY,   -- 'kt_core_rules' / 'bsdata_kt' / 'team_legionary'
+  kind              TEXT NOT NULL,      -- 'datasheet' | 'core_rules' | 'mission_pack' | 'lore'
+  title             TEXT NOT NULL,
+  local_version     TEXT,               -- 本地版本号或提交哈希
+  upstream_version  TEXT,               -- 上次检测到的上游版本
+  local_hash        TEXT,               -- 本地内容指纹
+  upstream_hash     TEXT,               -- 上游标识哈希
+  checked_at        INTEGER,            -- 上次检测时间
+  status            TEXT NOT NULL       -- 'ok' | 'stale' | 'unknown'
+);
+
+-- 检测产出的候选差异，等裁决
+CREATE TABLE diff_candidate (
+  id              TEXT PRIMARY KEY,
+  source_id       TEXT NOT NULL REFERENCES knowledge_source(id),
+  diff_type       TEXT NOT NULL,        -- 'value_change' | 'added' | 'removed' | 'text_change'
+  path            TEXT NOT NULL,        -- 'operative.legionary.butcher.weapon.chainaxe.damage'
+  old_value       TEXT,
+  new_value       TEXT,
+  auto_appliable  INTEGER,              -- 1 = 数值类可勾选采纳；0 = 规则类需人工
+  decision        TEXT,                 -- 'pending' | 'accepted' | 'ignored'
+  detected_at     INTEGER
+);</code></pre>
+
+<h4>报告样例</h4>
+<pre><code>[检测报告] 2026-10-15 01:42
+
+源：社区规则仓库 / killteam  （提交 a1b2c3d → e4f5g6h）
+  3 处差异
+  [数值] operative.legionary.butcher.weapon.chainaxe.damage    3 → 4     [可采纳]
+  [数值] operative.legionary.butcher.points                   20 → 22    [可采纳]
+  [新增] team.legionary.equipment.chaos_talisman               — → 新增  [可采纳]
+
+源：Kill Team 核心规则  （PDF 版本 2024.1 → 2025.3）
+  1 处差异
+  [规则] 第 24 页所在条款内容指纹变化                                     [需人工]
+         → 打开新 PDF 第 24 页核对，确认后手动更新引擎参数</code></pre>
+
+<h4>三条硬约束</h4>
+<div class="warn">
+  <p><strong>① 检测绝不自动写库</strong>，只出候选，写库必须你点确认。<br>
+  <strong>② 每次采纳生成不可变快照</strong>，旧快照保留、随时回退。<br>
+  <strong>③ 全部检测结果都可回滚</strong>，因为上游本身也可能改错。</p>
+</div>
+
+<h3>4.3 规则引擎与状态模型</h3>
+
+<p>引擎是纯函数状态机，不依赖 UI、不依赖 AI，可以单独跑测试。</p>
+
+<h4>状态模型：三套状态分开存</h4>
+<p>这是整个项目的地基，漏一个字段后期就要重构。<strong>关键是把三套状态分开，别合成一个枚举。</strong></p>
+
+<pre><code>interface Operative {
+  id: string;
+  team: string;
+  position: { x: number; y: number };   // 英寸坐标
+  baseRadius: number;                   // 基座半径，几何判定要用
+  woundsCurrent: number;
+  aplBase: number;                      // 数据卡上的 APL，通常 2
+  aplSpent: number;                     // 本次激活已花费
+  actionsUsed: Set&lt;string&gt;;               // 本次激活已执行动作，用于行动限制
+  activationState: "ready" | "expended";
+  order: "engage" | "conceal" | null;   // null = 本 TP 尚未被激活过
+  statuses: Set&lt;string&gt;;                  // 眩晕、灼烧等标记
+}</code></pre>
+
+<div class="note">
+  <p><code>activationState</code> 和 <code>order</code> <strong>必须是两列</strong>。Conceal 的模型被激活后照样变 expended，这两个是正交的。判定「能不能被射」看 order，判定「该不该轮到它」看 activationState。混在一起是后期最痛的重构。</p>
+</div>
+
+<h4>动作协议：所有动作统一成两个方法</h4>
+<p>通用的、专属的、任务的动作，全部实现同一个接口，引擎才不用写一堆分支。</p>
+
+<pre><code>interface Action {
+  readonly cost: number;                                   // AP 消耗
+  canExecute(state: GameState, ctx: Context): boolean;
+  apply(state: GameState, ctx: Context): GameState;        // 返回新状态
+}</code></pre>
+
+<div class="ok">
+  <p><code>apply</code> 返回新状态而非原地修改：动作可能中途无法完成，这时引擎丢弃新状态、保留旧状态，AP 自然没扣。<strong>别写成先扣 AP 再移动。</strong></p>
+</div>
+
+<h4>随机数管理</h4>
+<p>随机数发生器必须<strong>先掷、后结算</strong>，并把「这次结算消耗了第几个随机数」写进回放日志。这是 N2（可复现）唯一的技术手段，也是防止 AI 偷看骰子结果的前提。</p>
+
+<h3>4.4 几何感知</h3>
+
+<p>独立于引擎的一个纯几何模块，只回答三个问题：</p>
+<ul>
+  <li>两枚模型之间多少英寸？</li>
+  <li>目标有没有被遮挡？</li>
+  <li>这次射击的合法目标有哪些？</li>
+</ul>
+
+<p>坐标以<strong>英寸</strong>存储，渲染时才换算像素——规则距离和显示坐标之间只做一次换算，避免精度在两处各算一遍。Kill Team 的掩体判定是锥形几何，所以俯视图反而比 3D 更容易让人看清 Cover line。</p>
+
+<h3>4.5 AI 决策层</h3>
+
+<p>三层结构，从下往上依次兜底。主力的那一层<strong>不花钱、不联网、确定性</strong>。</p>
+
+<table class="data">
+  <caption>表 4-4　AI 三层结构</caption>
+  <thead>
+    <tr><th style="width:20%">层</th><th style="width:42%">职责</th><th>特性</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>效用评分</strong><br><span class="tag core">主力</span></td>
+      <td>对每个合法动作打分：预期伤害、对 objective 的推进、暴露风险、APL 利用效率、CP 保留价值；选最高分</td>
+      <td>确定性、好调试、离线可跑、零成本</td>
+    </tr>
+    <tr>
+      <td><strong>行为树</strong></td>
+      <td>处理「回合开场该干什么」这类软优先级；LLM 超时或输出非法时的回退路径</td>
+      <td>稳定、可读</td>
+    </tr>
+    <tr>
+      <td><strong>LLM 战术意图</strong></td>
+      <td>每个 TP 开场调一次，产出「本 TP 目标 + 权重调整」</td>
+      <td>只输出意图，不裁决规则、不改状态</td>
+    </tr>
+  </tbody>
+</table>
+
+<h4>不完全信息：AI 不能读完整状态</h4>
+<p>Kill Team 是不完全信息游戏——对手这一轮给的是 Engage 还是 Conceal，是藏着的。如果 AI 直接拿到完整状态，它会瞬间知道该往哪打。所以引擎吐给 AI 的是一份<strong>观测</strong>，而不是完整状态。</p>
+
+<pre><code>interface Observation {
+  myOperatives: OperativeView[];                    // 完整状态
+  enemyOperatives: EnemyView[];                     // 位置/伤口可见，order 隐藏
+  enemyOrderBelief: Record&lt;string, OrderDist&gt;;        // 例如 { conceal: 0.7, engage: 0.3 }
+  legalActions: Action[];                           // 引擎枚举，AI 只能从这里选
+  rngSeedCommitted: string;                         // 已提交但未揭示，禁止反推
+}
+
+// 信念更新：对手上一轮在 objective 附近没开枪 → 更可能是 conceal
+declare function updateOrderBelief(obs: Observation, history: TurnHistory): Record&lt;string, OrderDist&gt;;</code></pre>
+
+<div class="warn">
+  <p><strong>还有更隐蔽的一条：AI 不能读骰子结果。</strong>随机数发生器先掷、后结算，AI 评估动作时用的是期望值，不能偷看这次攻击掷出了什么。</p>
+</div>
+
+<h4>AI 的一次激活长什么样</h4>
+<p>一次 AI 激活的产出不是单个动作，而是一串。举个具体例子：一枚 APL 2 的干员，引擎枚举出合法动作后，效用评分给出的序列是「Reposition（往中央 objective 挪 5"）→ Shoot（打那个进了射程的对手）」。第二个动作的选择依赖第一个的结果——移动完之后射程和视线都变了。</p>
+
+<div class="ok">
+  <p>所以 AI 的主循环是<strong>决策、执行、重新枚举、再决策</strong>，直到 AP 耗尽或没有想做的动作。这正是 KT 允许分步决策带来的红利。</p>
+</div>
+
+<h4>LLM 的唯一接触点</h4>
+<p>一次对局里 LLM 只被调用几次——每个 TP 开场一次。它拿到的是「当前 VP 比分、双方可见位置、objective 分布」，吐回一段战术意图加一组权重。</p>
+
+<pre><code>{
+  "intent": "守住中央 objective，狙击手后撤到掩体后",
+  "weights": { "objective": 2.0, "damage": 1.0, "exposure": 1.5, "cp_conserve": 1.2 }
+}</code></pre>
+
+<p>效用评分拿这组权重去乘它原本的分数项。LLM 从头到尾<strong>没碰过具体坐标、没碰过规则、没碰过状态</strong>。它挂了就用默认权重；它输出格式不对就丢弃重试一次，再退回默认。</p>
+
+<div class="ok">
+  <p>整局棋不会因为 LLM 掉线而下不去——这是 N1 的底线，也是这一层的设计目的。</p>
+</div>
+
+<h3>4.6 棋盘界面</h3>
+
+<table class="data">
+  <caption>表 4-5　两种表现形态</caption>
+  <thead>
+    <tr><th style="width:20%">形态</th><th style="width:34%">用途</th><th>理由</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>2D 俯视</strong><span class="tag core">主形态</span></td>
+      <td>Kill Team 全流程对战</td>
+      <td>战场小、模型少；Cover line 这类锥形几何在俯视图上最直观</td>
+    </tr>
+    <tr>
+      <td>3D 棋盘</td><td>可选表现层</td>
+      <td>纯观感增强，不承载任何规则判定；<strong>不是首版必需项</strong></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>两者共用同一份坐标与状态，切换只是换一个渲染器，不动引擎。</p>
+
+<h4>界面必须给到的信息</h4>
+<ul>
+  <li>每枚干员的 APL 余额、ready / expended、order、当前伤口——这是 KT 的决策核心。</li>
+  <li>测距工具：拖一条线显示英寸距离，并用颜色标出是否满足射程与视线。</li>
+  <li>合法动作高亮：移动范围、可选目标、掩体状态。</li>
+  <li>激活序列提示：本 TP 还剩哪几枚没激活。</li>
+</ul>
+
+<h3>4.7 回放与战报</h3>
+
+<p>记录两张东西就够：<strong>动作序列</strong>与<strong>随机种子</strong>。因为引擎是纯函数，重放动作序列能完全复原整局。</p>
+
+<pre><code>interface ReplayLog {
+  seed: string;                 // 初始种子
+  edition: string;              // 规则版本戳，防止跨版本重放错位
+  steps: Array&lt;{
+    actorId: string;
+    action: Action;
+    rngDraws: number;           // 本次结算消耗了几个随机数
+  }&gt;;
+}</code></pre>
+
+<p>战报在此之上做统计：双方伤害输出、objective 控制时长、CP 消耗曲线、每枚干员的存活回合数。</p>
+
+<!-- ============ 5 ============ -->
+<h2>五、技术选型</h2>
+
+<table class="data">
+  <caption>表 5-1　技术选型</caption>
+  <thead>
+    <tr><th style="width:17%">层</th><th style="width:26%">选型</th><th>理由</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>全栈框架</td><td>Next.js（App Router）+ TypeScript</td><td>服务端能力天然把密钥与本地文件访问挡在浏览器外；单仓单语言。</td></tr>
+    <tr><td>规则引擎</td><td>TypeScript 纯函数模块</td><td><strong>与前端共享同一套类型</strong>（GameState / Action / Observation），避免双语言序列化漂移。引擎不依赖 React，可单独跑单测。</td></tr>
+    <tr><td>前端状态</td><td>Zustand</td><td>棋盘更新频繁，不触发整棵组件树重渲。</td></tr>
+    <tr><td>棋盘渲染</td><td>Canvas 2D（主）· React Three Fiber（可选）</td><td>模型少、战场小，2D 已足够；3D 作为纯观感增强后置。</td></tr>
+    <tr><td>坐标系统</td><td>英寸为单位的连续坐标</td><td>规则距离与显示坐标只做一次换算。</td></tr>
+    <tr><td>数据存储</td><td>SQLite（better-sqlite3）</td><td>单机零运维，文件即备份，方便做快照与回滚。</td></tr>
+    <tr><td>服务端接口</td><td>Next.js Route Handlers</td><td>与前端同仓同语言，不用起第二个项目。</td></tr>
+    <tr><td>规则数据</td><td>官方 PDF（权威）+ 社区规则仓库 XML（建表）</td><td>官方无公开 API；数值走结构化文件，逻辑走人工转译。</td></tr>
+    <tr><td>军表互通</td><td>兼容在线军表工具的 JSON 导出</td><td>军表进出都走这一个口，不自己发明格式。</td></tr>
+    <tr><td>知识库校验</td><td>本地台账 + 上游轻量标识比对</td><td>不下载全文也能判断是否过期。</td></tr>
+    <tr><td>LLM 接入</td><td>可插拔提供商列表（协议 / 地址 / 密钥 / 模型）</td><td>主模型失败走备选链，全失败则返回空操作，推演继续。</td></tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p><strong>相对上一版的选型调整：</strong>引擎从 Python 换成 TypeScript。理由是状态、动作、观测这三组类型要被引擎和界面同时消费，双语言会带来持续的类型漂移和序列化成本。若日后想让引擎独立部署到 Python，再通过本地 HTTP 暴露即可，届时只需固化一份接口契约。</p>
+</div>
+
+<h4>模型配置入口</h4>
+<p>设置页分上下两半。上半是提供商列表，每张卡片显示名称、协议、地址、密钥尾号、最后一次连通性测试的结果和时间；点开表单能改地址、换密钥、跑测试。下半是任务指派表，每行两个下拉：主模型、备选链（可拖排序）。</p>
+<ul>
+  <li><strong>密钥单独存表</strong>：存一个密文、一个尾号、一个指纹。指纹用于判断「这次提交的和库里的是不是同一把」，相同就跳过重写。</li>
+  <li><strong>连通性测试按类别回传</strong>，而不是抛一个笼统的「失败」：连得上 / 密钥不对 / 模型名不存在 / 被限流 / 网络不通 / 超时。因为「密钥不对」和「模型名拼错」用户要做的事完全不同。</li>
+</ul>
+
+<!-- ============ 6 ============ -->

@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KillZone Local — Kill Team 本地 AI 对战与知识库系统 · 项目方案 v4</title>
+<style>
+  :root{
+    --ink:#191a1d;
+    --muted:#5b5d68;
+    --line:#e0e1e7;
+    --line-strong:#c9cad2;
+    --accent:#5b34c9;
+    --accent-soft:#f5f2ff;
+    --warn:#a2560a;
+    --warn-soft:#fff8ec;
+    --ok:#0a6b4d;
+    --ok-soft:#eefaf5;
+    --code-bg:#f6f6f8;
+  }
+  *{ box-sizing:border-box; }
+
+  @page{
+    size:A4;
+    margin:17mm 15mm 16mm 15mm;
+  }
+
+  html{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+
+  body{
+    margin:0;
+    padding:48px 34px 80px;
+    max-width:860px;
+    margin-left:auto; margin-right:auto;
+    background:#fff;
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:10.5pt;
+    line-height:1.75;
+    text-rendering:optimizeLegibility;
+  }
+
+  /* ---------- 封面 ---------- */
+  .cover{ padding-bottom:26px; border-bottom:3px solid var(--ink); margin-bottom:30px; }
+  .kicker{ font-size:8.5pt; letter-spacing:.2em; font-weight:700; color:var(--accent); text-transform:uppercase; }
+  h1{ font-size:21pt; line-height:1.28; margin:12px 0 8px; letter-spacing:-.01em; }
+  .subtitle{ font-size:11pt; color:var(--muted); margin:0 0 20px; }
+  .meta{ width:100%; border-collapse:collapse; font-size:9pt; }
+  .meta td{ border:none; padding:2.5px 0; vertical-align:top; }
+  .meta td.k{ width:86px; color:var(--muted); font-weight:600; }
+
+  /* ---------- 目录 ---------- */
+  .toc{ background:#fafafb; border:1px solid var(--line); border-radius:8px; padding:16px 20px; margin:0 0 34px; }
+  .toc h2{ font-size:10.5pt; margin:0 0 8px; border:none; padding:0; letter-spacing:.04em; }
+  .toc ol{ margin:0; padding-left:20px; font-size:9.5pt; color:#33343c; columns:2; column-gap:28px; }
+  .toc li{ margin:3px 0; break-inside:avoid; }
+
+  /* ---------- 标题层级 ---------- */
+  h2{
+    font-size:14pt; margin:36px 0 12px; padding-bottom:7px;
+    border-bottom:2px solid var(--ink); letter-spacing:-.005em;
+    break-after:avoid; page-break-after:avoid;
+  }
+  h3{ font-size:11.5pt; margin:24px 0 8px; color:#2b2c33; break-after:avoid; page-break-after:avoid; }
+  h4{ font-size:10pt; margin:16px 0 6px; color:var(--muted); break-after:avoid; page-break-after:avoid; }
+  p{ margin:8px 0; }
+  ul,ol{ margin:8px 0; padding-left:22px; }
+  li{ margin:4px 0; }
+
+  /* ---------- 强调块 ---------- */
+  .lead{ font-size:10.5pt; color:#2b2c33; }
+  .note{ background:var(--accent-soft); border-left:3px solid var(--accent); border-radius:0 6px 6px 0; padding:10px 14px; margin:13px 0; }
+  .note p{ margin:0; }
+  .warn{ background:var(--warn-soft); border-left:3px solid var(--warn); border-radius:0 6px 6px 0; padding:10px 14px; margin:13px 0; }
+  .warn p{ margin:0; }
+  .ok{ background:var(--ok-soft); border-left:3px solid var(--ok); border-radius:0 6px 6px 0; padding:10px 14px; margin:13px 0; }
+  .ok p{ margin:0; }
+
+  /* ---------- 代码 ---------- */
+  code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    font-size:9pt; background:var(--code-bg); padding:1px 5px; border-radius:3px;
+  }
+  pre{
+    background:var(--code-bg); border:1px solid var(--line); border-radius:6px;
+    padding:12px 14px; margin:11px 0; overflow-x:auto;
+    break-inside:avoid; page-break-inside:avoid;
+  }
+  pre code{ background:none; padding:0; font-size:8.6pt; line-height:1.62; display:block; }
+
+  /* ---------- 表格 ---------- */
+  table.data{
+    width:100%; border-collapse:collapse; margin:13px 0;
+    font-size:9.3pt; break-inside:auto;
+  }
+  table.data thead{ display:table-header-group; }
+  table.data tr{ break-inside:avoid; page-break-inside:avoid; }
+  table.data th{
+    text-align:left; background:#f1f1f4; font-weight:700;
+    border:1px solid var(--line-strong); padding:7px 9px;
+  }
+  table.data td{ border:1px solid var(--line); padding:7px 9px; vertical-align:top; }
+  table.data td.mono{ font-family:ui-monospace,Menlo,Consolas,monospace; font-size:8.4pt; }
+  caption{
+    caption-side:top; text-align:left; font-size:9pt; font-weight:700;
+    color:#2b2c33; padding:0 0 5px; letter-spacing:.02em;
+  }
+
+  /* ---------- 标签 ---------- */
+  .tag{
+    display:inline-block; font-size:7.8pt; font-weight:700; line-height:1.5;
+    padding:0 6px; border-radius:9px; border:1px solid currentColor;
+    vertical-align:1px; white-space:nowrap;
+  }
+  .tag.auto{ color:var(--ok); background:var(--ok-soft); }
+  .tag.manual{ color:var(--warn); background:var(--warn-soft); }
+  .tag.no{ color:#b02a2a; background:#fdf1f1; }
+  .tag.core{ color:var(--accent); background:var(--accent-soft); }
+
+  .divider{ height:1px; background:var(--line); margin:30px 0; border:none; }
+
+  /* ---------- 页脚 ---------- */
+  .foot{
+    margin-top:40px; padding-top:14px; border-top:1px solid var(--line);
+    font-size:8.5pt; color:var(--muted);
+  }
+
+  @media print{
+    body{ padding:0; max-width:none; font-size:10pt; }
+    .no-print{ display:none !important; }
+    h2{ margin-top:26px; }
+    pre{ font-size:8.4pt; }
+    .toc{ background:none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ 封面 ============ -->
+<header class="cover">
+  <div class="kicker">Technical Proposal · v4</div>
+  <h1>KillZone Local<br>Kill Team 本地 AI 对战与知识库系统</h1>
+  <p class="subtitle">只做 Kill Team 的单机数字对战台：规则按官方第 3 版 PDF 实现，随时能跟 AI 对手打一局，资料状态可自查。</p>
+  <table class="meta">
+    <tr><td class="k">文档版本</td><td>v4.0（补全六–八章与附录 A/B；修订规则版本、对局流程、军表口径）</td></tr>
+    <tr><td class="k">日期</td><td>2026-12-01</td></tr>
+    <tr><td class="k">适用范围</td><td>Kill Team 第 3 版规则系统，<strong>不含</strong> Warhammer 40,000 大桌规则，<strong>不覆盖</strong> Kill Team 第 1/2 版</td></tr>
+    <tr><td class="k">形态前提</td><td>单机自托管 · 不联网对战 · 不商业化 · 规则源以官方第 3 版 PDF 为权威</td></tr>
+    <tr><td class="k">规则版本</td><td><strong>Kill Team 第 3 版</strong>（2024 年随 Hivestorm 发售）。规则正文以 Warhammer Community 下载页 / Kill Team App 的当前 PDF 为准；官方按季度更新并有月度 Rules Update，每份本地快照记录所用批次号</td></tr>
+  </table>
+</header>
+
+<!-- ============ 目录 ============ -->
+<nav class="toc">
+  <h2>目录</h2>
+  <ol>
+    <li>项目定位</li>
+    <li>需求清单</li>
+    <li>系统架构</li>
+    <li>模块详解</li>
+    <li>技术选型</li>
+    <li>里程碑与交付节奏</li>
+    <li>风险与对策</li>
+    <li>IP 与合规边界</li>
+    <li>附录 A：数据文件结构速查</li>
+    <li>附录 B：相对上一版的变更清单</li>
+  </ol>
+</nav>
+
+<!-- ============ 1 ============ -->
+<h2>一、项目定位</h2>
+
+<table class="data">
+  <caption>表 1-1　项目定位</caption>
+  <thead>
+    <tr><th style="width:22%">维度</th><th>内容</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>项目名</td><td>KillZone Local</td></tr>
+    <tr><td>一句话</td><td>只做 Kill Team 的本地数字对战台：规则按官方第 3 版 PDF 实现，随时能跟 AI 对手打一局，资料库可按需自查是否过期。</td></tr>
+    <tr><td>规则版本</td><td>Kill Team 第 3 版。第 1/2 版不做、不兼容；旧版数据文件一律拒绝加载（见 N6）。</td></tr>
+    <tr><td>目标用户</td><td>手上有 Kill Team 模型但约不到对手的玩家；想反复演练同一套阵容的人。</td></tr>
+    <tr><td>核心价值</td><td>规则可复现 · AI 不掷赖 · 完全离线可玩 · 资料状态透明。</td></tr>
+    <tr><td>明确不做</td><td>联网对战、账号与云端同步、40K 大桌规则、第 1/2 版规则、收费发布、分发官方美术与规则原文。</td></tr>
+  </tbody>
+</table>
+
+<p class="lead">范围收到这么窄，原因只有一条：<strong>Kill Team 的数据粒度和 AI 需求是自洽的一小块</strong>。每方约十枚模型、交替激活、逐模型状态——这套东西一个人能实现完整；而 40K 的大编队聚合、分遣队点数、上百棋子的渲染优化是另一个量级的工程量，混进来只会让两边都做不干净。</p>
+
+<h3>1.1 三个结构性简化</h3>
+<table class="data">
+  <caption>表 1-2　砍掉 40K 之后的变化</caption>
+  <thead>
+    <tr><th style="width:24%">维度</th><th style="width:38%">40K 大桌</th><th>Kill Team（本项目）</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>模型数量</td><td>上百枚，渲染压力显著</td><td>约十枚，<strong>2D 俯视足够，3D 降为可选项</strong></td></tr>
+    <tr><td>数据粒度</td><td>编队聚合、分数核对</td><td><strong>单模型状态</strong>（APL 余额、激活状态、order、伤口、状态标记——字段名与取值以第 3 版核心规则 PDF 复核后为准）</td></tr>
+    <tr><td>激活方式</td><td>整军回合激活</td><td>交替激活，敌方激活时必须完整结算完才轮换</td></tr>
+    <tr><td>对局流程</td><td>回合制：每回合双方各走完自己的阶段</td><td><strong>部署 → 侦察 → 逐 Turning Point 交替激活 → 终局结算</strong>（见 3.2）</td></tr>
+    <tr><td>AI 的地位</td><td>附加功能</td><td><strong>核心功能</strong>，因此需要一条不可越界的安全边界</td></tr>
+    <tr><td>战场与测距</td><td>44"×60" 以上</td><td>较小棋盘，掩体判定为锥形几何，俯视图更易读</td></tr>
+  </tbody>
+</table>
+
+<div class="warn">
+  <p><strong>本表与 4.3 的状态模型是按第 2 版的心智模型书写的。</strong>第 3 版的 APL 上限、order 种类、激活状态命名、侦察阶段的具体选项都可能不同。它们被列为里程碑 M0 的复核项：对照第 3 版核心规则 PDF 逐项核对，没核完不进 M1。接口形状保留，取值待定。</p>
+</div>
+
+<h3>1.2 贯穿全案的一条边界</h3>
+<div class="note">
+  <p><strong>引擎管「能不能做」，AI 只管「想做哪个」。</strong>引擎是纯函数状态机：输入当前状态加一个动作，输出新状态并首先验证合法性。AI 拿到的是一份引擎枚举好的合法动作清单，永远只能在里面挑。因此 AI 不可能造出非法状态，整局也能用种子复现。</p>
+  <p>部署与侦察阶段同受这条边界约束：AI 拿到的是「可选部署位清单」或「侦察选项清单」，不是自由摆放、自由选择。</p>
+</div>
+
+<!-- ============ 2 ============ -->
+<h2>二、需求清单</h2>
+
+<h3>2.1 功能需求</h3>
+<table class="data">
+  <caption>表 2-1　功能需求</caption>
+  <thead>
+    <tr><th style="width:9%">编号</th><th style="width:24%">需求</th><th>说明</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>F1</td><td>军表构筑与点数校验</td><td>从队伍数据组装 kill team，校验人员上限、点数上限、装备约束；支持 BattleScribe <code>.ros</code>/<code>.rosz</code> 导入导出。</td></tr>
+    <tr><td>F2</td><td>棋盘测距与视线判定</td><td>按英寸测距，处理 Cover line、遮蔽、目标合法性、部署区包含判定。</td></tr>
+    <tr><td>F3</td><td>交替激活与 APL 管理</td><td>在部署与侦察阶段之后，逐 Turning Point 逐模型激活，管理行动点消耗与激活状态。</td></tr>
+    <tr><td><strong>F8</strong></td><td><strong>任务与计分</strong></td><td>载入任务包（主要/次要 objective、部署区多边形、胜利条件）；按 Turning Point 结算 VP；管理指挥点 CP 的生成与消耗（重掷、战略诡计、任务动作）。</td></tr>
+    <tr><td>F4</td><td>射击与近战结算</td><td>实现官方结算序列：命中、致伤、防御骰、伤害分配。</td></tr>
+    <tr><td>F5</td><td>AI 对手对局</td><td>由 AI 完成一方的全部决策：部署位选择、侦察选择、每个 Turning Point 内的全部激活。</td></tr>
+    <tr><td>F6</td><td>知识库校验 <span class="tag manual">手动触发 · 不在对局路径上</span></td><td>手动触发，比对本地资料与上游版本，产出候选差异。它是唯一不在对局主路径上的需求，优先级与 F1–F5/F7 不同（见第六章）。</td></tr>
+    <tr><td>F7</td><td>战报与回放</td><td>记录动作序列（含部署、侦察阶段的动作）与随机种子，支持逐步回放。</td></tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p>F8 插在 F3 之后而编号不重排，是为了与 v3 的 F1–F7 逐条对照；附录 B 记录了这一新增。</p>
+</div>
+
+<h3>2.2 非功能需求</h3>
+<table class="data">
+  <caption>表 2-2　非功能需求</caption>
+  <thead>
+    <tr><th style="width:9%">编号</th><th style="width:24%">需求</th><th>指标</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>N1</td><td>完全离线可玩</td><td>LLM 不可用时，AI 仍能完整打完一局。</td></tr>
+    <tr><td>N2</td><td>可复现</td><td>同一随机种子 + 同一动作序列 + 同一 LLM 权重记录 → 同一结果；含 CP 消耗与 VP 结算。</td></tr>
+    <tr><td>N3</td><td>决策延迟</td><td>两级：<strong>单个动作的选择</strong> &lt; 500ms；<strong>整次激活</strong>（含「执行 → 重新枚举 → 再决策」的循环）&lt; 1.5s。均不含 LLM 调用。</td></tr>
+    <tr><td>N4</td><td>资料可追溯</td><td>每份规则数据带版本戳或提交哈希。</td></tr>
+    <tr><td>N5</td><td>可回滚</td><td>任意一次资料更新都能退回上一快照。</td></tr>
+    <tr><td>N6</td><td>版本钉死</td><td>规则数据、军表、回放日志均带 <code>edition</code>（第 3 版 + 官方更新批次号）；跨版本一律拒绝加载或重放，并给出明确提示，不尝试兼容。</td></tr>
+  </tbody>
+</table>
+
+<h3>2.3 硬约束</h3>
+<div class="warn">
+  <p><strong>官方没有公开的规则 API。</strong>第 3 版的规则已经改为线上优先、免费分发——Warhammer Community 下载页和 Kill Team App 都能拿到全部 PDF——但那仍然是 PDF，不是接口。它决定了整套方案的数据策略：规则正文只能来自官方 PDF，结构化数值来自社区规则仓库，而「规则是法律文本、不是数据」这件事必须人工转译。任何指望自动同步官方规则的设计都是空中楼阁。</p>
+  <p>还有一层：官方按<strong>季度</strong>更新并有<strong>月度</strong> Rules Update，「随时会变」本身就是硬约束的一部分。这也是知识库校验台存在的理由（见 4.2）。</p>
+</div>
+
+<!-- ============ 3 ============ -->
+<h2>三、系统架构</h2>
+
+<p>分五层，数据单向向下流，控制反向向上。</p>
+
+<pre><code>┌──────────────────────────────────────────────────────────┐
+│  表现层    棋盘界面 · 军表界面 · 校验报告台 · 回放控制台      │
+├──────────────────────────────────────────────────────────┤
+│  智能层    AI 决策（效用评分 / 行为树 / LLM 战术意图）        │
+├──────────────────────────────────────────────────────────┤
+│  引擎层    规则引擎（纯函数状态机）· 几何感知 · 随机数发生器   │
+├──────────────────────────────────────────────────────────┤
+│  知识层    知识库校验台（手动触发）· 快照管理 · 差异候选裁决   │
+├──────────────────────────────────────────────────────────┤
+│  数据层    数据管道（BattleScribe 军表导入 + 社区数据解析     │
+│            + PDF 转译录入）· SQLite                          │
+└──────────────────────────────────────────────────────────┘</code></pre>
+
+<p>关键的架构纪律：<strong>引擎层不认识表现层，也不认识智能层。</strong>引擎的输入是「状态 + 动作」，输出是新状态，仅此而已。这样 AI 和人类玩家对引擎来说完全一样，都是「提交一个动作」。</p>
+
+<h3>3.1 一次激活的数据流</h3>
+
+<pre><code>人类玩家 / AI
+      │
+      │ ① 请求合法动作清单
+      ▼
+   规则引擎 ──── 枚举 can_execute() == true 的动作 ────► 动作清单
+      │                                                    │
+      │                                    ② 在其中选择一个动作
+      │                                                    ▼
+      │◄──────────── Action.apply(state, ctx) ──────────────┘
+      │
+      │ ③ 返回新状态（纯函数，不改旧状态）
+      ▼
+   状态提交 ──► ④ 写入回放日志（动作 + 消耗的随机数序号）
+      │
+      ▼
+   棋盘界面重绘 / AI 重新枚举</code></pre>
+
+<div class="ok">
+  <p>第 ③ 步必须是纯函数：动作中途无法完成时，引擎<strong>丢弃新状态、保留旧状态</strong>，行动点自然没扣。这就是 KT「动作无法完成则回滚」那条规则落到代码里的样子。</p>
+</div>
+
+<h3>3.2 一局对局的阶段流</h3>
+
+<p>先定义一个全文反复出现却一直没说清的词：<strong>Turning Point（TP，转折点）</strong>是 Kill Team 的回合单位。一个 TP 内，双方交替激活各自尚未激活的模型，直到全部激活或放弃；TP 结束时结算 VP 与 CP。一局有几个 TP 由任务包决定。</p>
+
+<p>v3 从「激活」直接开始，漏掉了前面的两个阶段。引擎需要建模的完整阶段骨架如下：</p>
+
+<pre><code>setup ──► deploy ──► scout ──► turning_point ×N ──► game_end
+
+阶段           谁能提交什么                      引擎吐给 AI 的观测
+──────────────────────────────────────────────────────────────────────
+setup          载入任务包、双方军表、随机种子     （无 AI 决策）
+deploy         每枚模型选一个合法部署位          我方可选部署位清单 + 敌方已部署位置
+scout          先后手选择 / 侦察移动             侦察选项清单 + 敌方可见位置
+turning_point  逐模型激活：动作 × APL，TP 末结算 Observation（见 4.5）
+game_end       终局 VP 结算                     （无 AI 决策）</code></pre>
+
+<div class="note">
+  <p>以上是<strong>工程视角</strong>的阶段骨架，不是规则原文。每个阶段内部的子阶段顺序、谁先谁后、每阶段的禁令条件，以第 3 版核心规则 PDF 为准，由里程碑 M0 的规则笔记固化。引擎只承诺：<strong>每个阶段都是一个 <code>phase</code> 取值，所有动作——部署、侦察、任务、通用、专属——实现同一个 <code>Action</code> 接口</strong>，阶段差异只体现在 <code>canExecute</code> 里。</p>
+</div>
+
+<div class="ok">
+  <p>这样做的好处是 AI 层不需要知道「现在是什么阶段」：它永远只做一件事——从引擎给的清单里挑一个。部署阶段的清单是部署位，TP 内的清单是动作，对它来说形状一样。</p>
+</div>
+
+<!-- ============ 4 ============ -->
+<h2>四、模块详解</h2>
+
+<h3>4.1 数据管道</h3>
+
+<p>负责把外部资料变成结构化的本地数据。数据源分四层，权重完全不同。</p>
+
+<table class="data">
+  <caption>表 4-1　四层数据源</caption>
+  <thead>
+    <tr><th style="width:14%">层</th><th style="width:30%">来源</th><th style="width:28%">能拿到什么</th><th>性质</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>权威层</strong><span class="tag core">基准</span></td>
+      <td>官方第 3 版核心规则 PDF、任务包、队伍规则（Warhammer Community 下载页 / Kill Team App，免费）</td>
+      <td>核心规则、勘误与更新、任务包、队伍规则</td>
+      <td>法律文本，<strong>需人工转译为代码</strong>；季度 + 月度更新</td>
+    </tr>
+    <tr>
+      <td><strong>建表层</strong></td>
+      <td>社区 BattleScribe 数据仓库（第 3 版，<strong>仓库名待确认</strong>，见风险 R2）<br><code>.gst</code> + <code>.cat</code></td>
+      <td>模型属性、武器数值、APL、点数、约束、修饰符</td>
+      <td>结构化 XML，<strong>可自动解析</strong>；仓库不确定时允许为空</td>
+    </tr>
+    <tr>
+      <td><strong>输入层</strong></td>
+      <td>用户自己的 BattleScribe 军表<br><code>.ros</code> / <code>.rosz</code></td>
+      <td>这一军的具体编成、装备、点数</td>
+      <td>结构化 XML，<strong>可自动解析</strong>，但必须与建表层交叉校验</td>
+    </tr>
+    <tr>
+      <td><strong>速查层</strong></td>
+      <td>社区规则镜像</td>
+      <td>条款速查</td>
+      <td>二手来源，仅用于交叉核对</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="warn">
+  <p><strong>权威层和建表层必须分清。</strong>建表层的 XML 能自动解析出「这个模型 APL 是 2、这把武器伤害是 3」，但它<strong>不含任何裁决逻辑</strong>——拿到它跑不了游戏。射击序列、视线判定、APL 怎么扣，这些全在 PDF 里，只能靠人手一条条译成代码。别指望解析工具自动生成引擎。</p>
+</div>
+
+<h4>数据管道输出</h4>
+<ul>
+  <li><strong>结构化数值</strong>（来自建表层）：干员属性、武器档案、装备、点数、队伍构成约束。</li>
+  <li><strong>规则参数</strong>（人工转译自权威层）：射击结算步骤、Cover line 判定阈值、行动点消耗表、各行动的禁令条件。</li>
+  <li><strong>任务包数据</strong>（人工转译自权威层）：objective 定义、部署区多边形、VP 计分时点、CP 生成与消耗项清单。</li>
+  <li><strong>版本台账</strong>：每一份来源都记一条指纹与批次号，供知识库校验台读取。</li>
+</ul>
+
+<h3>4.2 知识库校验台（手动触发）</h3>
+
+<p>这是一个「体检」入口，挂在数据管道之后。你按按钮才跑，<strong>绝不自动更新</strong>。</p>
+
+<h4>第一原则：能自动做的比想象中少</h4>
+<p>官方没有规则 API，下载页是给人看的，不是给程序读的；机器读不出「官方把哪句话改了」。所以检测天然分两层：<strong>元数据层自动比</strong>，<strong>内容层只能给你「指纹变了」的信号，然后停下等你人工读</strong>。</p>
+
+<h4>五类资料，五种比法</h4>
+<p>它们的「正确」是五种不同的东西，所以不能塞进同一套逻辑。</p>
+
+<table class="data">
+  <caption>表 4-2　检测对象与粒度</caption>
+  <thead>
+    <tr><th style="width:16%">资料类型</th><th style="width:13%">检测粒度</th><th style="width:36%">能自动做什么</th><th>处理方式</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>干员数据卡</td><td>字段级</td>
+      <td>逐字段 diff，能说出「某武器伤害 3→4」</td>
+      <td><span class="tag auto">数值类可勾选采纳</span></td>
+    </tr>
+    <tr>
+      <td>已保存军表<br><code>.ros</code></td><td>字段级</td>
+      <td>上游队伍数据变更时，逐份检查已保存军表引用的条目是否还在、数值是否变了</td>
+      <td><span class="tag manual">标记失效，人工确认后重建</span></td>
+    </tr>
+    <tr>
+      <td>核心规则</td><td>版本级</td>
+      <td>只比版本号、批次号、发布日期、页数、条款目录指纹</td>
+      <td><span class="tag manual">只提示，人工核对并改引擎代码</span></td>
+    </tr>
+    <tr>
+      <td>任务包</td><td>版本级</td>
+      <td>版本指纹 + 任务数量台账（共几个任务、各几页）</td>
+      <td><span class="tag manual">提示，人工确认</span></td>
+    </tr>
+    <tr>
+      <td>背景书</td><td>台账级</td>
+      <td>只查书名、版本、是否齐套</td>
+      <td><span class="tag no">不参与规则校验</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p><strong>为什么只做版本级：</strong>核心规则是法律文本，修正是勘误式的——可能一句话改写，也可能整条删除。自动语义比对只会给你满屏假差异。所以只做版本指纹，指纹变了就提示「第 N 页所在条款有变动，请核对」，细读必须你来。</p>
+</div>
+
+<div class="note">
+  <p><strong>背景书为什么不参与规则校验：</strong>它的作用是给 AI 提供叙事上下文，所以校验目标是「引用对得上、版本不串」，不是「数值正确」。别把它跟规则塞进同一张表。</p>
+</div>
+
+<div class="note">
+  <p><strong>军表为什么单列一类：</strong>军表引用的是建表层的条目。上游改了一个装备的数值或删了一个条目，已保存的军表就会悄悄失效——对局时才发现「这个装备不存在」是最糟的时点。所以上游建表层一变，就把所有引用它的军表标成 <code>stale</code>，由你决定重建还是忽略。</p>
+</div>
+
+<h4>检测流程</h4>
+<pre><code>1. 你点【检测】
+2. 读取本地台账里每类资料锁定的上游指纹与渠道
+3. 只向上游取轻量标识——按渠道分别取，不下载全文：
+     社区仓库      → 最新提交哈希
+     本地 PDF      → 版本号 + 页数 + 文件哈希
+     官方下载页/App → 更新条目的标题 / 日期 / 批次号
+4. 标识不一致 → 才拉新数据
+4b. 官方下载页出现新条目 → 只提示，不自动下载
+5. 生成候选差异，落库为 pending；被引用的已保存军表标 stale
+6. 报告给你，你逐条勾选采纳 / 忽略</code></pre>
+
+<h4>四类差异</h4>
+<table class="data">
+  <caption>表 4-3　差异分类与处理策略</caption>
+  <thead>
+    <tr><th style="width:18%">差异类型</th><th style="width:34%">例子</th><th style="width:16%">自动可采纳</th><th>理由</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>数值变更</td>
+      <td class="mono">operative.butcher.weapon.chainaxe.damage　3 → 4</td>
+      <td><span class="tag auto">是</span></td>
+      <td>改数据不动逻辑</td>
+    </tr>
+    <tr>
+      <td>新增条目</td>
+      <td class="mono">team.legionary.equipment.chaos_talisman　— → 新增</td>
+      <td><span class="tag auto">是</span></td>
+      <td>不影响既有条目</td>
+    </tr>
+    <tr>
+      <td>移除条目</td>
+      <td class="mono">某装备从数据集中消失</td>
+      <td><span class="tag no">否</span></td>
+      <td>可能有军表正在引用它，必须报警人工确认</td>
+    </tr>
+    <tr>
+      <td>规则文本变更</td>
+      <td class="mono">core_rules.p24.text_hash　改变</td>
+      <td><span class="tag no">否</span></td>
+      <td>规则是逻辑，改逻辑必须有人读一遍并改代码</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p><strong>这条线画在哪：</strong>数值是数据，改数据不动逻辑；规则是逻辑，改逻辑必须有人读一遍并改代码。工具能告诉你哪条变了，它没法告诉你这个变化会怎样影响那几百行结算代码。所以自动采纳只对数值类开放。</p>
+</div>
+
+<h4>数据结构</h4>
+<pre><code>-- 每个知识源一行，记录本地与上游的对照状态
+CREATE TABLE knowledge_source (
+  id                TEXT PRIMARY KEY,   -- 'kt_core_rules' / 'bsdata_kt' / 'team_legionary' / 'roster_xxx'
+  kind              TEXT NOT NULL,      -- 'datasheet'|'core_rules'|'mission_pack'|'lore'|'roster'
+  channel           TEXT NOT NULL,      -- 'official_download'|'community_repo'|'local_pdf'|'app'
+  title             TEXT NOT NULL,
+  local_path        TEXT,               -- 本地文件或目录，台账要能回到实际文件
+  local_version     TEXT,               -- 本地版本号 / 提交哈希 / 官方批次号
+  upstream_version  TEXT,               -- 上次检测到的上游版本
+  local_hash        TEXT,               -- 本地内容指纹
+  upstream_hash     TEXT,               -- 上游标识哈希
+  checked_at        INTEGER,            -- 上次检测时间
+  status            TEXT NOT NULL       -- 'ok' | 'stale' | 'unknown'
+);
+
+-- 检测产出的候选差异，等裁决
+CREATE TABLE diff_candidate (
+  id              TEXT PRIMARY KEY,
+  source_id       TEXT NOT NULL REFERENCES knowledge_source(id),
+  diff_type       TEXT NOT NULL,        -- 'value_change' | 'added' | 'removed' | 'text_change' | 'roster_stale'
+  path            TEXT NOT NULL,        -- 'operative.legionary.butcher.weapon.chainaxe.damage'
+  old_value       TEXT,
+  new_value       TEXT,
+  auto_appliable  INTEGER,              -- 1 = 数值类可勾选采纳；0 = 规则类 / 军表类需人工
+  decision        TEXT,                 -- 'pending' | 'accepted' | 'ignored'
+  detected_at     INTEGER
+);</code></pre>
+
+<h4>报告样例</h4>
+<pre><code>[检测报告] 2026-12-01 10:12
+
+源：社区规则仓库 / killteam 第 3 版（仓库名待确认）（提交 a1b2c3d → e4f5g6h）
+  3 处差异
+  [数值] operative.legionary.butcher.weapon.chainaxe.damage    3 → 4     [可采纳]
+  [数值] operative.legionary.butcher.points                   20 → 22    [可采纳]
+  [新增] team.legionary.equipment.chaos_talisman               — → 新增  [可采纳]
+
+源：Kill Team 核心规则（渠道：official_download）（批次 2026-10 → 2026-11 Monthly Rules Update）
+  1 处差异
+  [规则] 官方下载页新增「Monthly Rules Update」条目                     [需人工]
+         → 打开新 PDF 核对变更页，确认后手动更新引擎参数
+
+源：已保存军表（渠道：local_pdf，kind: roster）
+  1 处差异
+  [军表] 「Legionaries 2000pts」引用的装备条目已被上游修改            [需人工]
+         → 重新从 .ros 导入并核对点数，或标记忽略</code></pre>
+
+<h4>三条硬约束</h4>
+<div class="warn">
+  <p><strong>① 检测绝不自动写库</strong>，只出候选，写库必须你点确认。<br>
+  <strong>② 每次采纳生成不可变快照</strong>，旧快照保留、随时回退。<br>
+  <strong>③ 全部检测结果都可回滚</strong>，因为上游本身也可能改错。</p>
+  <p>官方月度更新同样可能只改一句话，<strong>「只做版本指纹、细读交给人」这条纪律对官方渠道一样适用</strong>，不因为它是官方就放开自动采纳。</p>
+</div>
+
+<h3>4.3 规则引擎与状态模型</h3>
+
+<p>引擎是纯函数状态机，不依赖 UI、不依赖 AI，可以单独跑测试。</p>
+
+<div class="warn">
+  <p><strong>先说清楚来源：</strong>下面 <code>Operative</code> 里的 <code>aplBase</code> / <code>activationState</code> / <code>order</code> 取值，是按 Kill Team 第 2 版的心智模型写的。第 3 版的 APL 上限、order 种类、激活状态命名、状态标记集合，<strong>必须对照第 3 版核心规则 PDF 逐项复核</strong>（里程碑 M0）。接口形状保留，取值待定——复核之后改的是枚举值和注释，不是结构。</p>
+</div>
+
+<h4>状态模型：三套状态分开存</h4>
+<p>这是整个项目的地基，漏一个字段后期就要重构。<strong>关键是把三套状态分开，别合成一个枚举。</strong></p>
+
+<pre><code>interface Operative {
+  id: string;
+  team: TeamId;
+  position: { x: number; y: number };   // 英寸坐标
+  baseRadius: number;                   // 基座半径，几何判定要用
+  woundsCurrent: number;
+  aplBase: number;                      // 数据卡上的 APL（取值待第 3 版复核）
+  aplSpent: number;                     // 本次激活已花费
+  actionsUsed: Set&lt;string&gt;;               // 本次激活已执行动作，用于行动限制
+  activationState: "ready" | "expended"; // 命名待第 3 版复核
+  order: "engage" | "conceal" | null;   // null = 本 TP 尚未被分配；取值待第 3 版复核
+  statuses: Set&lt;string&gt;;                  // 眩晕、灼烧等标记，集合待第 3 版复核
+}</code></pre>
+
+<div class="note">
+  <p><code>activationState</code> 和 <code>order</code> <strong>必须是两列</strong>。Conceal 的模型被激活后照样变 expended，这两个是正交的。判定「能不能被射」看 order，判定「该不该轮到它」看 activationState。混在一起是后期最痛的重构。</p>
+</div>
+
+<h4>对局状态：v3 缺了最核心的那个类型</h4>
+<p>v3 的 <code>Action</code> 接口里反复引用 <code>GameState</code>，却从未定义它。加了任务与 CP 之后它更不能缺——以下是 v4 补上的定义。</p>
+
+<pre><code>interface GameState {
+  edition: string;                          // 规则版本戳：第 3 版 + 官方更新批次号
+  phase: "setup" | "deploy" | "scout" | "turning_point" | "game_end";
+  tp: number;                               // 当前 Turning Point 序号；setup 阶段为 0
+  operatives: Operative[];
+  objectives: ObjectiveState[];             // 来自任务包
+  vp: Record&lt;TeamId, number&gt;;               // 双方当前 VP
+  cp: Record&lt;TeamId, number&gt;;               // 双方当前 CP
+  cpLedger: CpEvent[];                      // CP 流水，战报出曲线用
+  rng: RngState;                            // 随机数发生器状态（含已提交未揭示的种子）
+}
+
+interface ObjectiveState {
+  id: string;
+  kind: "primary" | "secondary";
+  zone: Point[];                            // 多边形，英寸坐标，来自任务包
+  controller: TeamId | null;                // 当前控制方
+  controlledTps: Record&lt;TeamId, number&gt;;    // 累计被各方控制的 TP 数，战报用
+}
+
+interface CpEvent {
+  tp: number;
+  team: TeamId;
+  delta: number;
+  reason: "tp_gain" | "objective" | "reroll" | "stratagem" | "mission_action";
+  //                                        ↑ 示例取值，以第 3 版 PDF 的 CP 收支条款为准
+}</code></pre>
+
+<div class="ok">
+  <p>VP 和 CP 都是<strong>只增不减的台账 + 一个当前值</strong>：<code>vp</code> / <code>cp</code> 是当前值，<code>cpLedger</code> 是流水。战报要出的「CP 消耗曲线」直接从流水聚合，不用在对局里额外记。</p>
+</div>
+
+<h4>动作协议：所有动作统一成两个方法</h4>
+<p>通用的、专属的、任务的动作、部署、侦察，全部实现同一个接口，引擎才不用写一堆分支。</p>
+
+<pre><code>interface Action {
+  readonly cost: { ap: number; cp?: number };       // AP 必填；CP 用于重掷、战略诡计、任务动作
+  canExecute(state: GameState, ctx: Context): boolean;
+  apply(state: GameState, ctx: Context): GameState;  // 返回新状态
+}</code></pre>
+
+<div class="ok">
+  <p><code>apply</code> 返回新状态而非原地修改：动作可能中途无法完成，这时引擎丢弃新状态、保留旧状态，AP 和 CP 自然没扣。<strong>别写成先扣 AP 再移动。</strong></p>
+</div>
+
+<div class="note">
+  <p><strong>为什么 <code>cost</code> 从一个数字变成对象：</strong>v3 只有 AP 成本，而 CP 重掷与战略诡计也要花东西。没有 <code>cp</code> 字段，这两类动作在类型层面无处安放，只能散落在引擎各处硬编码——那是状态机的裂缝。现在所有「花多少」都在 <code>cost</code> 里，<code>canExecute</code> 只需检查 <code>state.cp[team] &gt;= cost.cp</code>。</p>
+</div>
+
+<h4>随机数管理</h4>
+<p>随机数发生器必须<strong>先掷、后结算</strong>，并把「这次结算消耗了第几个随机数」写进回放日志。这是 N2（可复现）唯一的技术手段，也是防止 AI 偷看骰子结果的前提。</p>
+
+<h3>4.4 几何感知</h3>
+
+<p>独立于引擎的一个纯几何模块，只回答四个问题：</p>
+<ul>
+  <li>两枚模型之间多少英寸？</li>
+  <li>目标有没有被遮挡？</li>
+  <li>这次射击的合法目标有哪些？</li>
+  <li>这个点在不在某个部署区内？（多边形包含判定，部署区来自任务包）</li>
+</ul>
+
+<p>坐标以<strong>英寸</strong>存储，渲染时才换算像素——规则距离和显示坐标之间只做一次换算，避免精度在两处各算一遍。Kill Team 的掩体判定是锥形几何，所以俯视图反而比 3D 更容易让人看清 Cover line。</p>
+
+<h3>4.5 AI 决策层</h3>
+
+<p>三层结构，从下往上依次兜底。主力的那一层<strong>不花钱、不联网、确定性</strong>。</p>
+
+<table class="data">
+  <caption>表 4-4　AI 三层结构</caption>
+  <thead>
+    <tr><th style="width:20%">层</th><th style="width:42%">职责</th><th>特性</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>效用评分</strong><br><span class="tag core">主力</span></td>
+      <td>对每个合法动作打分：预期伤害；<strong>对 objective 的推进</strong>（动作后我方对各 objective 控制状态的变化 × 该 objective 的 VP 权重）；暴露风险；APL 利用效率；<strong>CP 保留价值</strong>（剩余 CP × 剩余 TP 的期望收益率，收益率由任务包的 CP 消耗项决定）；选最高分</td>
+      <td>确定性、好调试、离线可跑、零成本</td>
+    </tr>
+    <tr>
+      <td><strong>行为树</strong></td>
+      <td>处理「回合开场该干什么」这类软优先级；<strong>部署与侦察阶段的决策</strong>（见下）；LLM 超时或输出非法时的回退路径</td>
+      <td>稳定、可读</td>
+    </tr>
+    <tr>
+      <td><strong>LLM 战术意图</strong></td>
+      <td>每个 TP 开场调一次，产出「本 TP 目标 + 权重调整」</td>
+      <td>只输出意图，不裁决规则、不改状态</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p>「对 objective 的推进」和「CP 保留价值」这两项在 v3 是悬空引用——需求清单里没有任务系统和 CP，它们却没有计算依据。v4 由 F8 补齐了前置依赖，这两项才有了明确定义。</p>
+</div>
+
+<h4>不完全信息：AI 不能读完整状态</h4>
+<p>Kill Team 是不完全信息游戏——对手这一轮给的是 Engage 还是 Conceal，是藏着的。如果 AI 直接拿到完整状态，它会瞬间知道该往哪打。所以引擎吐给 AI 的是一份<strong>观测</strong>，而不是完整状态。</p>
+
+<pre><code>interface Observation {
+  myOperatives: OperativeView[];                    // 完整状态
+  enemyOperatives: EnemyView[];                     // 位置/伤口可见，order 隐藏
+  enemyOrderBelief: Record&lt;string, OrderDist&gt;;        // 例如 { conceal: 0.7, engage: 0.3 }
+  objectives: ObjectiveView[];                      // 位置、当前控制方可见；VP 权重来自任务包
+  vp: Record&lt;TeamId, number&gt;;                        // 比分公开
+  cp: Record&lt;TeamId, number&gt;;                        // CP 余额公开
+  legalActions: Action[];                           // 引擎枚举，AI 只能从这里选
+  rngSeedCommitted: string;                         // 已提交但未揭示，禁止反推
+}
+
+// 信念更新：对手上一轮在 objective 附近没开枪 → 更可能是 conceal
+declare function updateOrderBelief(obs: Observation, history: TurnHistory): Record&lt;string, OrderDist&gt;;</code></pre>
+
+<div class="warn">
+  <p><strong>还有更隐蔽的一条：AI 不能读骰子结果。</strong>随机数发生器先掷、后结算，AI 评估动作时用的是期望值，不能偷看这次攻击掷出了什么。</p>
+</div>
+
+<h4>AI 的一次激活长什么样</h4>
+<p>一次 AI 激活的产出不是单个动作，而是一串。举个具体例子：一枚 APL 2 的干员，引擎枚举出合法动作后，效用评分给出的序列是「Reposition（往中央 objective 挪 5"）→ Shoot（打那个进了射程的对手）」。第二个动作的选择依赖第一个的结果——移动完之后射程和视线都变了。</p>
+
+<div class="ok">
+  <p>所以 AI 的主循环是<strong>决策、执行、重新枚举、再决策</strong>，直到 AP 耗尽或没有想做的动作。这正是 KT 允许分步决策带来的红利。N3 的两级延迟（单动作 &lt; 500ms、整次激活 &lt; 1.5s）量的就是这条循环。</p>
+</div>
+
+<h4>非激活阶段的 AI：部署与侦察走行为树</h4>
+<p>部署和侦察阶段没有「动作序列」可打分——选一个部署位、选先后手，是一次性决策，而且信息更少（对方还没摆完）。所以这两个阶段<strong>不由效用评分驱动</strong>，走行为树：它本来就负责「回合开场该干什么」这类软优先级，输出一个部署位或一个侦察选项，同样只能从引擎枚举的清单里挑。效用评分只在 Turning Point 内接管。</p>
+
+<div class="note">
+  <p>侦察阶段存在先后手带来的信息不对称。行为树在侦察阶段拿到的观测里<strong>不包含对方完整部署</strong>，只包含对方已公开的部分——否则 AI 会用未来的信息决定现在的位置。</p>
+</div>
+
+<h4>LLM 的唯一接触点</h4>
+<p>一次对局里 LLM 只被调用几次——每个 TP 开场一次。它拿到的是「当前 VP 比分、双方 CP 余额、剩余 TP 数、双方可见位置、objective 分布」，吐回一段战术意图加一组权重。</p>
+
+<pre><code>{
+  "intent": "守住中央 objective，狙击手后撤到掩体后",
+  "weights": { "objective": 2.0, "damage": 1.0, "exposure": 1.5, "cp_conserve": 1.2 }
+}</code></pre>
+
+<p>效用评分拿这组权重去乘它原本的分数项。LLM 从头到尾<strong>没碰过具体坐标、没碰过规则、没碰过状态</strong>。它挂了就用默认权重；它输出格式不对就丢弃重试一次，再退回默认。</p>
+
+<div class="warn">
+  <p><strong>LLM 返回的权重必须写进回放日志。</strong>权重会改变效用评分的结果，进而改变 AI 选哪个动作。回放只存「种子 + 动作序列」而权重丢了，AI 的决策就无法复现——N2 在 LLM 层直接失效。所以 <code>ReplayLog</code> 按 TP 记录 <code>llmWeights</code>（见 4.7），无 LLM 时记空对象。</p>
+</div>
+
+<div class="ok">
+  <p>整局棋不会因为 LLM 掉线而下不去——这是 N1 的底线，也是这一层的设计目的。</p>
+</div>
+
+<h3>4.6 棋盘界面</h3>
+
+<table class="data">
+  <caption>表 4-5　两种表现形态</caption>
+  <thead>
+    <tr><th style="width:20%">形态</th><th style="width:34%">用途</th><th>理由</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>2D 俯视</strong><span class="tag core">主形态</span></td>
+      <td>Kill Team 全流程对战</td>
+      <td>战场小、模型少；Cover line 这类锥形几何在俯视图上最直观</td>
+    </tr>
+    <tr>
+      <td>3D 棋盘</td><td>可选表现层</td>
+      <td>纯观感增强，不承载任何规则判定；<strong>不是首版必需项</strong></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>两者共用同一份坐标与状态，切换只是换一个渲染器，不动引擎。</p>
+
+<h4>界面必须给到的信息</h4>
+<ul>
+  <li>每枚干员的 APL 余额、激活状态、order、当前伤口——这是 KT 的决策核心。</li>
+  <li>测距工具：拖一条线显示英寸距离，并用颜色标出是否满足射程与视线。</li>
+  <li>合法动作高亮：移动范围、可选目标、掩体状态。</li>
+  <li>激活序列提示：本 TP 还剩哪几枚没激活。</li>
+  <li><strong>阶段指示器</strong>：当前在部署 / 侦察 / 第几个 TP / 终局——对局不再从激活开始，界面必须让人知道自己在哪。</li>
+  <li><strong>部署区高亮与逐模型部署合法性</strong>：部署区多边形画在棋盘上，拖动模型时实时标出「能不能放这」。</li>
+  <li><strong>侦察阶段的先后手选择与侦察移动范围</strong>。</li>
+  <li><strong>常驻 VP 比分条与双方 CP 计数器</strong>：VP 与 CP 现在是结算对象，不能藏在二级面板里。</li>
+</ul>
+
+<h3>4.7 回放与战报</h3>
+
+<p>记录三样东西：<strong>动作序列</strong>、<strong>随机种子</strong>、<strong>LLM 权重</strong>。因为引擎是纯函数，重放动作序列能完全复原整局；LLM 权重是 AI 决策的输入，少了它 AI 那一侧复原不了。</p>
+
+<pre><code>interface ReplayLog {
+  seed: string;                 // 初始种子
+  edition: string;              // 规则版本戳：第 3 版 + 官方更新批次号，跨版本拒绝重放（N6）
+  steps: Array&lt;{
+    phase: GameState["phase"];  // 部署 / 侦察 / TP 的动作都记，不能只记 TP 内的
+    actorId: string;
+    action: Action;
+    rngDraws: number;           // 本次结算消耗了几个随机数
+  }&gt;;
+  llmWeights: Record&lt;number, Weights&gt;;  // 按 TP 序号存 LLM 返回的权重；无 LLM 时为 {}
+}</code></pre>
+
+<p>战报在此之上做统计：双方伤害输出、objective 控制时长（来自 <code>ObjectiveState.controlledTps</code>）、CP 消耗曲线（来自 <code>cpLedger</code>）、每枚干员的存活回合数。</p>
+
+<!-- ============ 5 ============ -->
+<h2>五、技术选型</h2>
+
+<table class="data">
+  <caption>表 5-1　技术选型</caption>
+  <thead>
+    <tr><th style="width:17%">层</th><th style="width:26%">选型</th><th>理由</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>全栈框架</td><td>Next.js（App Router）+ TypeScript</td><td>服务端能力天然把密钥与本地文件访问挡在浏览器外；单仓单语言。</td></tr>
+    <tr><td>规则引擎</td><td>TypeScript 纯函数模块</td><td><strong>与前端共享同一套类型</strong>（GameState / Action / Observation），避免双语言序列化漂移。引擎不依赖 React，可单独跑单测。</td></tr>
+    <tr><td>前端状态</td><td>Zustand</td><td>棋盘更新频繁，不触发整棵组件树重渲。</td></tr>
+    <tr><td>棋盘渲染</td><td>Canvas 2D（主）· React Three Fiber（可选）</td><td>模型少、战场小，2D 已足够；3D 作为纯观感增强后置。</td></tr>
+    <tr><td>坐标系统</td><td>英寸为单位的连续坐标</td><td>规则距离与显示坐标只做一次换算。</td></tr>
+    <tr><td>数据存储</td><td>SQLite（better-sqlite3）</td><td>单机零运维，文件即备份，方便做快照与回滚。Windows 原生构建风险见 R4。</td></tr>
+    <tr><td>服务端接口</td><td>Next.js Route Handlers</td><td>与前端同仓同语言，不用起第二个项目；密钥只经这一层。</td></tr>
+    <tr><td>规则数据</td><td>官方第 3 版核心规则 PDF（下载页 / App，权威）+ 社区 BattleScribe 数据仓库 XML（建表，仓库名待确认）</td><td>官方无公开 API；数值走结构化文件，逻辑走人工转译。</td></tr>
+    <tr><td>任务数据</td><td>人工转译自官方任务包 PDF，存为结构化 JSON + 部署区多边形，每条带页码</td><td>objective、部署区、VP 时点、CP 收支项都是法律文本，没有结构化来源。</td></tr>
+    <tr><td>军表互通</td><td>BattleScribe <code>.ros</code> / <code>.rosz</code>（XML）导入导出</td><td>与建表层同一数据体系；军表进出都走这一个口，不自己发明格式。<strong>注意它导出的是 XML 不是 JSON，v3 把格式写错了。</strong></td></tr>
+    <tr><td>知识库校验</td><td>本地台账 + 上游轻量标识比对（按渠道分别取）</td><td>不下载全文也能判断是否过期。</td></tr>
+    <tr><td>LLM 接入</td><td>可插拔提供商列表（协议 / 地址 / 密钥 / 模型）</td><td>主模型失败走备选链，全失败则返回空操作，推演继续。</td></tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p><strong>相对 v3 之前的选型调整：</strong>引擎从 Python 换成 TypeScript。理由是状态、动作、观测这三组类型要被引擎和界面同时消费，双语言会带来持续的类型漂移和序列化成本。若日后想让引擎独立部署到 Python，再通过本地 HTTP 暴露即可，届时只需固化一份接口契约。</p>
+</div>
+
+<h4>模型配置入口</h4>
+<p>设置页分上下两半。上半是提供商列表，每张卡片显示名称、协议、地址、密钥尾号、最后一次连通性测试的结果和时间；点开表单能改地址、换密钥、跑测试。下半是任务指派表，每行两个下拉：主模型、备选链（可拖排序）。</p>
+<ul>
+  <li><strong>密钥单独存表</strong>：存一个密文、一个尾号、一个指纹。指纹用于判断「这次提交的和库里的是不是同一把」，相同就跳过重写。</li>
+  <li><strong>连通性测试按类别回传</strong>，而不是抛一个笼统的「失败」：连得上 / 密钥不对 / 模型名不存在 / 被限流 / 网络不通 / 超时。因为「密钥不对」和「模型名拼错」用户要做的事完全不同。</li>
+</ul>
+
+<!-- ============ 6 ============ -->
+<h2>六、里程碑与交付节奏</h2>
+
+<p>单人项目，<strong>不写日期，只写顺序与相对规模</strong>（S / M / L）。顺序由四条内在依赖决定：<strong>引擎先行</strong>（UI 面对的状态机没定型就画界面，返工最贵）、<strong>效用评分先于 LLM</strong>（主力层必须先能独立打完）、<strong>知识库校验最后</strong>（它不在对局路径上，F6）。每个里程碑的验收标准都写成<strong>能跑的测试或能演示的行为</strong>，不写「完成 XX 功能」这种没法核对的话。</p>
+
+<table class="data">
+  <caption>表 6-1　里程碑与验收标准</caption>
+  <thead>
+    <tr><th style="width:5%">#</th><th style="width:15%">里程碑</th><th style="width:18%">目标</th><th>可核对的验收标准</th><th style="width:12%">依赖</th><th style="width:6%">规模</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>M0</td><td><strong>规则复核与数据基线</strong></td>
+      <td>把第 3 版核心规则 + 1 个任务包 + 1 支队伍读成结构化笔记</td>
+      <td>产出 <code>rules-notes.md</code>：阶段流与子阶段顺序、TP 数量、激活与 AP 规则、order 规则、<strong>CP 生成与消耗项清单</strong>、任务包 objective 与部署区、4.3 各枚举的实际取值；<strong>每条带页码</strong>。随机抽 10 条页码引用，翻开 PDF 全对</td>
+      <td>—</td><td><strong>S</strong><br>不可跳</td>
+    </tr>
+    <tr>
+      <td>M1</td><td><strong>引擎骨架 + 几何</strong></td>
+      <td>纯函数状态机、<code>Action</code> 接口、几何模块</td>
+      <td>单测覆盖：距离、<strong>锥形 Cover line</strong>（≥ 3 个手工几何用例）、<strong>部署区多边形包含</strong>；同种子同动作序列跑 1000 次结果哈希一致；提交非法动作被拒且状态哈希不变</td>
+      <td>M0</td><td>M</td>
+    </tr>
+    <tr>
+      <td>M2</td><td><strong>一队一任务包 + 部署/侦察</strong></td>
+      <td>打通开局</td>
+      <td>从 <code>.ros</code> 导入一支队伍；跑完部署（全部落位且<strong>全在部署区内</strong>）、侦察、TP1 的 VP 结算；<code>.ros</code> 导出再导入，编成与点数一致（往返测试）</td>
+      <td>M1</td><td>M</td>
+    </tr>
+    <tr>
+      <td>M3</td><td><strong>人类 vs 人类完整对局</strong></td>
+      <td>无 AI 也能打完</td>
+      <td>一局 4 个 TP 从头打到尾并判胜负；VP 与 CP 台账逐条可核对；中断重开能恢复</td>
+      <td>M2</td><td>M</td>
+    </tr>
+    <tr>
+      <td>M4</td><td><strong>AI 效用评分</strong></td>
+      <td>主力层</td>
+      <td>AI 对 AI 自动跑 50 局：无非法动作、无死循环、有限步内结束；单步决策 &lt; 500ms（N3）；<strong>关掉行为树与 LLM 仍能打完</strong>（N1）</td>
+      <td>M3</td><td>M</td>
+    </tr>
+    <tr>
+      <td>M5</td><td><strong>行为树 + LLM 意图层</strong></td>
+      <td>兜底层</td>
+      <td>LLM 返回非法 JSON / 超时 / 空串三种情况，局面继续且日志有 <code>fallback</code> 标记；Observation 不含骰子与敌方 order（类型测试 + 运行时断言）</td>
+      <td>M4</td><td>S</td>
+    </tr>
+    <tr>
+      <td>M6</td><td><strong>棋盘 UI（2D）</strong></td>
+      <td>主形态</td>
+      <td>能在界面上完成一整局；部署区高亮、测距线、合法动作高亮、VP/CP 条、阶段指示器齐全；UI 与引擎之间<strong>只有 Action 一个入口</strong>（代码审查断言）</td>
+      <td>M3<br>可与 M4 并行</td><td><strong>L</strong></td>
+    </tr>
+    <tr>
+      <td>M7</td><td><strong>战报与回放</strong></td>
+      <td>可复现</td>
+      <td>同一种子回放两次终局哈希相同；可单步；战报输出 objective 控制时长与 CP 消耗曲线；<strong>跨 edition 回放被拒并给出明确提示</strong>（N6）</td>
+      <td>M3</td><td>S</td>
+    </tr>
+    <tr>
+      <td>M8</td><td><strong>知识库校验台</strong></td>
+      <td>最后做</td>
+      <td>无定时任务、无自动写库；构造上游哈希变化能产出 pending 候选；采纳数值类生成新快照且旧快照可回退；<strong>规则类与军表类无采纳按钮</strong></td>
+      <td>M0</td><td>M</td>
+    </tr>
+    <tr>
+      <td>M9</td><td><strong>数据扩充与打磨</strong></td>
+      <td>持续</td>
+      <td>每加一支队伍 / 任务包，引擎单测全绿、旧回放不破</td>
+      <td>M8</td><td>持续</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <p><strong>M6 与 M4 可并行，但 M6 不得早于 M3。</strong>UI 面对的状态机还没定型时画界面，返工成本最高；M3 打完一局说明状态机已经能承载完整流程，这时候画 UI 才有稳定的锚点。</p>
+</div>
+
+<div class="note">
+  <p><strong>M0 是唯一「不可跳」的里程碑。</strong>4.3 的枚举取值、3.2 的子阶段顺序、CP 收支项都标了「待第 3 版复核」，复核就是 M0 本身。跳过 M0 直接写引擎，等于把第 2 版的假设直接编进代码，后面每一条规则都要回头改。</p>
+</div>
+
+<!-- ============ 7 ============ -->
+<h2>七、风险与对策</h2>
+
+<p>每条风险给四样：描述、<strong>触发信号</strong>（你怎么知道它发生了）、对策、类型。「设计内护栏」指靠架构纪律就能挡住；「需提前投入」指必须在对应里程碑里花时间，否则后面挡不住。</p>
+
+<table class="data">
+  <caption>表 7-1　风险登记册</caption>
+  <thead>
+    <tr><th style="width:5%">#</th><th style="width:22%">风险</th><th style="width:22%">触发信号</th><th style="width:36%">对策</th><th>类型</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>R1</td><td>官方季度 / 月度更新导致数据漂移</td>
+      <td>下载页出现新条目；<code>local_hash</code> ≠ <code>upstream_hash</code></td>
+      <td>版本指纹 + 只提示不自动写库（4.2）；回放带 <code>edition</code> 拒绝跨版本（N6）</td>
+      <td><span class="tag auto">设计内护栏</span></td>
+    </tr>
+    <tr>
+      <td>R2</td><td>第 3 版社区 BattleScribe 仓库不确定</td>
+      <td>找不到对应仓库；仓库停更；数据与 PDF 冲突</td>
+      <td>建表层数据<strong>允许为空</strong>，先手工录入一支队伍跑通 M2–M3；<code>knowledge_source.channel</code> 支持多路；M0 就把「以 PDF 为准」写进管道</td>
+      <td><span class="tag manual">需提前投入</span></td>
+    </tr>
+    <tr>
+      <td>R3</td><td>状态模型按第 2 版写，需复核</td>
+      <td>M0 笔记与 <code>Operative</code> 接口对不上</td>
+      <td>复核做成 M0 的验收项，不通过不进 M1；接口形状保留、取值待定</td>
+      <td><span class="tag manual">需提前投入</span></td>
+    </tr>
+    <tr>
+      <td>R4</td><td>better-sqlite3 在 Windows 的原生模块构建</td>
+      <td><code>npm install</code> 报 node-gyp / MSBuild 错误</td>
+      <td>锁 Node 版本；预留 prebuild 不可用时改用 <code>node:sqlite</code> 或纯 JS 方案的切换点；SQLite 只在服务端用</td>
+      <td><span class="tag manual">需提前投入</span></td>
+    </tr>
+    <tr>
+      <td>R5</td><td>Next.js 服务端持有 SQLite 与密钥的边界</td>
+      <td>密钥出现在客户端 bundle / RSC payload</td>
+      <td>密钥只经 Route Handler，永不进 Client Component；<code>NEXT_PUBLIC_</code> 前缀零使用；<code>.ros</code> 解析在服务端做</td>
+      <td><span class="tag auto">设计内护栏</span></td>
+    </tr>
+    <tr>
+      <td>R6</td><td>LLM 输出非法</td>
+      <td>JSON 解析失败；权重越界；意图字符串乱码</td>
+      <td>schema 校验 → 重试一次 → 退回默认权重；LLM 从头到尾不碰状态</td>
+      <td><span class="tag auto">设计内护栏</span></td>
+    </tr>
+    <tr>
+      <td>R7</td><td>AI 偷看骰子 / 隐藏信息</td>
+      <td>对局日志里 AI 的选择与骰点强相关</td>
+      <td>先掷后结算 + <code>rngSeedCommitted</code>；AI 只收 <code>Observation</code>；<strong>回放必须存 LLM weights</strong>（G3）</td>
+      <td><span class="tag auto">设计内护栏</span></td>
+    </tr>
+    <tr>
+      <td>R8</td><td>Cover line 锥形几何实现复杂度</td>
+      <td>判定结果与 PDF 示意图不一致</td>
+      <td>M1 用手工几何用例做金标准；几何模块独立于引擎、可单测；不追求 3D 精确</td>
+      <td><span class="tag manual">需提前投入</span></td>
+    </tr>
+    <tr>
+      <td>R9</td><td>回放跨版本错位</td>
+      <td>旧回放报「动作不存在」或结果漂移</td>
+      <td><code>edition</code> + 批次号双写；拒绝而非尝试兼容</td>
+      <td><span class="tag auto">设计内护栏</span></td>
+    </tr>
+    <tr>
+      <td>R10</td><td>单人项目范围蔓延</td>
+      <td>想加 3D、想加联网、想加第二支队伍</td>
+      <td>每章「明确不做」清单；3D 明确标为非首版必需；新需求先写进附录 B 再排期</td>
+      <td><span class="tag auto">设计内护栏</span></td>
+    </tr>
+    <tr>
+      <td>R11</td><td>侦察阶段引入先后手信息不对称</td>
+      <td>AI 在侦察阶段表现异常</td>
+      <td>侦察阶段走行为树，不给 AI 完整敌方部署信息（4.5）</td>
+      <td><span class="tag auto">设计内护栏</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ============ 8 ============ -->
+<h2>八、IP 与合规边界</h2>
+
+<div class="warn">
+  <p><strong>本章只写原则，不给法律结论，不是法律意见。</strong>真正拿不准的地方（社区数据的许可条款、某段规则文本能否引用）要你自己读原文或咨询专业人士。这里的目的是把「明确不做」的边界写成可执行的纪律，而不是替你判断法律责任。</p>
+</div>
+
+<h4>8.1 官方规则与美术</h4>
+<ul>
+  <li>个人自用、不收费、不分发。项目不对外发布，也不以任何形式收费。</li>
+  <li>不内嵌官方 PDF 原文、不打包官方美术资源。仓库里的 <code>data/sources/official/</code> 目录只在你本地，<strong>不入版本库、不随任何发布物出去</strong>。</li>
+  <li>引擎实现的是<strong>机制</strong>，不是文本复制。代码里写的是「命中骰 4+」这样的参数，不是规则书的句子。</li>
+  <li>任务包转译产物只存参数（objective 坐标、VP 数值、CP 收支项），不存规则原文；<code>rule_param</code> 表记页码是为了核对，不是为了引用。</li>
+</ul>
+
+<h4>8.2 社区数据与工具</h4>
+<ul>
+  <li>遵守社区数据仓库自身的许可条款——<strong>具体许可名待确认</strong>（与第 3 版仓库名同批核实，见 R2）。在确认之前，不把解析产物再分发。</li>
+  <li><code>.ros</code> / <code>.rosz</code> 是用户自己用 BattleScribe 生成的文件，导入导出不改变其归属。</li>
+  <li>不以官方名义发布，不在项目名、界面、文档中暗示与 Games Workshop 的关联。</li>
+</ul>
+
+<h4>8.3 LLM 提供商</h4>
+<ul>
+  <li>密钥本地存、只存密文与尾号（见「模型配置入口」）；指纹只用于判断是否重复提交。</li>
+  <li>发给 LLM 的是<strong>脱敏战况摘要</strong>——VP、CP、位置分布、objective 状态——<strong>不含规则原文、不含美术</strong>。</li>
+  <li>遵守各提供商的使用条款；离线时整条链路可关，游戏不受影响（N1）。</li>
+</ul>
+
+<h4>8.4 项目产出物本身</h4>
+<ul>
+  <li>代码许可待定——在你决定是否开源之前，默认全部权利保留。</li>
+  <li>不提供「开箱即用」的规则数据包分发：解析产物依赖用户本地放置的官方 PDF 与社区数据。</li>
+  <li><code>snapshots/</code> 目录视为<strong>个人备份</strong>，不是发布物；它包含的是你本地资料的指纹快照。</li>
+</ul>
+
+<!-- ============ 附录 A ============ -->
+<h2>附录 A：数据文件结构速查</h2>
+
+<p>三条纪律：<code>sources/</code> 只读（放原始资料，不放解析产物）、<code>parsed/</code> 可重建（删了能从 sources 重新生成）、<code>snapshots/</code> 只增不改（每次采纳知识库差异生成一份）。</p>
+
+<pre><code>wh-kt/
+  data/
+    sources/
+      official/        # 官方第 3 版 PDF（不入库、不随仓库分发）
+      community/       # 社区 BattleScribe 数据（第 3 版，仓库名待确认）
+      rosters/         # 用户的 .ros / .rosz
+    parsed/
+      operatives/      # 干员
+      weapons/         # 武器
+      equipment/       # 装备
+      missions/        # 任务包转译产物（JSON + 部署区多边形）
+    hand/              # 人工转译的规则参数，每条带页码
+  snapshots/
+    {ts}_{source}_{hash}/   # 不可变快照
+  db/
+    kz.db                   # SQLite 主库
+  replays/                  # 回放日志</code></pre>
+
+<table class="data">
+  <caption>表 A-1　SQLite 表清单</caption>
+  <thead>
+    <tr><th style="width:28%">表</th><th style="width:32%">用途</th><th>关键字段</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="mono">knowledge_source</td><td>每个知识源一行，本地 / 上游对照</td><td class="mono">id, kind, channel, local_path, local_hash, upstream_hash, status</td></tr>
+    <tr><td class="mono">diff_candidate</td><td>检测产出的候选差异，等裁决</td><td class="mono">source_id, diff_type, path, old_value, new_value, auto_appliable, decision</td></tr>
+    <tr><td class="mono">edition</td><td>官方更新批次台账</td><td class="mono">edition, batch, published_at, note</td></tr>
+    <tr><td class="mono">rule_param</td><td>人工转译的规则参数</td><td class="mono">path, value, edition, pdf_page</td></tr>
+    <tr><td class="mono">operative / weapon / equipment / ability</td><td>建表层解析产物</td><td class="mono">id, team, stats(json), edition</td></tr>
+    <tr><td class="mono">team_constraint</td><td>队伍构成约束</td><td class="mono">team_id, kind, min, max</td></tr>
+    <tr><td class="mono">mission / mission_objective / deploy_zone</td><td>任务包</td><td class="mono">mission_id, kind, vp, zone(json)</td></tr>
+    <tr><td class="mono">roster / roster_operative</td><td>导入的军表</td><td class="mono">roster_id, team_id, points, source_file, status</td></tr>
+    <tr><td class="mono">game / game_step</td><td>对局与动作序列</td><td class="mono">game_id, seed, edition, result / game_id, seq, phase, actor, action, rng_draws</td></tr>
+    <tr><td class="mono">cp_ledger</td><td>CP 流水，供战报出曲线</td><td class="mono">game_id, tp, team, delta, reason</td></tr>
+    <tr><td class="mono">llm_turn</td><td>每 TP 的 LLM 意图与权重，供回放</td><td class="mono">game_id, tp, intent, weights(json), fallback</td></tr>
+    <tr><td class="mono">snapshot</td><td>快照索引</td><td class="mono">id, created_at, source_id, diff_ids, note</td></tr>
+    <tr><td class="mono">llm_provider / llm_assignment / llm_key</td><td>模型配置；<strong>密钥单独存表</strong></td><td class="mono">provider_id, protocol, base_url / task, primary, fallback_chain / cipher, last4, fingerprint</td></tr>
+  </tbody>
+</table>
+
+<!-- ============ 附录 B ============ -->
+<h2>附录 B：相对上一版的变更清单</h2>
+
+<table class="data">
+  <caption>表 B-1　v3 → v4 变更</caption>
+  <thead>
+    <tr><th style="width:28%">变更项</th><th style="width:8%">类型</th><th style="width:22%">位置</th><th>原因</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>新增 F8「任务与计分」</td><td><span class="tag auto">新增</span></td><td>表 2-1、4.1、表 5-1</td><td>AI 评分与战报引用 objective / CP，但需求清单无此条目</td></tr>
+    <tr><td>对局流程加部署 → 侦察 → TP</td><td><span class="tag auto">新增</span></td><td>表 1-2、1.2、3.2、4.4、4.6</td><td>原文从「激活」直接开始</td></tr>
+    <tr><td>首次定义 Turning Point</td><td><span class="tag auto">新增</span></td><td>3.2</td><td>全文反复用 TP 却未定义</td></tr>
+    <tr><td>规则版本钉死第 3 版</td><td><span class="tag manual">修订</span></td><td>封面、表 1-1、2.3、表 4-1、表 5-1</td><td>官方规则线上免费分发、季度 + 月度更新</td></tr>
+    <tr><td>删除对第 2 版数据目录 <code>2021 - ….cat</code> 的引用</td><td><span class="tag no">删除</span></td><td>表 4-1</td><td>那是第 2 版的 BattleScribe 数据目录</td></tr>
+    <tr><td>军表互通改 BattleScribe <code>.ros</code>/<code>.rosz</code></td><td><span class="tag manual">修订</span></td><td>表 2-1 F1、表 4-1、表 5-1</td><td>原文未指明工具，且误写为 JSON 格式</td></tr>
+    <tr><td>数据源由三层扩为四层</td><td><span class="tag manual">修订</span></td><td>表 4-1</td><td>加入「输入层」：用户自己的军表</td></tr>
+    <tr><td>检测对象由四类扩为五类</td><td><span class="tag manual">修订</span></td><td>表 4-2</td><td>加入「已保存军表」，补军表失效链路</td></tr>
+    <tr><td><code>knowledge_source</code> 加 <code>channel</code> / <code>local_path</code>，<code>kind</code> 加 <code>roster</code></td><td><span class="tag manual">修订</span></td><td>4.2</td><td>多路上游后需区分渠道；台账要能回到实际文件</td></tr>
+    <tr><td>补定义 <code>GameState</code> / <code>ObjectiveState</code> / <code>CpEvent</code></td><td><span class="tag auto">新增</span></td><td>4.3</td><td><code>GameState</code> 全文引用却从未定义；任务与 CP 需要状态载体</td></tr>
+    <tr><td><code>Action.cost</code> 由 <code>number</code> 改为 <code>{ ap; cp? }</code></td><td><span class="tag manual">修订</span></td><td>4.3</td><td>CP 重掷与战略诡计在类型层面无处安放</td></tr>
+    <tr><td>几何由三问扩为四问</td><td><span class="tag manual">修订</span></td><td>4.4</td><td>加入部署区多边形包含判定</td></tr>
+    <tr><td>效用评分的 objective / CP 两项给出计算依据</td><td><span class="tag manual">修订</span></td><td>表 4-4</td><td>v3 悬空引用，由 F8 补齐</td></tr>
+    <tr><td>新增「非激活阶段的 AI」小节</td><td><span class="tag auto">新增</span></td><td>4.5</td><td>部署与侦察走行为树，不由效用评分驱动</td></tr>
+    <tr><td>LLM 权重必须写进回放</td><td><span class="tag auto">新增</span></td><td>4.5、4.7</td><td>否则 N2 在 LLM 层失效</td></tr>
+    <tr><td><code>ReplayLog</code> 加 <code>llmWeights</code>，<code>steps</code> 项加 <code>phase</code></td><td><span class="tag manual">修订</span></td><td>4.7</td><td>同上；部署 / 侦察动作也要记</td></tr>
+    <tr><td>N3 拆为两级延迟</td><td><span class="tag manual">修订</span></td><td>表 2-2</td><td>「一次决策」粒度不清</td></tr>
+    <tr><td>新增 N6「版本钉死」</td><td><span class="tag auto">新增</span></td><td>表 2-2</td><td>跨版本拒绝加载 / 重放</td></tr>
+    <tr><td>F6 标注「手动触发 · 不在对局路径上」</td><td><span class="tag manual">修订</span></td><td>表 2-1</td><td>与对局路径需求混在一表，优先级易误判</td></tr>
+    <tr><td>界面信息新增四条（阶段指示、部署高亮、侦察选择、VP/CP 条）</td><td><span class="tag auto">新增</span></td><td>4.6</td><td>对局不再从激活开始；VP / CP 成为结算对象</td></tr>
+    <tr><td>补第六章「里程碑与交付节奏」</td><td><span class="tag auto">新增</span></td><td>六</td><td>v3 文件在此处截断</td></tr>
+    <tr><td>补第七章「风险与对策」</td><td><span class="tag auto">新增</span></td><td>七</td><td>同上</td></tr>
+    <tr><td>补第八章「IP 与合规边界」</td><td><span class="tag auto">新增</span></td><td>八</td><td>同上</td></tr>
+    <tr><td>补附录 A、附录 B</td><td><span class="tag auto">新增</span></td><td>附录 A、B</td><td>同上</td></tr>
+  </tbody>
+</table>
+
+<div class="foot">
+  <p><strong>v4.0 · 2026-12-01</strong>　本文档为 v3 的补全与修订版；原 v3 文件保持只读以供对照。</p>
+  <p><strong>待确认两项</strong>（不阻塞写作，阻塞 M0 之后的数据管道）：① 第 3 版社区 BattleScribe 数据仓库名——GitHub 上 BSData 组织名下含 kill 的仓库为 0，可从 BattleScribe「管理数据」界面查看仓库 URL；② 该仓库的许可名，供第八章引用。</p>
+</div>
+
+</body>
+</html>

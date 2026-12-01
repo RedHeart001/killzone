@@ -1,0 +1,28 @@
+# 依赖与构建产物
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# 环境变量与密钥
+.env
+.env.local
+
+# SQLite 主库与 WAL 边车（WAL 含未检查点数据，不应入库）
+db/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# 回放日志：本地对局数据
+replays/
+
+# 不可变快照：含本地资料的指纹与副本，按方案视为个人备份而非发布物
+snapshots/
+
+# 原始资料：官方 PDF 与社区数据一律不入库（方案 8.1「不内嵌官方 PDF 原文、不打包官方美术」）
+data/sources/
+
+# 解析产物：可由 data/sources 重建，不入库
+data/parsed/
