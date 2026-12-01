@@ -980,7 +980,7 @@ declare function updateOrderBelief(obs: Observation, history: TurnHistory): Reco
 
 <h4>8.1 官方规则与美术</h4>
 <ul>
-  <li>个人自用、不收费、不分发。项目不对外发布，也不以任何形式收费。</li>
+  <li>个人自用、不收费。本仓库以公开方式托管，但公开的是<strong>项目自身的代码与文档</strong>；官方 PDF、官方美术、社区数据及其解析产物一律不入库（由 <code>.gitignore</code> 在数据层强制），所以「不分发官方内容」这条不受发布方式影响。</li>
   <li>不内嵌官方 PDF 原文、不打包官方美术资源。仓库里的 <code>data/sources/official/</code> 目录只在你本地，<strong>不入版本库、不随任何发布物出去</strong>。</li>
   <li>引擎实现的是<strong>机制</strong>，不是文本复制。代码里写的是「命中骰 4+」这样的参数，不是规则书的句子。</li>
   <li>任务包转译产物只存参数（objective 坐标、VP 数值、CP 收支项），不存规则原文；<code>rule_param</code> 表记页码是为了核对，不是为了引用。</li>
@@ -1002,7 +1002,7 @@ declare function updateOrderBelief(obs: Observation, history: TurnHistory): Reco
 
 <h4>8.4 项目产出物本身</h4>
 <ul>
-  <li>代码许可待定——在你决定是否开源之前，默认全部权利保留。</li>
+  <li>仓库公开，但<strong>未附 <code>LICENSE</code> 文件前仍是全部权利保留</strong>——公开可见不等于授权他人使用。真要允许别人复用，先选一个许可再提交 <code>LICENSE</code>。</li>
   <li>不提供「开箱即用」的规则数据包分发：解析产物依赖用户本地放置的官方 PDF 与社区数据。</li>
   <li><code>snapshots/</code> 目录视为<strong>个人备份</strong>，不是发布物；它包含的是你本地资料的指纹快照。</li>
 </ul>
@@ -1081,6 +1081,7 @@ declare function updateOrderBelief(obs: Observation, history: TurnHistory): Reco
     <tr><td>新增 N6「版本钉死」</td><td><span class="tag auto">新增</span></td><td>表 2-2</td><td>跨版本拒绝加载 / 重放</td></tr>
     <tr><td>F6 标注「手动触发 · 不在对局路径上」</td><td><span class="tag manual">修订</span></td><td>表 2-1</td><td>与对局路径需求混在一表，优先级易误判</td></tr>
     <tr><td>界面信息新增四条（阶段指示、部署高亮、侦察选择、VP/CP 条）</td><td><span class="tag auto">新增</span></td><td>4.6</td><td>对局不再从激活开始；VP / CP 成为结算对象</td></tr>
+    <tr><td>第八章发布口径改为「仓库公开托管」</td><td><span class="tag manual">修订</span></td><td>8.1、8.4</td><td>本仓库以 public 方式托管；「不分发官方内容」这条改由 <code>.gitignore</code> 在数据层强制，不随发布方式失效</td></tr>
     <tr><td>补第六章「里程碑与交付节奏」</td><td><span class="tag auto">新增</span></td><td>六</td><td>v3 文件在此处截断</td></tr>
     <tr><td>补第七章「风险与对策」</td><td><span class="tag auto">新增</span></td><td>七</td><td>同上</td></tr>
     <tr><td>补第八章「IP 与合规边界」</td><td><span class="tag auto">新增</span></td><td>八</td><td>同上</td></tr>
