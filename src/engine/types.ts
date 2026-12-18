@@ -47,6 +47,8 @@ export type ActionKind =
   | "fight"
   | "guard"
   | "unique"
+  | "on_guard_interrupt" // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
+  | "skip_guard" // 放弃 on guard 打断窗口
   | "spend_cp"
   | "end_activation"
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
@@ -170,6 +172,12 @@ export interface Operative {
   counteractedThisTp: boolean;
   /** 阵营规则可允许无视 order 进行 counteract（如 Legionaries Astartes，[LG] p.6）。 */
   counteractAnyOrder: boolean;
+  /** Guard 动作后进入 on guard（[TW] p.7）；执行任何动作/被设置上场/order 改变/下 TP 开始/未打断 control range 内敌方动作时结束。 */
+  onGuard: boolean;
+  /** 本 TP 以 on guard 打断过：本 TP 不能 counteract（[UL] p.8 FAQ）。 */
+  cannotCounteractThisTp: boolean;
+  /** Point-blank shot 后，到被打断敌方激活结束前不能 retaliate（[TW] p.7）。 */
+  cannotRetaliate: boolean;
 }
 
 export interface ObjectiveState {
@@ -249,6 +257,10 @@ export interface GameState {
   activeOperativeId: string | null;
   /** true = activeOperativeId 正在执行 counteract（expended 干员的一次免费 1AP 动作）。 */
   counteracting: boolean;
+  /** 非 null 时：该阵营拥有 on guard 打断窗口（敌方刚做完一个动作，[TW] p.7）。 */
+  guardWindow: TeamId | null;
+  /** 当前敌方激活是否已经用过 on guard 打断（每次敌方激活限一次，[TW] p.7）。 */
+  guardInterruptUsed: boolean;
   /** 策略阶段每个玩家最近一次选择是否为 pass（连续两次 pass 结束 strategy phase）。 */
   gambitPassed: Record<TeamId, boolean>;
   /** 本 TP 每个玩家已用过的 strategic gambit id（每个 STRATEGIC GAMBIT 每 TP 限一次）。 */

@@ -125,6 +125,7 @@ export function hasEligibleCounteract(state: GameState, team: TeamId): boolean {
       o.deployed &&
       o.activationState === "expended" &&
       !o.counteractedThisTp &&
+      !o.cannotCounteractThisTp &&
       (o.order === "engage" || o.counteractAnyOrder),
   );
 }
@@ -165,9 +166,17 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   state.activeTeam = null;
   state.activeOperativeId = null;
   state.counteracting = false;
+  state.guardWindow = null;
+  state.guardInterruptUsed = false;
   state.initiativeDecider = null;
   state.gambitPassed = emptyTeamRecord(state.teams, () => false);
   state.gambitsUsed = emptyTeamRecord(state.teams, () => []);
+  // on guard 持续到「下个 TP 开始」；on guard 打断后的 counteract 禁令按 TP 重置（[TW] p.7；[UL] p.8）
+  for (const op of state.operatives) {
+    op.onGuard = false;
+    op.cannotCounteractThisTp = false;
+    op.cannotRetaliate = false;
+  }
 }
 
 /**
@@ -182,7 +191,14 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
     state.activeTeam = null;
     state.activeOperativeId = null;
     state.counteracting = false;
+    state.guardWindow = null;
+    state.guardInterruptUsed = false;
     state.initiativeDecider = null;
+    for (const op of state.operatives) {
+      op.onGuard = false;
+      op.cannotCounteractThisTp = false;
+      op.cannotRetaliate = false;
+    }
     return;
   }
   enterTurningPoint(state, state.tp + 1);
@@ -197,6 +213,10 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
 export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam: TeamId): void {
   state.counteracting = false;
   state.activeOperativeId = null;
+  state.guardWindow = null;
+  state.guardInterruptUsed = false;
+  // cannotRetaliate 只持续到被打断敌方激活结束（[TW] p.7）；反制结束时不存在进行中的敌方激活
+  for (const op of state.operatives) op.cannotRetaliate = false;
   const other = otherTeam(state, lastActorTeam);
   if (other !== null && hasReadyOperative(state, other)) {
     state.activeTeam = other;
@@ -212,6 +232,33 @@ export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam:
 /** 同一动作一次激活只能做一次，除非规则给了例外。[LR] p.1；例外如 [LG] p.6 的 Astartes */
 export function canRepeat(op: Operative, kind: ActionKind): boolean {
   return !op.actionsUsed.has(kind) || op.repeatExceptions.has(kind);
+}
+
+/**
+ * 一次敌方干员动作结算后，检查是否需要打开 on guard 打断窗口：
+ * - 敌方阵营仍有 on guard 友方且本次激活尚未打断过 → 打开窗口（[TW] p.7）；
+ * - 本次激活已打断过（无法再打断），或敌方没有 on guard 友方 →
+ *   若敌方在该 on guard 干员 control range 内结束动作，则该干员的 on guard 结束（[TW] p.7）。
+ * 只在正常激活（非反制）中调用，且调用方已确认 activeOperativeId 仍为该干员。
+ */
+export function openGuardWindowAfterAction(state: GameState, actingOperativeId: string, params: RuleParams): void {
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") return;
+  if (state.counteracting) return;
+  const actor = findOperative(state, actingOperativeId);
+  if (!actor || state.activeOperativeId !== actor.id) return;
+  const guardTeam = otherTeam(state, actor.team);
+  if (guardTeam === null) return;
+  const guards = state.operatives.filter(
+    (o) => o.team === guardTeam && o.deployed && o.woundsCurrent > 0 && o.onGuard,
+  );
+  if (guards.length === 0) return;
+  if (!state.guardInterruptUsed) {
+    state.guardWindow = guardTeam;
+    return;
+  }
+  for (const g of guards) {
+    if (inControlRange(state, g, actor, params.controlRangeIn)) g.onGuard = false;
+  }
 }
 
 /**
@@ -259,6 +306,22 @@ export function isOperativeAction(kind: ActionKind): boolean {
  * 每次激活必须先选 order，且同一时刻只有一枚干员处于激活中。
  */
 export function activationGate(state: GameState, action: Action, params: RuleParams): string | null {
+  // ---- on guard 打断窗口：只有该阵营可打断或放弃 ----
+  if (state.guardWindow !== null) {
+    if (action.kind === "skip_guard") {
+      return action.actorId === state.guardWindow ? null : `现在轮到 ${state.guardWindow} 处理 on guard 窗口`;
+    }
+    if (action.kind === "on_guard_interrupt") {
+      const op = findOperative(state, action.actorId);
+      if (!op || op.team !== state.guardWindow) return `只有 ${state.guardWindow} 的 on guard 干员可以打断`;
+      return null;
+    }
+    return `等待 ${state.guardWindow} 处理 on guard 打断窗口`;
+  }
+  if (action.kind === "skip_guard" || action.kind === "on_guard_interrupt") {
+    return `${action.kind} 只在 on guard 打断窗口合法`;
+  }
+
   // ---- 流程动作（不属于某枚干员） ----
   if (action.kind === "start_deployment") {
     return state.phase === "setup" ? null : "start_deployment 只在 setup 阶段合法";
@@ -295,6 +358,9 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     if (!isCounteractWindow(state, op.team)) return "当前不是该方的 counteract 窗口";
     if (op.activationState !== "expended") return `${op.id} 尚未 expended，不能 counteract`;
     if (op.counteractedThisTp) return `${op.id} 本 TP 已 counteract 过`;
+    if (op.cannotCounteractThisTp) {
+      return `${op.id} 本 TP 已作为 on guard 打断过，不能再 counteract（[UL] p.8）`;
+    }
     if (op.order !== "engage" && !op.counteractAnyOrder) {
       return `${op.id} 不是 Engage order，不能 counteract（[LR] p.1）`;
     }
@@ -364,6 +430,9 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (!canRepeat(op, action.kind)) {
     return `${op.id} 本次激活已做过 ${action.kind}`;
   }
+  if (action.kind === "guard" && !canRepeat(op, "shoot")) {
+    return `${op.id} 本次激活已做过 Shoot（Guard 视为 Shoot 动作，[TW] p.7）`;
+  }
   return null;
 }
 
@@ -408,6 +477,9 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   const next = payCost(result, action, state);
   if (isOperativeAction(action.kind) && actorBefore) {
     const actorAfter = findOperative(next, action.actorId);
+    // 执行任何动作即离开 on guard（[TW] p.7；[UL] p.4 增补「moves or is set up」；
+    // counteracting 做的事也在此列，FAQ [UL] p.8）；Guard 动作本身重新进入 on guard。
+    if (actorAfter && action.kind !== "guard") actorAfter.onGuard = false;
     if (state.counteracting) {
       // 反制只做一次 1AP 动作：动作成功后自动结束反制并交接回合（不扣 AP、不记入激活动作台账）。
       // 即使干员在动作中失能（如 Hot 自伤/被反击击杀），回合也必须交接。
@@ -416,6 +488,9 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
     } else if (!actorAfter) {
       // 当前激活干员在动作中失能：激活立即结束并交接回合（[UL] p.3）。
       advanceTurn(next, ctx.params, actorBefore.team);
+    } else {
+      // 敌方刚做完一个动作：可能打开对方 on guard 打断窗口（[TW] p.7）
+      openGuardWindowAfterAction(next, action.actorId, ctx.params);
     }
   }
   const rngDraws = next.rng.drawn - state.rng.drawn;
@@ -445,6 +520,8 @@ function payCost(next: GameState, action: Action, before: GameState): GameState 
   if (actor && isOperativeAction(action.kind) && !before.counteracting) {
     actor.aplSpent += action.cost.ap;
     actor.actionsUsed.add(action.kind);
+    // Guard 视为 Shoot 动作（[TW] p.7）：按 Shoot 计入「同一动作每次激活一次」
+    if (action.kind === "guard") actor.actionsUsed.add("shoot");
   }
 
   if (action.cost.cp && action.cost.cp > 0) {

@@ -189,7 +189,7 @@
 
 - 双向限制：本次激活/反制中移动过（`actionsUsed` 含 `reposition` / `dash` / `fall_back` / `charge`）则不能用 Heavy 武器；本次激活/反制中用过 Heavy 武器（`weaponsUsed`）则不能再做移动动作（[UL] p.3）。`weaponsUsed` 在选定 order、开始反制、每个 TP 的 Ready step 重置；`actionsUsed` 在选定 order / Ready step 重置。
 - **Heavy (x only)**：只允许 `only` 列表里的移动动作（如 Heavy (Reposition only) 允许 Reposition，但移动过 Dash / Fall Back / Charge 后不能使用；用过该武器后也只能再做 Reposition）。模型用 `only?: MoveActionKind[]` 表示，方便以后放多动作例外。
-- 反制只允许一个 1AP 动作且做完自动结束，因此 Heavy 不会阻止反制中使用或移动；Heavy 不影响 Guard 动作（[LR] p.3，Guard 待在后续阶段建模）。
+- 反制只允许一个 1AP 动作且做完自动结束，因此 Heavy 不会阻止反制中使用或移动；Heavy 不影响 Guard 动作（Guard 不使用武器也不移动；[LR] p.3；Guard / On Guard 已实现，口径见 §10.3）。
 - 防守方在别人发起的 Fight 中反击不属于自己的激活/反制，故不写入 `weaponsUsed`，其 Heavy 不限制之后的回合。
 
 **Fight（`resolveFight`）**
@@ -347,9 +347,22 @@
 - **Teleport pad**：Exposed + Insignificant + Vantage；同时只能一名干员在上面；在 pad 上者不能同时触地；2" 内不能放 equipment terrain；一名干员基座贴 pad 时若另一名在 pad 上则双方视为互在 control range。从第 2 个 TP 开始，在 pad 上的友方做 Charge/Fall Back/Reposition 时可传送（移到另一 pad；若另一 pad 有人则交换），仍须满足动作全部要求，每激活限一次 [TW] p.5
 - **Close Quarters — Room**：由 Tomb World wall 与棋盘边完全围成的区域 [TW] p.6
 - **Condensed Environment**：带 Blast、Torrent 和/或 x" Devastating 的武器同时获得 Lethal 5+ [TW] p.7
-- **GUARD（通用动作，1AP）**：进入 on guard，直到下列之一发生：自己执行任何动作；敌方在自身 control range 内结束动作且你未打断其激活；order 被改变；下个 TP 开始。视为 Shoot 动作；Conceal 时或敌方 control range 内不能做 [TW] p.7
-- **On Guard（打断）**：每个敌方激活限一次，在敌方做完一个动作后可打断该激活，选一名 on guard 友方免费做一次 Shoot 或 Fight（含视为它们的动作如 Hatchway Fight）。可对 control range 内敌方做**point-blank shot**：目标为 control range 内敌方（即使通常不是合法目标）；Hit stat 变差 1；到被打断敌方激活结束前该友方不能 retaliate [TW] p.7
+- **GUARD（通用动作，1AP）**：进入 on guard，直到下列之一发生：自己执行任何动作、**移动或被 set up**（[UL] p.4 增补）；敌方在自身 control range 内结束动作且你未打断其激活；order 被改变；下个 TP 开始。视为 Shoot 动作；Conceal 时或敌方 control range 内不能做 [TW] p.7；[UL] p.8 FAQ：做过 Guard 但尚未因 on guard 做 Shoot/Fight 者仍可 counteract，counteract 后不再 on guard；立即 expended 而不做任何动作的激活不能被 on guard 打断 [UL] p.8
+- **On Guard（打断）**：每个敌方激活限一次，在敌方做完一个动作后可打断该激活，选一名 on guard 友方免费做一次 Shoot 或 Fight（含视为它们的动作如 Hatchway Fight）。**若打断，该友方本 TP 不能 counteract** [UL] p.4。可对 control range 内敌方做**point-blank shot**：目标为 control range 内敌方（即使通常不是合法目标）；Hit stat 变差 1；到被打断敌方激活结束前该友方不能 retaliate [TW] p.7
 - **HATCHWAY FIGHT（通用动作，1AP）**：视为 Fight；选敌改为选与自身基座正贴着的开放 hatchway/breach point 之 access point 另一侧 2" 内敌方；本动作期间视为互在 control range 内。自身已在敌方 control range 内或基座未贴着开放 access point 时不能做 [TW] p.7
+
+### 10.3 Close Quarters · Guard / On Guard 实现口径（Stage 4，已实现）
+
+状态字段（`src/engine/types.ts`）：`Operative.onGuard`、`cannotCounteractThisTp`、`cannotRetaliate`；`GameState.guardWindow`（当前可打断的阵营）、`guardInterruptUsed`（当前敌方激活是否已打断过）。动作：`guard`（1AP）、`skip_guard`（0AP）、`on_guard_interrupt`（0AP 免费动作）。
+
+- **Guard 动作**：`order` 必须为 Engage、不在任何敌方 control range 内（[TW] p.7），且反制中不能做（[UL] p.3）。视为 Shoot ⇒ `actionsUsed` 同时记 `guard` 与 `shoot`，与 Shoot 互相占「每次激活同动作限一次」；成功后 `onGuard = true`。
+- **on guard 结束**：执行任何干员动作（Guard 本身除外；移动动作属于动作）、order 被改变（`setOrder`）、下个 TP 开始（`enterTurningPoint` / `endTurningPoint`）、以及「敌方在自身 control range 内结束动作且未被打断该激活」时结束。`skip_guard` 放弃本次窗口时，若当前激活敌方在 on guard 干员 control range 内，则该干员的 on guard 结束（同阵营其他不在范围内者可保留）；打断窗口每次敌方动作后都会重新打开，放弃窗口**不消耗**「每次敌方激活限一次」，只有实际 `on_guard_interrupt` 才置 `guardInterruptUsed = true`。
+- **窗口阻塞**：`guardWindow !== null` 时，除该阵营的 `on_guard_interrupt` / `skip_guard` 外，任何动作（含当前激活方的继续行动、结束激活、花 CP）都被闸门拦下，必须先处理窗口。`counteracting` 期间敌方动作不打开窗口（On Guard 针对敌方**激活**），也不触发 on guard 结束（规则未澄清，口径记入 §12）。
+- **免费 Shoot/Fight**：不扣 AP、不写入 `actionsUsed` / `aplSpent` / `weaponsUsed`；Limited 次数照常计入 `weaponUses`；Fight 防守方（若可反击）的 `weaponUses` 也计入。因不属于该干员的激活或反制，**不受 Heavy 的移动/使用限制**（[UL] p.3 Heavy 修订只限「this activation or counteraction」）。免费动作视为「激活期间」的规则（如火拼 ploy）留待 ploy 系统实现；它不满足「during this operative's activation」类规则（[UL] p.8 FAQ）。
+- **打断效果**：选中的 on guard 干员立刻 `onGuard = false` 且 `cannotCounteractThisTp = true`（[UL] p.4）；其他 on guard 友方保留（其激活已被打断，不满足 on guard 结束条件）。打断动作若使被打断的敌方激活干员失能，按 [UL] p.3 由 `advanceTurn` 立即结束该激活并交接回合；若免费动作中 on guard 干员自己失能（Hot 自伤、被反击），被打断的敌方激活继续。打断后该敌方激活的后续动作不再开窗，但若敌方在 control range 内结束动作仍会使该阵营 on guard 干员失去 on guard（此时 `guardInterruptUsed` 已为 true）。
+- **Point-blank shot**：判定条件为「on guard 干员处于任一敌方 control range 内」。此时 Shoot 条件放宽：目标必须是自身 control range 内的敌方（不必满足普通合法目标、Range、Conceal/cover、目标 control range 内无友方等条件），但仍需可见/存活/已部署（control range 本身含可见）。命中修正 `hitWorsen = 1` 作用于本次 Shoot 的全部攻击序列与 Hot 的生效 Hit（与 Injured 叠加）。该次打断后 `cannotRetaliate = true`，持续到被打断敌方激活结束（`advanceTurn` / TP 边界清除）；期间它作为 Fight 防守方时**不掷攻击骰、不参与 Strike/Block、不计 `weaponUses`**（[TW] p.7 未给出更多细则，口径记入 §12）。
+- **与 Counteract 的交互**：仅做过 Guard 而未打断者仍可 counteract（[UL] p.8 FAQ）；`cannotCounteractThisTp` 者在 `hasEligibleCounteract` 与 `counteract` 闸门中被排除，下个 TP 开始重置。counteract 中可做 1AP 动作但不可 Guard；counteraction 中执行任何动作后 `onGuard = false`（FAQ：counteract 后不再 on guard）。counteraction 不是激活：其动作不打开 on guard 打断窗口。
+- **Condensed Environment**（[TW] p.7「带 Blast、Torrent 和/或 x" Devastating 的武器同时获得 Lethal 5+」）尚未接入：需要 Killzone/环境开关参数，与 Hatchway / Bunker 一起留到 Close Quarters 地形阶段（§12）。
 
 ## 11. Universal Equipment（[UE] 7 页）
 
@@ -378,3 +391,9 @@
 | 完整 Legionaries 点数 | 本批 [LG] 未印点数，`.ros` 若需要点数需另找官方来源 |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
+| Close Quarters 其余规则尚未建模 | Operate Hatch（含 Dash/Reposition 中执行）、Hatchway Fight、Breach / Breach point、Teleport pad、Hatchway 地形开闭状态、Condensed Environment（Blast/Torrent/x" Devastating → Lethal 5+）、Wall 最短路径距离、Room 判定均未接入引擎；Guard / On Guard / point-blank 已实现（§10.3） |
+| Killzone: Armageddon 尚未建模 | Bunker / Garrisoning / Searchlight / Bunker Fight、Large/Small ruin 的 Barred / Accessible 等特殊地形规则未接入；仅记录于 §10.1 |
+| Point-blank 后「cannot retaliate」的引擎口径 | [TW] p.7 只写不能 retaliate；当前实现为：作为 Fight 防守方时不掷攻击骰、不参与 Strike/Block、不计 `weaponUses`（§10.3） |
+| On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
+| On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
+| On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |

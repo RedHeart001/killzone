@@ -103,6 +103,9 @@ function op(
     stunTurns: 0,
     counteractedThisTp: false,
     counteractAnyOrder: false,
+    onGuard: false,
+    cannotCounteractThisTp: false,
+    cannotRetaliate: false,
     ...over,
   };
 }
@@ -121,6 +124,8 @@ export function makeState(over: Partial<GameState> = {}): GameState {
     initiativeDecider: null,
     activeOperativeId: null,
     counteracting: false,
+    guardWindow: null,
+    guardInterruptUsed: false,
     gambitPassed: { alpha: false, beta: false },
     gambitsUsed: { alpha: [], beta: [] },
     dropZones: { alpha: ALPHA_DROP, beta: BETA_DROP },

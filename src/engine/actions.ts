@@ -208,11 +208,16 @@ export interface ShootActionOptions {
  * 可用性包含 Limited 次数与 Heavy 的本激活限制。未指定 weaponId 时取第一件可用武器，
  * 指定了则必须就是它。
  */
-function chooseShootWeapon(op: Operative, opts: ShootActionOptions, counteracting: boolean): Weapon | null {
+function chooseShootWeapon(
+  op: Operative,
+  opts: ShootActionOptions,
+  counteracting: boolean,
+  ignoreHeavy = false,
+): Weapon | null {
   const usable = (w: Weapon): boolean =>
     w.kind === "ranged" &&
     weaponAvailable(op, w) &&
-    heavyAllowsUse(counteracting, op, w) &&
+    (ignoreHeavy || heavyAllowsUse(counteracting, op, w)) &&
     (op.order !== "conceal" || hasRule(w, "silent"));
   if (opts.weaponId !== undefined) {
     const w = op.weapons.find((x) => x.id === opts.weaponId);
@@ -221,10 +226,18 @@ function chooseShootWeapon(op: Operative, opts: ShootActionOptions, counteractin
   return op.weapons.find(usable) ?? null;
 }
 
-/** 近战武器选择：同样跳过 Limited 耗尽与 Heavy 被本激活移动限制的武器。 */
-function chooseMeleeWeapon(op: Operative, weaponId: string | undefined, counteracting: boolean): Weapon | null {
+/**
+ * 近战武器选择：同样跳过 Limited 耗尽与 Heavy 被本激活移动限制的武器。
+ * ignoreHeavy 用于 on guard 免费动作：它不属于该干员的激活或反制，Heavy 的「移动/使用」限制不适用（[UL] p.3）。
+ */
+function chooseMeleeWeapon(
+  op: Operative,
+  weaponId: string | undefined,
+  counteracting: boolean,
+  ignoreHeavy = false,
+): Weapon | null {
   const usable = (w: Weapon): boolean =>
-    w.kind === "melee" && weaponAvailable(op, w) && heavyAllowsUse(counteracting, op, w);
+    w.kind === "melee" && weaponAvailable(op, w) && (ignoreHeavy || heavyAllowsUse(counteracting, op, w));
   if (weaponId !== undefined) {
     const w = op.weapons.find((x) => x.id === weaponId);
     return w && usable(w) ? w : null;
@@ -335,11 +348,188 @@ export function fight(
       };
       // 防守方（反击方）也用掉了所选近战武器的一次 Limited 次数；但这次激活不属于它，
       // 所以不写入它的 weaponsUsed（Heavy 的「本次激活移动/用过」台账只记自己的激活/反制）。
-      defender.weaponUses = {
-        ...defender.weaponUses,
-        [defenderWeapon.id]: (defender.weaponUses[defenderWeapon.id] ?? 0) + 1,
-      };
-      resolveFight(next, actorId, targetId, attackerWeapon, defenderWeapon, params, stateDiceRoller(next));
+      // 不能 retaliate 的防守方不掷骰，也不算「使用了」这把武器（Limited 次数不扣）
+      if (!defender.cannotRetaliate) {
+        defender.weaponUses = {
+          ...defender.weaponUses,
+          [defenderWeapon.id]: (defender.weaponUses[defenderWeapon.id] ?? 0) + 1,
+        };
+      }
+      resolveFight(next, actorId, targetId, attackerWeapon, defenderWeapon, params, stateDiceRoller(next), {
+        defenderCannotRetaliate: defender.cannotRetaliate,
+      });
+      return next;
+    },
+  };
+}
+
+/**
+ * Guard 通用动作，1AP（[TW] p.7 Close Quarters）：
+ * 干员进入 on guard；视为 Shoot 动作；Conceal order 或处于敌方 control range 内时不能做。
+ * 结束条件与打断窗口见 engine.ts（openGuardWindowAfterAction）与 onGuardInterrupt。
+ */
+export function guard(actorId: string, params: RuleParams, id = `guard:${actorId}`): Action {
+  const ap = params.apCost.guard;
+  return {
+    id,
+    kind: "guard",
+    actorId,
+    cost: { ap },
+    canExecute(state) {
+      const op = activeOp(state, actorId);
+      if (!op) return false;
+      if (op.order !== "engage") return false; // 不能有 Conceal order（[TW] p.7）
+      if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
+      return true;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      findOperative(next, actorId)!.onGuard = true;
+      return next;
+    },
+  };
+}
+
+/**
+ * 放弃当前 on guard 打断窗口（不打断这次敌方激活，敌方继续行动）。
+ * 若敌方此刻在该阵营 on guard 干员的 control range 内结束了动作，则该干员的 on guard 结束（[TW] p.7）。
+ */
+export function skipGuard(teamId: string, id = `skipGuard:${teamId}`): Action {
+  return {
+    id,
+    kind: "skip_guard",
+    actorId: teamId,
+    cost: { ap: 0 },
+    canExecute: (state) => state.guardWindow === teamId,
+    apply(state, ctx) {
+      const next = cloneState(state);
+      next.guardWindow = null;
+      const active = next.activeOperativeId ? findOperative(next, next.activeOperativeId) : undefined;
+      if (active) {
+        for (const op of next.operatives) {
+          if (op.team === teamId && op.onGuard && inControlRange(next, op, active, ctx.params.controlRangeIn)) {
+            op.onGuard = false;
+          }
+        }
+      }
+      return next;
+    },
+  };
+}
+
+export interface OnGuardInterruptOptions {
+  kind: "shoot" | "fight";
+  targetId: string;
+  weaponId?: string;
+  /** Torrent x 次要目标（Shoot 时）。 */
+  secondaryTargetIds?: string[];
+  /** 防守方选择的近战武器（Fight 时）。 */
+  defenderWeaponId?: string;
+}
+
+/** on guard 干员是否处于敌方 control range 内（决定是否走 point-blank shot 规则，[TW] p.7）。 */
+function isInEnemyControlRange(state: GameState, op: Operative, params: RuleParams): boolean {
+  return enemiesInControlRange(state, op, params.controlRangeIn).length > 0;
+}
+
+/**
+ * On Guard 打断（[TW] p.7）：每个敌方激活限一次，敌方做完一个动作后，
+ * 选一名 on guard 友方免费做一次 Shoot 或 Fight（含视为它们的动作；本阶段先支持 Shoot/Fight 本身）。
+ *
+ * - 免费：不花 AP、不改该干员的 APL/actionsUsed 台账；但 Limited 次数照计；
+ * - 该动作不属于其自己的激活/反制，故不受 Heavy 的移动/使用限制；
+ * - Point-blank shot：若该干员处于敌方 control range 内，可射击 control range 内的敌方
+ *   （无视通常的合法目标条件），Hit stat 变差 1，且到被打断敌方激活结束前不能 retaliate；
+ * - 打断后该干员不再 on guard，且本 TP 不能 counteract（[UL] p.8 FAQ）。
+ */
+export function onGuardInterrupt(
+  guardOperativeId: string,
+  opts: OnGuardInterruptOptions,
+  params: RuleParams,
+  id = `onGuardInterrupt:${guardOperativeId}:${opts.kind}`,
+): Action {
+  return {
+    id,
+    kind: "on_guard_interrupt",
+    actorId: guardOperativeId,
+    cost: { ap: 0 },
+    canExecute(state) {
+      const op = findOperative(state, guardOperativeId);
+      if (!op || !op.deployed || op.woundsCurrent <= 0 || !op.onGuard) return false;
+      if (state.guardWindow !== op.team) return false;
+      const target = findOperative(state, opts.targetId);
+      if (!target || !target.deployed || target.woundsCurrent <= 0) return false;
+      if (target.team === op.team) return false;
+      if (opts.kind === "shoot") {
+        const weapon = chooseShootWeapon(op, { weaponId: opts.weaponId }, false, true);
+        if (!weapon) return false;
+        if (isInEnemyControlRange(state, op, params)) {
+          // Point-blank shot：目标必须是自身 control range 内的敌方（即使通常不是合法目标）
+          if (!inControlRange(state, op, target, params.controlRangeIn)) return false;
+        } else if (!isValidShootTarget(state, op, target, weapon, params)) {
+          return false;
+        }
+        const secondary = opts.secondaryTargetIds ?? [];
+        if (secondary.length > 0) {
+          if (rangeRuleOf(weapon, "torrent") === null) return false;
+          if (new Set(secondary).size !== secondary.length) return false;
+          for (const sid of secondary) {
+            const candidate = findOperative(state, sid);
+            if (!candidate) return false;
+            if (!isValidTorrentSecondary(state, op, target, candidate, weapon, params)) return false;
+          }
+        }
+        return true;
+      }
+      // Fight：通常的 Fight 条件（目标在 control range 内）
+      if (!inControlRange(state, op, target, params.controlRangeIn)) return false;
+      if (!chooseMeleeWeapon(op, opts.weaponId, false, true)) return false;
+      return pickWeapon(target, "melee", opts.defenderWeaponId) !== null;
+    },
+    apply(state, ctx) {
+      const next = cloneState(state);
+      const activeBefore = next.activeOperativeId ? findOperative(next, next.activeOperativeId) : undefined;
+      const activeTeam = activeBefore?.team;
+      const op = findOperative(next, guardOperativeId);
+      if (!op) return { aborted: true, reason: "找不到 on guard 干员" };
+      next.guardWindow = null;
+      next.guardInterruptUsed = true;
+      op.onGuard = false;
+      op.cannotCounteractThisTp = true;
+
+      if (opts.kind === "shoot") {
+        const weapon = chooseShootWeapon(op, { weaponId: opts.weaponId }, false, true);
+        if (!weapon) return { aborted: true, reason: "找不到可用的远程武器" };
+        const pointBlank = isInEnemyControlRange(next, op, ctx.params);
+        if (pointBlank) op.cannotRetaliate = true;
+        op.weaponUses = { ...op.weaponUses, [weapon.id]: (op.weaponUses[weapon.id] ?? 0) + 1 };
+        resolveShoot(next, guardOperativeId, opts.targetId, weapon, ctx.params, stateDiceRoller(next), {
+          secondaryTargetIds: opts.secondaryTargetIds ?? [],
+          hitWorsen: pointBlank ? 1 : 0,
+        });
+      } else {
+        const attackerWeapon = chooseMeleeWeapon(op, opts.weaponId, false, true);
+        const target = findOperative(next, opts.targetId);
+        const defenderWeapon = target ? pickWeapon(target, "melee", opts.defenderWeaponId) : null;
+        if (!target || !attackerWeapon || !defenderWeapon) {
+          return { aborted: true, reason: "找不到可用的近战武器" };
+        }
+        op.weaponUses = { ...op.weaponUses, [attackerWeapon.id]: (op.weaponUses[attackerWeapon.id] ?? 0) + 1 };
+        if (!target.cannotRetaliate) {
+          target.weaponUses = {
+            ...target.weaponUses,
+            [defenderWeapon.id]: (target.weaponUses[defenderWeapon.id] ?? 0) + 1,
+          };
+        }
+        resolveFight(next, guardOperativeId, opts.targetId, attackerWeapon, defenderWeapon, ctx.params, stateDiceRoller(next), {
+          defenderCannotRetaliate: target.cannotRetaliate,
+        });
+      }
+
+      // 被打断的敌方干员若在打断动作中失能，其激活立即结束并交接回合（[UL] p.3）
+      if (activeBefore && activeTeam && !findOperative(next, activeBefore.id)) {
+        advanceTurn(next, ctx.params, activeTeam);
+      }
       return next;
     },
   };
@@ -454,11 +644,14 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
       const next = cloneState(state);
       const op = findOperative(next, actorId)!;
       op.order = order;
+      op.onGuard = false; // order 被改变 → on guard 结束（[TW] p.7）
       op.activationStarted = true;
       op.aplSpent = 0;
       op.actionsUsed = new Set();
       op.weaponsUsed = [];
       next.activeOperativeId = op.id;
+      next.guardWindow = null;
+      next.guardInterruptUsed = false; // 新激活：每个敌方激活可被打断一次（[TW] p.7）
       return next;
     },
   };
@@ -621,6 +814,9 @@ export function chooseInitiative(
         op.actionsUsed = new Set();
         op.weaponsUsed = [];
         op.counteractedThisTp = false;
+        op.onGuard = false;
+        op.cannotCounteractThisTp = false;
+        op.cannotRetaliate = false;
       }
       next.activeOperativeId = null;
       next.gambitPassed = emptyTeamRecord(next.teams, () => false);

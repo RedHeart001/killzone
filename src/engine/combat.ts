@@ -513,6 +513,8 @@ export interface ShootSequenceResult {
 export interface ShootSequenceOptions {
   /** Blast 次要目标沿用主目标的掩体结论（[UL] p.6）。 */
   coverOverride?: boolean;
+  /** 本动作内 Hit stat 变差（Point-blank shot +1，[TW] p.7；Injured 之外的额外修正）。 */
+  hitWorsen?: number;
 }
 
 /**
@@ -534,7 +536,7 @@ export function resolveShootSequence(
   if (!attacker || !target) throw new Error("resolveShootSequence：攻击方或目标不存在");
 
   const cover = opts.coverOverride ?? inCover(state, attacker, target, params);
-  const attack = rollAttackDice(attacker, weapon, params, roller);
+  const attack = rollAttackDice(attacker, weapon, params, roller, opts.hitWorsen ?? 0);
 
   const dev = applyDevastating(state, attackerId, targetId, weapon, attack.criticals);
 
@@ -596,6 +598,8 @@ export function resolveShootSequence(
 export interface ShootResolutionOptions {
   /** Torrent x 的次要目标 id（由攻击方选择；顺序即结算顺序）。Blast 次要目标自动产生。 */
   secondaryTargetIds?: string[];
+  /** 本动作内 Hit stat 变差（Point-blank shot +1，[TW] p.7）。同样作用于 Hot 判定的生效 Hit。 */
+  hitWorsen?: number;
 }
 
 export interface ShootResolution {
@@ -644,8 +648,10 @@ export function resolveShoot(
     secondaries.push({ id });
   }
 
+  const hitWorsen = opts.hitWorsen ?? 0;
   const primaryResult = resolveShootSequence(state, attackerId, targetId, weapon, params, roller, {
     coverOverride: primaryCover,
+    hitWorsen,
   });
   const incapacitated: Incapacitated[] = [...primaryResult.incapacitated];
   const secondaryResults: ShootSequenceResult[] = [];
@@ -654,6 +660,7 @@ export function resolveShoot(
     if (!current || current.woundsCurrent <= 0) continue;
     const seq = resolveShootSequence(state, attackerId, sec.id, weapon, params, roller, {
       coverOverride: sec.coverOverride,
+      hitWorsen,
     });
     secondaryResults.push(seq);
     incapacitated.push(...seq.incapacitated);
@@ -664,7 +671,7 @@ export function resolveShoot(
     const attackerNow = findOperative(state, attackerId);
     if (attackerNow) {
       const [roll] = ensureRoll(roller(1), 1);
-      const hitStat = effectiveHitStat(attackerNow, weapon, params);
+      const hitStat = effectiveHitStat(attackerNow, weapon, params, hitWorsen);
       let damage = 0;
       if (roll! < hitStat) {
         damage = roll! * 2;
@@ -734,13 +741,28 @@ export function resolveFight(
   defenderWeapon: Weapon,
   params: RuleParams,
   roller: DiceRoller,
+  opts: { defenderCannotRetaliate?: boolean } = {},
 ): FightResult {
   const attacker = findOperative(state, attackerId);
   const defender = findOperative(state, defenderId);
   if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
 
   const attackerAttack = rollAttackDice(attacker, attackerWeapon, params, roller);
-  const defenderAttack = rollAttackDice(defender, defenderWeapon, params, roller);
+  // Point-blank shot 之后到被打断敌方激活结束前不能 retaliate（[TW] p.7）：
+  // 防守方不掷攻击骰、不参与 Strike/Block（规则未给出更多细则，口径见 rules-notes §12）。
+  const defenderAttack: AttackDiceResult = opts.defenderCannotRetaliate
+    ? {
+        hitStat: effectiveHitStat(defender, defenderWeapon, params),
+        normals: 0,
+        criticals: 0,
+        fails: 0,
+        rolledValues: [],
+        accurateNormals: 0,
+        rendingCrits: 0,
+        punishingNormals: 0,
+        severeCrits: 0,
+      }
+    : rollAttackDice(defender, defenderWeapon, params, roller);
   const log: FightStepLog[] = [];
 
   // Devastating 在保有 critical 时立即生效（双方骰子同一步骤保留，均结算）

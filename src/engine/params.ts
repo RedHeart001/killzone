@@ -46,6 +46,8 @@ export interface RuleParams {
     charge: number;
     shoot: number;
     fight: number;
+    /** Guard（Close Quarters 通用动作，1AP；[TW] p.7）。 */
+    guard: number;
   };
   /** Dash 的移动上限（与 Move 取小）。[LR] p.1「cannot move more than 3" or climb」 */
   dashCapIn: number;
@@ -82,7 +84,7 @@ export const KT3_PARAMS: RuleParams = {
   firstStrategyPhaseCp: 1,
   laterStrategyPhaseCp: { withInitiative: 1, withoutInitiative: 2 },
   ployCostCp: 1,
-  apCost: { reposition: 1, dash: 1, fallBack: 2, charge: 1, shoot: 1, fight: 1 },
+  apCost: { reposition: 1, dash: 1, fallBack: 2, charge: 1, shoot: 1, fight: 1, guard: 1 },
   dashCapIn: 3,
   chargeBonusIn: 2,
   counteract: { apCap: 1, moveCapIn: 2 },
