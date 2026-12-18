@@ -1,5 +1,8 @@
+import { baseGap, visibilityRatio } from "../geometry";
+import type { Obstacle } from "../geometry";
 import { stateHash } from "./canonical";
-import type { Action, Context, GameState, Operative, ReplayStep } from "./types";
+import type { RuleParams } from "./params";
+import type { Action, ActionKind, Context, GameState, Operative, ReplayStep, TeamId } from "./types";
 
 /**
  * 引擎核心：纯函数状态机（v4 §3.1）。
@@ -30,9 +33,180 @@ export function overlapsAt(state: GameState, selfId: string, position: { x: numb
   });
 }
 
+/**
+ * 阻挡视线的线段：Blocking 地形的轮廓边。
+ * 口径来自 [UL] p.2——Blocking 只有在「到达目标基座之前」被瞄准线穿过才算 intervening。
+ * 这里用「射向目标基座圆周采样点的线段是否与轮廓边相交」近似，相交即该采样点不可见；
+ * 边界贴基座的情形由 M2 用真实地形场景校准（见 rules-notes §10）。
+ */
+export function blockingWalls(state: GameState): Obstacle[] {
+  const segs: Obstacle[] = [];
+  for (const t of state.terrain) {
+    if (t.kind !== "blocking") continue;
+    for (let i = 0; i < t.outline.length; i++) {
+      segs.push({ kind: "wall", a: t.outline[i]!, b: t.outline[(i + 1) % t.outline.length]! });
+    }
+  }
+  return segs;
+}
+
+/** Visible：从干员头部能画一条无遮挡直线到目标的任一部分，基座本身排除在外。[LR] p.2 */
+export function isVisible(state: GameState, from: Operative, to: Operative): boolean {
+  return visibilityRatio(from.position, { position: to.position, baseRadius: to.baseRadius }, blockingWalls(state)) > 0;
+}
+
+/**
+ * Control range：可见 且 该距离以内；**相互成立**——单侧满足即双方互在 control range 内。
+ * [LR] p.2
+ */
+export function inControlRange(state: GameState, a: Operative, b: Operative, controlRangeIn: number): boolean {
+  if (a.id === b.id) return false;
+  if (baseGap(a, b) > controlRangeIn) return false;
+  return isVisible(state, a, b) || isVisible(state, b, a);
+}
+
+export function enemiesInControlRange(state: GameState, op: Operative, controlRangeIn: number): Operative[] {
+  return state.operatives.filter((o) => o.team !== op.team && inControlRange(state, op, o, controlRangeIn));
+}
+
+/** 两人对局里的另一方。 */
+export function otherTeam(state: GameState, team: TeamId | null): TeamId | null {
+  if (team === null) return null;
+  return state.teams.find((t) => t !== team) ?? null;
+}
+
+/** 某方是否还有 ready 的干员（用于交替激活与 TP 结束判定）。 */
+export function hasReadyOperative(state: GameState, team: TeamId): boolean {
+  return state.operatives.some((o) => o.team === team && o.deployed && o.activationState === "ready");
+}
+
+/** 同一动作一次激活只能做一次，除非规则给了例外。[LR] p.1；例外如 [LG] p.6 的 Astartes */
+export function canRepeat(op: Operative, kind: ActionKind): boolean {
+  return !op.actionsUsed.has(kind) || op.repeatExceptions.has(kind);
+}
+
+/**
+ * 掩体判定（第一版口径，待 M2 用真实地形校准）。
+ * [LR] p.2：目标与射击者相距 2" 以内不可能有掩体；否则看其 control range 内有无 intervening terrain。
+ * 这里用「有部分圆周被挡」近似「存在 intervening terrain」，
+ * 而 [UL] p.2 的「到达基座之前才算」与 [UL] p.4 的 Vantage 例外尚未建模——记入 rules-notes §10。
+ */
+export function inCover(state: GameState, from: Operative, target: Operative, params: RuleParams): boolean {
+  if (baseGap(from, target) <= params.coverExemptIn) return false;
+  const walls: Obstacle[] = state.terrain
+    .filter((t) => t.kind === "blocking" || t.kind === "heavy")
+    .flatMap((t) =>
+      t.outline.map((p, i) => ({ kind: "wall" as const, a: p, b: t.outline[(i + 1) % t.outline.length]! })),
+    );
+  return visibilityRatio(from.position, { position: target.position, baseRadius: target.baseRadius }, walls) < 1;
+}
+
+/**
+ * 受「每次激活同一动作只能做一次」约束的动作集合（[LR] p.1）。
+ * 部署、选 order、结束激活、花 CP 的 ploy 都不在其中——ploy 是玩家在用，不是干员在做动作。
+ */
+const OPERATIVE_ACTIONS: readonly ActionKind[] = [
+  "reposition",
+  "dash",
+  "fall_back",
+  "charge",
+  "shoot",
+  "fight",
+  "guard",
+  "unique",
+];
+
+export function isOperativeAction(kind: ActionKind): boolean {
+  return OPERATIVE_ACTIONS.includes(kind);
+}
+
+/**
+ * 引擎级闸门。v4 §1.2 的「引擎管能不能做」必须集中在这一处，而不是散落到每个动作里——
+ * 否则一个 canExecute 恒真的动作就能绕过 APL 上限（本轮实测踩过）。
+ * 返回 null 表示放行，返回字符串表示拒绝理由。
+ *
+ * 依据：阶段流与交替激活 [LR] p.1；APL 是本次激活的 AP 上限 [UL] p.8；
+ * 同一动作每次激活限一次 [LR] p.1，例外见 Operative.repeatExceptions；
+ * 每次激活必须先选 order，且同一时刻只有一枚干员处于激活中。
+ */
+export function activationGate(state: GameState, action: Action, params: RuleParams): string | null {
+  // ---- 流程动作（不属于某枚干员） ----
+  if (action.kind === "start_deployment") {
+    return state.phase === "setup" ? null : "start_deployment 只在 setup 阶段合法";
+  }
+  if (action.kind === "roll_initiative") {
+    if (state.phase !== "turning_point" || state.subPhase !== "strategy") {
+      return "roll_initiative 只在 Strategy phase 合法";
+    }
+    return state.strategyStep === "roll" ? null : "本 TP 的 initiative 已经掷过";
+  }
+  if (action.kind === "choose_initiative") {
+    if (state.phase !== "turning_point" || state.subPhase !== "strategy" || state.strategyStep !== "decide") {
+      return "choose_initiative 只在 initiative 待决定的 Strategy phase 合法";
+    }
+    if (action.actorId !== state.initiativeDecider) {
+      return `只有 ${state.initiativeDecider} 有权决定 initiative`;
+    }
+    return null;
+  }
+  if (action.kind === "pass_gambit" || action.kind === "strategic_gambit") {
+    if (state.phase !== "turning_point" || state.subPhase !== "strategy" || state.strategyStep !== "gambits") {
+      return `${action.kind} 只在 Strategy phase 的 gambit 轮次合法`;
+    }
+    if (action.actorId !== state.activeTeam) return `现在轮到 ${state.activeTeam} 行动`;
+    return null;
+  }
+
+  // ---- 以下动作 actorId 都是干员 id ----
+  const op = findOperative(state, action.actorId);
+  if (!op) return `找不到干员 ${action.actorId}`;
+
+  if (action.kind === "deploy") {
+    if (state.phase !== "deploy") return "部署动作只在 deploy 阶段合法";
+    if (op.deployed) return `${op.id} 已经部署`;
+    if (op.team !== state.activeTeam) return `现在轮到 ${state.activeTeam} 部署`;
+    return null;
+  }
+  if (state.phase !== "turning_point") return `${action.kind} 只在 turning_point 阶段合法`;
+
+  // Ploy 是玩家在火拼/策略阶段付 CP 使用的东西，不占某个干员的激活窗口
+  if (action.kind === "spend_cp") return null;
+
+  if (state.subPhase !== "firefight") return `${action.kind} 只在 Firefight 子阶段合法`;
+
+  if (action.kind === "activate") {
+    if (!op.deployed) return `${op.id} 尚未部署`;
+    if (op.team !== state.activeTeam) return `现在轮到 ${state.activeTeam} 激活`;
+    if (op.activationState !== "ready") return `${op.id} 已 expended`;
+    if (state.activeOperativeId !== null) return `当前已有激活中的干员 ${state.activeOperativeId}`;
+    if (op.activationStarted) return `${op.id} 本次激活已经开始，order 要先于任何动作选定`;
+    return null;
+  }
+  if (action.kind === "end_activation") {
+    if (state.activeOperativeId !== op.id || !op.activationStarted) {
+      return `${op.id} 不是当前激活中的干员`;
+    }
+    return null;
+  }
+  if (!isOperativeAction(action.kind)) return `未知或当前不可用的动作 ${action.kind}`;
+
+  if (!op.deployed) return `${op.id} 尚未部署`;
+  if (state.activeOperativeId !== op.id) return `${op.id} 不是当前激活中的干员`;
+  if (!op.activationStarted) return `${op.id} 尚未开始激活（先选定 order）`;
+  if (op.activationState !== "ready") return `${op.id} 已 expended`;
+  if (op.order === null) return `${op.id} 尚未选定 order`;
+  if (action.cost.ap > 0 && aplRemaining(op) < action.cost.ap) {
+    return `${op.id} 的 APL 已用尽（剩 ${aplRemaining(op)}，需 ${action.cost.ap}）`;
+  }
+  if (!canRepeat(op, action.kind)) {
+    return `${op.id} 本次激活已做过 ${action.kind}`;
+  }
+  return null;
+}
+
 /** 枚举合法动作。AI 只能从这个清单里挑，这是「AI 造不出非法状态」的唯一保证。 */
 export function legalActions(candidates: Action[], state: GameState, ctx: Context): Action[] {
-  return candidates.filter((a) => a.canExecute(state, ctx));
+  return candidates.filter((a) => activationGate(state, a, ctx.params) === null && a.canExecute(state, ctx));
 }
 
 export interface Committed {
@@ -53,6 +227,10 @@ export interface Rejected {
 export function commit(state: GameState, action: Action, ctx: Context): Committed | Rejected {
   const before = stateHash(state);
 
+  const gate = activationGate(state, action, ctx.params);
+  if (gate) {
+    return { ok: false, reason: "illegal", detail: `动作 ${action.id} 被引擎闸门拦下：${gate}`, hash: before };
+  }
   if (!action.canExecute(state, ctx)) {
     return { ok: false, reason: "illegal", detail: `动作 ${action.id} 在当前状态下不合法`, hash: before };
   }
@@ -87,13 +265,14 @@ function payCost(next: GameState, action: Action, before: GameState): GameState 
   const out = next;
   const actor = findOperative(out, action.actorId);
 
-  if (actor && action.cost.ap > 0) {
+  // 只有干员动作进入 AP/动作限次台账；流程动作、选 order、部署、结束激活、ploy 都不算
+  if (actor && isOperativeAction(action.kind)) {
     actor.aplSpent += action.cost.ap;
     actor.actionsUsed.add(action.kind);
   }
 
   if (action.cost.cp && action.cost.cp > 0) {
-    const team = actor?.team;
+    const team = actor?.team ?? (out.teams.includes(action.actorId) ? action.actorId : undefined);
     if (!team) throw new Error(`动作 ${action.id} 要扣 CP，但找不到行动者 ${action.actorId} 的阵营`);
     const have = before.cp[team] ?? 0;
     out.cp = { ...out.cp, [team]: have - action.cost.cp };

@@ -12,39 +12,96 @@ export interface Point {
   y: number;
 }
 
-/** 对局阶段骨架（v4 §3.2）。子阶段顺序与每阶段禁令待 M0 复核。 */
-export type Phase = "setup" | "deploy" | "scout" | "turning_point" | "game_end";
+/**
+ * 对局阶段骨架（第 3 版，[LR] p.1）。
+ * 第 3 版没有 scout 阶段：部署即 Conceal，随后进入 TP（rules-notes §2）。
+ * 每个 TP 内再分 Strategy → Firefight 两个子阶段，见 TurningPointPhase。
+ */
+export type Phase = "setup" | "deploy" | "turning_point" | "game_end";
 
-/** 待 M0 复核：第 3 版对「本 TP 是否已激活」的命名与取值。 */
+/** TP 内的两个子阶段（[LR] p.1「Each turning point includes a Strategy and Firefight phase」）。 */
+export type TurningPointPhase = "strategy" | "firefight";
+
+/**
+ * Strategy phase 内部的步骤：
+ * roll = 双方掷 1D6 决定谁有决定权；decide = 决定权持有者指定 initiative 归属；
+ * gambits = 从 initiative 方开始轮流使用 STRATEGIC GAMBIT 或 pass，直到连续两次 pass。
+ */
+export type StrategyStep = "roll" | "decide" | "gambits";
+
+/** 第 3 版对「本 TP 是否已激活」的命名与取值（[LR] p.1）。 */
 export type ActivationState = "ready" | "expended";
 
-/** 待 M0 复核：第 3 版的 order 种类。 */
+/** 第 3 版的 order 只有两种（rules-notes §4，Lite Rules p.1）。 */
 export type Order = "engage" | "conceal";
+
+/** 通用动作类型，AP 费用见 RuleParams.apCost（rules-notes §3.1）。 */
+export type ActionKind =
+  | "deploy"
+  | "activate" // 激活开始时选定 order，不算「动作」
+  | "reposition"
+  | "dash"
+  | "fall_back"
+  | "charge"
+  | "shoot"
+  | "fight"
+  | "guard"
+  | "unique"
+  | "spend_cp"
+  | "end_activation"
+  // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
+  | "start_deployment" // setup → deploy，随机决定部署 initiative
+  | "roll_initiative" // 每个 Strategy phase 掷骰决定谁有 initiative 决定权
+  | "choose_initiative" // 决定权持有者指定 initiative 归属，并执行 CP 发放与 ready
+  | "pass_gambit" // Strategic gambit 轮次里 pass
+  | "strategic_gambit"; // 使用一个 strategy ploy
 
 export type ObjectiveKind = "primary" | "secondary";
 
 export interface Operative {
   id: string;
   team: TeamId;
+  /** 是否已经部署到棋盘；未部署的干员不参与部署批次计数前的任何行动。 */
+  deployed: boolean;
   /** 英寸坐标；渲染时才换算像素（v4 §4.4）。 */
   position: Point;
   /** 基座半径，所有几何判定都要用它，不能用点。 */
   baseRadius: number;
-  woundsCurrent: number;
-  /** 待 M0 复核：数据卡上的 APL 上限。 */
+  /** 数据卡 MOVE，英寸。这是干员属性，不是全局规则参数（rules-notes §0）。 */
+  moveIn: number;
+  /** 数据卡 APL：一次激活内可花的 AP 上限（rules-notes §3，Update Log p.8）。 */
   aplBase: number;
+  /** 数据卡 SAVE，如 3 表示 3+。 */
+  save: number;
+  woundsMax: number;
+  woundsCurrent: number;
   /** 本次激活已花费；由引擎在 commit 成功时累加，不是动作自己扣。 */
   aplSpent: number;
-  /** 本次激活已执行过的动作类型，用于「同动作限次」类约束。 */
-  actionsUsed: Set<string>;
+  /**
+   * 本次激活已执行过的动作类型。默认同一动作一次激活只能做一次
+   * （Lite Rules p.1），阵营规则可放宽——见 repeatExceptions。
+   */
+  actionsUsed: Set<ActionKind>;
+  /**
+   * 允许重复执行的例外，由阵营/干员规则填充。
+   * 例：Legionaries 的 Astartes 规则允许每次激活做两次 Shoot 或两次 Fight（[LG] p.6）。
+   */
+  repeatExceptions: Set<ActionKind>;
   activationState: ActivationState;
   /**
+   * 本次激活是否已经开始。KT3 里「激活」是一个事件：先选 order，再做动作（[LR] p.1）。
+   * 开始激活时引擎清空 aplSpent 与 actionsUsed；结束（expended）时复位。
+   */
+  activationStarted: boolean;
+  /**
    * null = 本 TP 尚未被分配 order。
-   * 与 activationState 正交，绝不能合并成一个枚举（v4 §4.3）。
+   * 与 activationState 正交，绝不能合并成一个枚举（v4 §4.3；order 标记的正反面正是 ready/expended）。
    */
   order: Order | null;
-  /** 待 M0 复核：眩晕、灼烧等状态标记的集合。 */
+  /** 眩晕、灼烧等状态标记的集合。 */
   statuses: Set<string>;
+  /** Counteract 每人每 TP 只能一次（[LR] p.1）。 */
+  counteractedThisTp: boolean;
 }
 
 export interface ObjectiveState {
@@ -57,13 +114,14 @@ export interface ObjectiveState {
   controlledTps: Record<TeamId, number>;
 }
 
-/** 待 M0 复核：第 3 版实际的 CP 收支项。 */
+/** 第 3 版的 CP 收支项（rules-notes §6）。 */
 export type CpReason =
-  | "tp_gain"
-  | "objective"
-  | "reroll"
-  | "stratagem"
-  | "mission_action";
+  | "start" // 开局各 2CP
+  | "strategy_phase_gain" // 首个 Strategy phase 各 +1；之后有先手 +1、无先手 +2
+  | "strategic_gambit" // Strategy phase 用的 ploy，1CP
+  | "firefight_ploy" // Firefight phase 用的 ploy，1CP
+  | "command_re_roll" // 唯一的「每 TP 可重复」firefight ploy
+  | "mission_action"; // 任务包给的行动
 
 export interface CpEvent {
   tp: number;
@@ -78,14 +136,58 @@ export interface RngState {
   drawn: number;
 }
 
+/**
+ * 地形特征。M0 补进状态模型：control range 的定义是「可见且 1" 以内」（[LR] p.2），
+ * 而可见性取决于 intervening terrain——v4 的 GameState 里没有地形，那条判定根本写不出来。
+ *
+ * 第 3 版的地形类型全集在完整核心规则书里（付费），此处只放已确认出现的类型；
+ * 判定细则（如「Blocking 只在到达基座之前穿过才算 intervening」）见 rules-notes §5。
+ */
+export type TerrainKind =
+  | "blocking"
+  | "heavy"
+  | "accessible"
+  | "ceiling"
+  | "vantage"
+  | "exposed"
+  | "insignificant";
+
+export interface TerrainFeature {
+  id: string;
+  kind: TerrainKind;
+  /** 俯视轮廓，英寸坐标；边线用于遮挡判定。 */
+  outline: Point[];
+}
+
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
   edition: string;
+  /** 双方阵营 id（顺序只用于掷骰归属，不表示先后）。 */
+  teams: TeamId[];
   phase: Phase;
-  /** 当前 Turning Point 序号；setup 阶段为 0。 */
+  /** 当前 Turning Point 序号；setup/deploy 阶段为 0。 */
   tp: number;
+  /** 仅 phase === "turning_point" 时非 null。 */
+  subPhase: TurningPointPhase | null;
+  /** 仅 subPhase === "strategy" 时非 null。 */
+  strategyStep: StrategyStep | null;
+  /** 本 TP 拥有 initiative 的一方；setup 阶段为 null，部署前随机决定。 */
+  initiative: TeamId | null;
+  /** 当前行动方：部署批次 / 策略 gambit 轮次 / 火拼激活。 */
+  activeTeam: TeamId | null;
+  /** 掷骰后等待决定 initiative 归属的一方；无待决为 null。 */
+  initiativeDecider: TeamId | null;
+  /** 正在进行中的激活所属干员；火拼阶段同一时刻只能有一枚。 */
+  activeOperativeId: string | null;
+  /** 策略阶段每个玩家最近一次选择是否为 pass（连续两次 pass 结束 strategy phase）。 */
+  gambitPassed: Record<TeamId, boolean>;
+  /** 本 TP 每个玩家已用过的 strategic gambit id（每个 STRATEGIC GAMBIT 每 TP 限一次）。 */
+  gambitsUsed: Record<TeamId, string[]>;
+  /** 任务给定的双方部署区（英寸坐标多边形）；deploy 只认这里。 */
+  dropZones: Record<TeamId, Point[]>;
   operatives: Operative[];
   objectives: ObjectiveState[];
+  terrain: TerrainFeature[];
   vp: Record<TeamId, number>;
   cp: Record<TeamId, number>;
   cpLedger: CpEvent[];
@@ -108,14 +210,6 @@ export interface ActionCost {
 export interface Context {
   readonly params: RuleParams;
 }
-
-export type ActionKind =
-  | "deploy"
-  | "move"
-  | "shoot"
-  | "charge"
-  | "spend_cp"
-  | "end_activation";
 
 /**
  * 动作中途做不完时返回它。引擎据此**丢弃新状态、保留旧状态**，

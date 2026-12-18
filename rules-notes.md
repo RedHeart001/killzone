@@ -1,118 +1,329 @@
-# M0 · 第 3 版规则复核笔记（待填）
+# M0 · 第 3 版规则复核笔记
 
-这是里程碑 M0 的交付物骨架。**每一条都必须标 PDF 页码**，验收方式是随机抽 10 条翻开原文全对。
+来源全部为 Warhammer Community 免费官方 PDF，存放于 `data/sources/official/`（已 gitignore，不入库、不分发）。
 
-三条填写纪律：
+| 代号 | 文件 | 版本标注 |
+|---|---|---|
+| **[LR]** | `eng_jul25_kt_lite_rules-*.pdf` | Lite Rules，© 2024，页面标注 Last Updated 23/07/2025，共 3 页 |
+| **[UL]** | `eng_02-12_kt_key_downloads_core_rules_update_log-*.pdf` | Core Rules: Update Log，勘误与注释均标 NOVEMBER '26，共 9 页 |
+| **[LG]** | `eng_28-10_kill_team_team_rules_legionaries-*.pdf` | Legionaries 队伍规则，Last Updated 28/10/2026，共 15 页 |
+| **[UE]** | `eng_02-12_kt_key_downloads_universal_equipment-*.pdf` | Universal Equipment，Last Updated 02/12/2026，共 7 页 |
+| **[KA]** | `eng_09-12_kill_team_mission_packs_killzone_armageddon-*.pdf` | Mission Pack: Killzone Armageddon，Last Updated 09/12/2026，共 6 页（**仅地形/规则页，无任务图与计分**） |
+| **[TW]** | `eng_28-10_kill_team_mission_packs_killzone_tomb_world-*.pdf` | Mission Pack: Killzone Tomb World，Last Updated 28/10/2026，共 9 页（**仅地形与 Close Quarters 规则，无任务图与计分**） |
 
-1. **不许凭记忆写。** 手上没有的 PDF 一律留空，不要按第 2 版（2021）假设填。方案 v4 §4.3 的 warn 说得很明白：状态模型是按第 2 版心智写的，这里就是把它换成第 3 版事实的地方。
-2. **只记取值与结论，不抄原文句子。** 这是 §8.1 的边界——转译产物存参数，不存法律文本。
-3. **填不进来的项写「PDF 里没有」而不是留空**，两者含义不同：前者要去查任务包或 FAQ，后者是还没做。
-
-需要放进 `data/sources/official/`（已在 `.gitignore` 内，不会进仓库）：
-
-- 第 3 版核心规则 PDF
-- 至少 1 个任务包 PDF
-- 至少 1 支队伍的规则 PDF
+页码一律指 **PDF 页序**（不是印刷页码）。数据卡右下角圆圈里的数字（本批全部是 **32**）是卡牌编号，不是点数；本批 Legionaries 规则页未印点数，本文不填点数。
 
 ---
 
-## 1. 对局骨架（喂给 `GameState.phase` / `tp`）
+## 0. 本表推翻了 v4 的三处假设
 
-| 条目 | 取值 | PDF 页码 |
+| v4 原文 | 第 3 版事实 | 出处 |
 |---|---|---|
-| 一局共几个 Turning Point | | |
-| TP 之间的完整子阶段顺序 | | |
-| 一个 TP 何时结束 | | |
-| 胜负判定条件 | | |
-| 平局怎么处理 | | |
-
-## 2. 阶段流（v4 §3.2 的骨架对不对）
-
-| 条目 | 取值 | PDF 页码 |
-|---|---|---|
-| 部署阶段：可放几枚、部署区怎么定 | | |
-| 有没有侦察阶段、给什么选项（移动距离 / 先后手） | | |
-| 先后手怎么决定 | | |
-| 各阶段哪些动作可用 | | |
-
-## 3. 激活与 APL（喂给 `Operative`）
-
-| 条目 | 取值 | PDF 页码 |
-|---|---|---|
-| 激活状态的实际命名（是不是 ready/expended，还是别的词） | | |
-| 每枚干员的 APL 上限是固定值还是随干员变化 | | |
-| 交替激活的确切轮换规则 | | |
-| 「本 TP 未激活」在规则里怎么表述 | | |
-
-## 4. Order（v4 §4.3 要求与激活状态分列）
-
-| 条目 | 取值 | PDF 页码 |
-|---|---|---|
-| order 有哪几种 | | |
-| 什么时候分配、什么时候公开 | | |
-| order 影响哪些判定（能否被射 / 能否被选为目标 / 移动限制） | | |
-
-## 5. 移动与几何阈值（喂给 `RuleParams`）
-
-| 条目 | 取值 | PDF 页码 |
-|---|---|---|
-| `moveCapIn`：单次移动距离上限 | | |
-| `engagementLockIn`：交战距离定义（量基座边缘还是圆心） | | |
-| 距离测量的官方口径（基座边缘之间？） | | |
-| Cover line 的判定画法（从哪到哪的锥形） | | |
-| `cover.lightRatio` / `cover.heavyRatio`：可见到什么程度算掩体 | | |
-| 掩体分几级，各级效果 | | |
-| 坠落 / 障碍 / 危险地形规则 | | |
-
-## 6. 指挥点 CP（喂给 `CpReason` / `cpLedger`）
-
-| 条目 | 取值 | PDF 页码 |
-|---|---|---|
-| 起始 CP 数 | | |
-| 每个 TP 是否获得 CP，获得几点 | | |
-| 次要目标 / 主要目标给不给 CP | | |
-| 重掷花费几点 | | |
-| 重掷能作用在哪一步（命中 / 致伤 / 防御） | | |
-| 有没有 Strategic Ploys，花费与使用时机 | | |
-| 有没有 Firefight Ploys，花费与使用时机 | | |
-| CP 上限 | | |
-
-## 7. 射击与近战结算序列（M0 之后才动 `shoot` / `charge`）
-
-| 条目 | 取值 | PDF 页码 |
-|---|---|---|
-| 射击序列的每一步顺序 | | |
-| 命中 / 致伤 / 防御骰的判定方式 | | |
-| 伤害如何分配到伤口 | | |
-| 近战与射击的差别 | | |
-| 哪些步骤可被重掷介入 | | |
-
-## 8. 任务包（喂给 `ObjectiveState` / `deploy_zone`）
-
-| 条目 | 取值 | PDF 页码 |
-|---|---|---|
-| 主要 objective 数量与计分规则 | | |
-| 次要 objective / 任务动作有哪些 | | |
-| VP 在什么时点结算（TP 末？终局？） | | |
-| 部署区形状与位置怎么描述（多边形顶点从哪来） | | |
-| 棋盘尺寸 | | |
-
-## 9. 状态标记
-
-| 条目 | 取值 | PDF 页码 |
-|---|---|---|
-| 第 3 版的状态标记全集（眩晕、灼烧……） | | |
-| 每种标记的作用与持续时间 | | |
-
-## 10. Battle-relevant FAQ / 勘误
-
-| 条目 | 取值 | 来源与日期 |
-|---|---|---|
-| 当前官方更新批次号 | | |
-| 与本引擎相关的勘误 | | |
+| 「一枚 APL 2 的干员」「数据卡上的 APL，通常 2」 | Legionaries 全部 10 张数据卡 **APL = 3** | [LG] p.1–3 |
+| 把移动距离上限当作全局规则参数 | **Move 是每枚干员的属性**（Legionaries 全员 6"），全局参数只管 control range 之类 | [LG] p.1–3；[LR] p.1 |
+| 状态模型只有 AP 消耗与激活状态 | 还多一条独立限制：「除非另有说明，一次激活内**同一动作不能做第二次**」，且可被阵营规则放宽 | [LR] p.1；[LG] p.6 |
 
 ---
 
-## 填完之后
+## 1. 对局骨架
 
-把结论落成 `data/hand/*.json`（进仓库），键名对应 `src/engine/params.ts` 的 `RuleParams`，每个值带 `pdfPage`。`assertComplete()` 会在任何取值为 null 时拒绝开局——这是刻意设计的闸门，别绕过去填假值。
+| 条目 | 取值 | 出处 |
+|---|---|---|
+| 一局几个 Turning Point | **4 个**，除非任务包另有说明 | [LR] p.1「A battle includes four turning points (unless specified otherwise)」 |
+| 每个 TP 的子阶段 | **Strategy phase → Firefight phase**，就这两个 | [LR] p.1 |
+| TP 何时结束 | 当**所有**干员都 expended 时该 TP 结束 | [LR] p.1「When all operatives are expended, the turning point ends」 |
+| 棋盘尺寸 | **30" × 22"**，除非任务包另有说明 | [LR] p.1 |
+| 骰子 | 10 面骰（D6 表述见下，实际是 six-sided dice） | [LR] p.1「10 six-sided dice (D6)」 |
+| 胜负判定 | 由任务包决定 | 待任务包节 §8 |
+
+## 2. 部署与侦察
+
+| 条目 | 取值 | 出处 |
+|---|---|---|
+| 谁先部署 | 随机决定谁有 initiative，由其选棋盘一条边；对面即对方一侧 | [LR] p.1 |
+| 部署区 | 每方的 **drop zone 是距自己那条 killzone 边 3" 以内** | [LR] p.1「Each player's drop zone is within 3" of their killzone edge」 |
+| 部署顺序 | 有 initiative 者先，双方**轮流各放三分之一**（向上取整） | [LR] p.1 |
+| 落点约束 | 必须**完全位于** drop zone 内，且放置时给 **Conceal order** | [LR] p.1 |
+| 有没有独立的侦察阶段 | **没有**。第 3 版是「部署即 Conceal」，v4 §3.2 里的 scout 阶段应删 | [LR] p.1 |
+| 先后手怎么决定 | 每个 Strategy phase 双方各掷 1D6，点数高者决定谁有 initiative；平局则由**当前没有** initiative 的一方决定 | [LR] p.1 |
+
+> **v4 §3.2 的阶段骨架需要修正**：`setup → deploy → scout → turning_point ×4 → game_end` 里的 `scout` 在第 3 版不存在。
+
+## 3. 激活、AP 与 APL
+
+| 条目 | 取值 | 出处 |
+|---|---|---|
+| 激活顺序 | Firefight phase 内双方**交替激活** ready 的友方干员，有 initiative 者先 | [LR] p.1 |
+| 激活时先做什么 | **先给它选 order（Engage 或 Conceal）**，然后才做动作 | [LR] p.1 |
+| APL 是不是上限 | **是**。APL stat 被中途调低时「That operative can only spend AP equal to its new APL stat」 | [UL] p.8 |
+| 同一动作能否重复 | **默认不能**，一次激活内同一动作只能做一次，除非规则另有说明 | [LR] p.1 |
+| 激活结束 | 干员变 expended；全部 expended 则该 TP 结束 | [LR] p.1 |
+| Counteract（反制激活） | 我方全 expended 而对方还有 ready 时，可选一枚**已 expended 且 order 为 Engage** 的友方干员免费做一次 **1AP 动作**；每人每 TP 只能一次；期间**移动不得超过 2"**；[UL] 修订：**Guard 动作除外** | [LR] p.1；[UL] p.3 |
+| Counteract 与 Accessible 地形 | 2" 上限会被「移动算作更远」的规则影响，因此**反制时通常无法穿过 Accessible 地形** | [UL] p.8 |
+| 立即 expended 会不会触发 on guard 打断 | 不会 | [UL] p.8 |
+
+### 3.1 六个通用动作与 AP 费用（第 3 版实测）
+
+| 动作 | AP | 关键约束 | 出处 |
+|---|---|---|---|
+| **Reposition** | **1** | 移动不超过 Move 属性；不能停进敌方 control range；若已在敌方 control range 内则不能做；与 Charge / Fall Back 互斥（同一次激活内） | [LR] p.1 |
+| **Dash** | **1** | 同 Reposition，但**最多 3"** 且不能 climb；与 Charge 互斥 | [LR] p.1 |
+| **Fall Back** | **2** | 可以进入敌方 control range 但**不能结束在那里**；只有当有敌方干员在其 control range 内时才能做 | [LR] p.1 |
+| **Charge** | **1** | 比 Reposition **多 2"**；可以且必须停进敌方 control range；Conceal order 时不能做；已在敌方 control range 内不能做；与 Reposition / Dash / Fall Back 互斥 | [LR] p.1 |
+| **Shoot** | **1** | Conceal order 时不能做；处于敌方 control range 内不能做 | [LR] p.1 |
+| **Fight** | **1** | 必须有敌方干员在其 control range 内 | [LR] p.1 |
+
+> v4 §4.5 举例用的「Reposition → Shoot」序列成立，两者都是 1AP，一枚 APL 3 的干员还能再做一个。
+
+## 4. Order
+
+| 条目 | 取值 | 出处 |
+|---|---|---|
+| 种类 | **Engage / Conceal** 两种，与 v4 一致 | [LR] p.1 |
+| 何时分配 | 部署时给 Conceal；此后**每次激活时先选** | [LR] p.1 |
+| 是否公开 | 用实体 order 标记（Ready / Expended 两面），**规则未要求隐藏**——v4 §4.5 的「不完全信息 + 信念分布」假设需要重新审视 | [LR] p.1 |
+| Engage 效果 | 可正常做动作，可 counteract | [LR] p.1 |
+| Conceal 效果 | **在 cover 时不是合法目标**；但**不能做 Shoot 与 Charge** | [LR] p.1 |
+| 与激活状态的关系 | 两个独立维度，order 标记的正反面就是 ready/expended——**印证 v4「必须分两列」** | [LR] p.1 |
+
+## 5. 几何阈值
+
+| 条目 | 取值 | 出处 |
+|---|---|---|
+| **Control range** | **可见 且 1" 以内**；且是**相互的**——只要单侧成立，双方就互在对方 control range 内 | [LR] p.2 |
+| 掩体免疫距离 | 两干员**相距 2" 以内时不可能有 cover**（太近没法躲） | [LR] p.2 |
+| Cover 判定 | 从一枚干员看另一枚：若其 **control range 内**存在 intervening terrain 则有 cover | [LR] p.2 |
+| intervening 的精确定义 | **Blocking terrain 只有在「到达目标基座之前」被瞄准线穿过才算 intervening**；线贴着目标基座下方穿过不算 | [UL] p.2 |
+| Vantage 地形的例外 | 从下方瞄在 Vantage 上的目标时，若高于瞄准线的 rampart 落在**目标的 control range 内**，算 intervening | [UL] p.4 |
+| Visible 定义 | 从干员**头部**画一条无遮挡直线到目标**任一部分**（**基座本身排除在外**） | [LR] p.2 |
+| cover 与 obscured 不叠加 | 同一地形特征不能同时给 cover 和 obscured，防守方**二选一** | [UL] p.3 |
+| 基座能否压在小地形上 | Volkus Strongholds 的 Vantage 边缘小块地形上**不可以**放基座 | [UL] p.2 |
+| climb 的连续条件 | 只要下一块地形在**水平 1"、垂直 3"** 以内就能继续爬；垂直距离先累加再取整 | [UL] p.9 |
+| 攀爬/穿越的额外消耗是否计入距离限制 | **计入** | [UL] p.8 |
+| 军表/目标标记的距离 | 携带 mission/objective 标记时，**标记与该干员等距** | [UL] p.3 |
+
+## 6. 指挥点 CP
+
+| 条目 | 取值 | 出处 |
+|---|---|---|
+| 开局 CP | **双方各 2CP** | [LR] p.1 |
+| 第一个 Strategy phase | 双方**各 +1CP** | [LR] p.1 |
+| 之后的 Strategy phase | **有 initiative 者 +1CP，无 initiative 者 +2CP** | [LR] p.1 |
+| Ploy 通用费用 | **1CP** | [LR] p.1 |
+| Strategy ploy 使用次数 | 每个 STRATEGIC GAMBIT **每 TP 只能用一次**；双方轮流使用或跳过，直到连续两次跳过 | [LR] p.1 |
+| Firefight ploy 使用次数 | 除 **Command Re-roll** 外，每个 ploy **每 TP 只能用一次**；只能在 Firefight phase 用（除非 ploy 自己写明） | [LR] p.1；[UL] p.8 |
+| Command Re-roll | Firefight ploy，在掷完攻击骰或防御骰后使用，**重掷其中一枚** | [LR] p.1 |
+| 重掷的边界 | 「You can never re-roll a dice roll more than once」——不能对一个已是重掷结果的骰子再重掷 | [UL] p.7 |
+| CP 上限 | Lite Rules **未给** | 需完整核心规则书，**无法核实** |
+
+## 7. 射击与近战结算
+
+### 7.1 Shoot（6 步）
+
+| 步 | 内容 | 出处 |
+|---|---|---|
+| 1 | 攻击方选该干员的一件 ranged 武器 | [LR] p.2 |
+| 2 | 选一个**合法目标**，且该目标**周围没有攻击方的友军在其 control range 内** | [LR] p.2 |
+| 3 | 攻击方掷 **Atk** 数量的 D6，≥ **Hit** 为成功；**6 恒为成功且是 critical**，**1 恒为失败** | [LR] p.2 |
+| 4 | 防守方掷 **3 枚**防御骰，≥ **Save** 为成功；**若目标有 cover，可额外直接把一枚防御骰算作 normal success（不用掷）** | [LR] p.2 |
+| 5 | 防守方分配成功防御骰去挡攻击骰：normal 挡 normal；**两枚 normal 挡一枚 critical**；critical 可挡 normal 或 critical | [LR] p.2 |
+| 6 | 未被挡住的攻击骰造成伤害：normal → **Normal Dmg**（Dmg 第一值），critical → **Critical Dmg**（第二值） | [LR] p.2 |
+
+- 伤害骰的结算顺序：多个成功是**同时**结算的，防守方可以挑一个来减免/忽略（如 Warding Shield） [UL] p.6
+- Blast 的次要目标**不是「选」出来的**，因此「不能被选为目标」类规则不阻止它成为次要目标 [UL] p.6
+- 伤害为 0 或更少 → 失能并移出棋盘 [LR] p.2
+
+### 7.2 Fight（4 步，双方都掷）
+
+| 步 | 内容 | 出处 |
+|---|---|---|
+| 1 | 攻击方选一枚在其 control range 内的敌方干员，该干员会**反击** | [LR] p.2 |
+| 2 | 双方各选一件 melee 武器 | [LR] p.2 |
+| 3 | 双方各掷自己武器 **Atk** 数量的 D6，≥ Hit 为成功 | [LR] p.2 |
+| 4 | 从攻击方开始**交替**处理未被挡住的攻击骰，每次选择 Strike（造伤）或 Block（挡对方一枚未处理成功） | [LR] p.2 |
+
+- 若某一方先没有未处理骰，另一方处理其余全部；若该序列中有干员失能，**动作当场结束**，然后移除失能干员 [UL] p.3
+
+### 7.3 伤害与受伤状态
+
+| 条目 | 取值 | 出处 |
+|---|---|---|
+| Wounds | 干员属性，伤害直接扣减 | [LR] p.2 |
+| **Injured 阈值** | 剩余伤口 **少于起始值的一半** | [LR] p.2 |
+| Injured 效果 | **Move 减 2"**，且武器 **Hit 变差 1** | [LR] p.2 |
+| 动作中途变 Injured | 该动作**做完才生效**；但武器规则的改动**立即生效** | [UL] p.3 |
+| 失能前先做一次免费动作 | 有些规则允许；此时**不能做超过一个免费动作**（Place Marker 除外），由该干员的控制者决定顺序 | [UL] p.3 |
+
+## 8. Legionaries 数据卡与规则全文（已读完 [LG] p.1–15）
+
+字段栏固定为：**APL / MOVE / SAVE / WOUNDS** + 武器表 **NAME / ATK / HIT / DMG / WR**，WR 里含 Range。
+数据卡编号全部是 **32**（右下角圆圈）；本 PDF 未印点数。
+
+| 干员 | APL | MOVE | SAVE | WOUNDS | 卡牌编号 | 关键词 | 出处 |
+|---|---|---|---|---|---|---|---|
+| Legionary Aspiring Champion | 3 | 6" | 3+ | 15 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, LEADER, ASPIRING CHAMPION | [LG] p.1 |
+| Legionary Chosen | 3 | 6" | 3+ | 15 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, LEADER, CHOSEN | [LG] p.1 |
+| Legionary Anointed | 3 | 6" | 3+ | 14 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, ANOINTED | [LG] p.1 |
+| Legionary Balefire Acolyte | 3 | 6" | 3+ | 14 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, PSYKER, BALEFIRE ACOLYTE | [LG] p.1 |
+| Legionary Butcher | 3 | 6" | 3+ | 14 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, BUTCHER | [LG] p.2 |
+| Legionary Gunner | 3 | 6" | 3+ | 14 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, GUNNER | [LG] p.2 |
+| Legionary Heavy Gunner | 3 | 6" | 3+ | 14 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, HEAVY GUNNER | [LG] p.2 |
+| Legionary Icon Bearer | 3 | 6" | 3+ | 14 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, ICON BEARER | [LG] p.2 |
+| Legionary Shrivetalon | 3 | 6" | 3+ | 14 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, SHRIVETALON | [LG] p.3 |
+| Legionary Warrior | 3 | 6" | 3+ | 14 | 32 | LEGIONARY, CHAOS, HERETIC ASTARTES, WARRIOR | [LG] p.3 |
+
+**v4 附录里 `operative.legionary.butcher.weapon.chainaxe.damage 3 → 4` 那条示例差异，与真实数据不符**：Legionary Butcher 的双手链锯斧是 Dmg **5/7**、Hit **4+**、Brutal。
+
+### 8.1 武器表（完整，[LG] p.1–3）
+
+| 干员 | 武器 | ATK | HIT | DMG | WR |
+|---|---|---|---|---|---|
+| Aspiring Champion / Chosen | Plasma pistol (standard) | 4 | 3+ | 3/5 | Range 8", Piercing 1 |
+| Aspiring Champion / Chosen | Plasma pistol (supercharge) | 4 | 3+ | 4/5 | Range 8", Hot, Lethal 5+, Piercing 1 |
+| Aspiring Champion / Chosen | Tainted bolt pistol | 4 | 3+ | 3/5 | Range 8", Rending |
+| Aspiring Champion | Power fist | 5 | 4+ | 5/7 | Brutal |
+| Aspiring Champion | Power maul | 5 | 3+ | 4/6 | Shock |
+| Aspiring Champion | Power weapon | 5 | 3+ | 4/6 | Lethal 5+ |
+| Aspiring Champion | Tainted chainsword | 5 | 3+ | 4/5 | Rending |
+| Chosen | Daemon blade | 5 | 3+ | 4/7 | Lethal 5+ |
+| Anointed | Bolt pistol | 4 | 3+ | 3/4 | Range 8" |
+| Anointed | Daemonic claw | 5 | 3+ | 4/5 | Rending |
+| Balefire Acolyte | Bolt pistol | 4 | 3+ | 3/4 | Range 8" |
+| Balefire Acolyte | Fireblast | 4 | 3+ | 3/4 | PSYCHIC, Blast 2", 1" Devastating 1, Saturate |
+| Balefire Acolyte | Life siphon | 5 | 3+ | 3/3 | PSYCHIC, Saturate, Siphon Life* |
+| Balefire Acolyte | Fell dagger | 5 | 3+ | 3/4 | PSYCHIC, Rending, Siphon Life* |
+| Butcher | Bolt pistol | 4 | 3+ | 3/4 | Range 8" |
+| Butcher | Double-handed chainaxe | 5 | 4+ | 5/7 | Brutal |
+| Gunner | Bolt pistol | 4 | 3+ | 3/4 | Range 8" |
+| Gunner | Flamer | 4 | 2+ | 3/3 | Range 8", Saturate, Torrent 2" |
+| Gunner | Meltagun | 4 | 3+ | 6/3 | Range 6", Devastating 4, Piercing 2 |
+| Gunner | Plasma gun (standard) | 4 | 3+ | 4/6 | Piercing 1 |
+| Gunner | Plasma gun (supercharge) | 4 | 3+ | 5/6 | Hot, Lethal 5+, Piercing 1 |
+| Gunner | Fists | 4 | 3+ | 3/4 | — |
+| Heavy Gunner | Bolt pistol | 4 | 3+ | 3/4 | Range 8" |
+| Heavy Gunner | Heavy bolter (focused) | 5 | 3+ | 4/5 | Heavy (Reposition only), Piercing Crits 1 |
+| Heavy Gunner | Heavy bolter (sweeping) | 4 | 3+ | 4/5 | Heavy (Reposition only), Piercing Crits 1, Torrent 1" |
+| Heavy Gunner | Missile launcher (frag) | 4 | 3+ | 3/5 | Blast 2", Heavy (Reposition only) |
+| Heavy Gunner | Missile launcher (krak) | 4 | 3+ | 5/7 | Heavy (Reposition only), Piercing 1 |
+| Heavy Gunner | Reaper chaincannon (focused) | 5 | 3+ | 3/4 | Ceaseless, Heavy (Reposition only), Punishing |
+| Heavy Gunner | Reaper chaincannon (sweeping) | 4 | 3+ | 3/4 | Ceaseless, Heavy (Reposition only), Punishing, Torrent 2" |
+| Heavy Gunner | Fists | 4 | 3+ | 3/4 | — |
+| Icon Bearer / Warrior | Bolt pistol | 4 | 3+ | 3/4 | Range 8" |
+| Icon Bearer / Warrior | Boltgun | 4 | 3+ | 3/4 | — |
+| Icon Bearer / Warrior | Chainsword | 5 | 3+ | 4/5 | — |
+| Icon Bearer / Warrior | Fists | 4 | 3+ | 3/4 | — |
+| Shrivetalon | Bolt pistol | 4 | 3+ | 3/4 | Range 8" |
+| Shrivetalon | Flensing blades | 5 | 3+ | 3/5 | Lethal 5+ |
+
+### 8.2 专属规则与专属动作（[LG] p.1–3, p.10 勘误）
+
+- **Aspiring Champion — In the Eyes of the Gods**：每次自身激活限一次，若失能一名敌方干员，本激活结束前 APL +1 [LG] p.1
+- **Chosen — Daemonic Aura**：敌方在其 control range 内做 Fall Back 时，可掷 1D6，3+ 则该动作做不成（本次激活/反制都不能再做，已花 AP 退还）[LG] p.1
+- **Chosen — Soul Gorge**：战斗或反击后若自身未失能，且该序列中失能敌方干员或造成过 Critical Dmg，回复至多 D3+1 伤口。⚠️ 数据卡 p.1 印文只说「失能敌方干员」，p.11「Previous Erratas」写的是「或造成 Critical Dmg」；建表时以勘误文本为准并记录冲突 [LG] p.1, p.11
+- **Anointed — Unleash Daemon**：每场战斗一次，激活时宣布，持续到战斗结束：不能做 Pick Up Marker 或任务动作（**Breach 与 Operate Hatch 除外**，2026-10 勘误）；携带标记时须立即免费 Place Marker（0AP，优先于一切）；对其造成的 Normal/Critical Dmg ≥4 时各减 1（不与 Disgusting Vigour 叠加）；其 Daemonic claw 获得 Ceaseless 与 Lethal 5+ [LG] p.1, p.10
+- **Balefire Acolyte — Siphon Life\***：选择该武器时可宣布；在 Resolve Attack Dice 步骤开始时选一名可见且 6" 内友方 LEGIONARY；该步骤中每颗造成伤害的攻击骰令其回复 1 伤口（critical 为 D3）；每种武器规则每 TP 限一次 [LG] p.1
+- **Butcher — Devastating Onslaught**：战斗/反击时敌方不能 assist；每个敌方激活/反制结束时可选 2" 内一名敌方，做一次免费 Charge（可把 order 改为 Engage），但最多移动 2" 且必须停在目标 control range 内 [LG] p.2
+- **Icon Bearer — Icon Bearer**：判定 marker 控制权时 APL 视为 +1（不是修改 APL，可与其他修正叠加）[LG] p.2
+- **Icon Bearer — Favoured of the Dark Gods**：每个 Strategy phase 的 Ready step，若其控制一个未 tainted 的 objective marker，该 marker 本场战斗变为 tainted，己方 +1CP（已被任何干员 taint 过的不能重复）[LG] p.2, p.11
+- **Shrivetalon — Vicious Reflexes**：作为防守方反击时由己方先处理攻击骰 [LG] p.3
+- **Shrivetalon — Horrifying Dismemberment**：战斗/反击失能敌方后，选该干员或失能者 3" 内可见的另一名敌方，其下次激活结束前 APL −1 [LG] p.3
+- **Shrivetalon — GRISLY MARK（专属动作，2AP）**：在自身 control range 内放 Grisly marker；敌方在 marker 3" 内时 Pick Up Marker 与任务动作 +1AP；争夺 marker 时若至少一名敌方争夺者在 marker 3" 内，敌方总 APL 视为 −1；每场战斗限一次，敌方 control range 内不能做 [LG] p.3
+- **Warrior — Infernal Pact**：每场战斗一次，友方 LEGIONARY WARRIOR 激活时可改变其 Marks of Chaos 关键词 [LG] p.3, p.11
+
+### 8.3 阵营规则与 Ploy / 装备（[LG] p.4–9）
+
+- **Marks of Chaos**：为**每一枚** LEGIONARY 干员分别选择一个关键词（KHORNE / NURGLE / SLAANESH / TZEENTCH / UNDIVIDED），可各不相同；BALEFIRE ACOLYTE 不能选 KHORNE [LG] p.4
+  - KHORNE — Wrathful Onslaught：近战武器获得 Severe [LG] p.4
+  - TZEENTCH — Empyreal Guidance：远程武器获得 Severe [LG] p.5
+  - NURGLE — Disgusting Vigour：受到 Normal Dmg ≥3 时掷 1D6，5+ 则该次伤害 −1 [LG] p.5
+  - SLAANESH — Unnatural Agility：Move +1" [LG] p.5
+  - UNDIVIDED — Vicious Reavers：对 6" 内敌方射击、战斗或反击时，自身武器获得 Ceaseless [LG] p.5
+- **Astartes**：每次激活可做**两次 Shoot 或两次 Fight**；若做两次 Shoot，至少一次必须选 bolt pistol / boltgun / tainted bolt pistol；**不论 order 都能 counteract** [LG] p.6
+- **Strategy ploys**（都是 STRATEGIC GAMBIT，1CP，每 TP 每个限一次 [LR] p.1）：
+  - **Blood for the Blood God**：非 KHORNE 友方 LEGIONARY 战斗时首次 strike +1 伤害（上限 7）；KHORNE 友方近战武器两值 Dmg +1（上限 7）[LG] p.6
+  - **Implacable**：射击友方 LEGIONARY 时，敌方 Piercing 1 改为 Piercing Crits 1；友方 NURGLE 无视 Injured 的属性变化 [LG] p.6, p.11
+  - **Quicksilver Speed**：本 TP 做过移动动作的友方 LEGIONARY 战斗/反击时，敌方近战 Hit +1（变差 1）；本 TP 做过移动动作的友方 SLAANESH 被 6" 外射击时，敌方武器 Hit 变差 1；不与 Injured 叠加 [LG] p.7, p.11
+  - **Fickle Fates**：友方射击 ready 敌方时远程武器获得 Balanced（已有则改为 Relentless）；友方 TZEENTCH 被射击时若保留 critical，可把一个 fail 当作 normal success [LG] p.7, p.11
+- **Firefight ploys**（1CP，每 TP 每个限一次）：
+  - **Unending Bloodshed**：KHORNE 友方战斗/反击中失能时，用一颗未处理成功在移除前 strike 敌方 [LG] p.7
+  - **Mutability and Change**：TZEENTCH 友方激活时，本激活 APL +1 但同一动作不能做两次；WARRIOR 本 TP 不能改关键词 [LG] p.7, p.11
+  - **Malignant Aura**：NURGLE 友方射击选目标时，本动作内对 3" 内敌方（含次要目标）远程武器获得 Piercing 1 [LG] p.8
+  - **Sickening Captivation**：SLAANESH 友方激活中做动作前后，选 4" 内可见敌方，其下次激活结束前 APL −1 [LG] p.8
+- **Faction equipment**：
+  - **Warded Armour（STRATEGIC GAMBIT）**：选一名友方 LEGIONARY，直到下个 Strategy phase 的 Ready step，其 Save 变为 2+ [LG] p.8
+  - **Tainted Rounds**：每 TP 一次，友方 LEGIONARY 做 Shoot 选 bolt pistol / boltgun 时，该动作结束前武器获得 Rending [LG] p.8
+  - **Chaos Talismans（STRATEGIC GAMBIT）**：选一个 Marks of Chaos 关键词；每次该关键词友方激活中射击/战斗/反击时若掷出 ≥2 个 fail，可对自身造成 D3 伤害弃一个 fail、把另一个保留为 normal success；若 Shoot 中因此自伤失能动作不中断 [LG] p.9
+  - **Malefic Blades**：友方 LEGIONARY 获得近战武器 Malefic blade（ATK 5, HIT 3+, DMG 3/4）[LG] p.9
+
+武器规则 Heavy 的修订表述：「不能在这次激活或反制里用过它又移动，也不能移动后又用它」 [UL] p.3
+
+## 9. 军表构成（[LG] p.4, p.14 两次确认）
+
+- Archetypes：**SECURITY, SEEK & DESTROY** [LG] p.4, p.14
+- **1** 名从下列选：
+  - **ASPIRING CHAMPION**：{Plasma pistol | Tainted bolt pistol} × {Power fist | Power maul | Power weapon | Tainted chainsword}
+  - **CHOSEN**：{Plasma pistol; Daemon blade} 或 {Tainted bolt pistol; Daemon blade}
+- **5** 名从下列选：
+  - ANOINTED / BALEFIRE ACOLYTE / BUTCHER / SHRIVETALON（各无额外选项）
+  - **GUNNER**：{Bolt pistol; Flamer; Fists} 或 {Bolt pistol; Meltagun; Fists} 或 {Bolt pistol; Plasma gun; Fists}
+  - **HEAVY GUNNER**：{Bolt pistol; Heavy bolter; Fists} 或 {Bolt pistol; Missile launcher; Fists} 或 {Bolt pistol; Reaper chaincannon; Fists}
+  - **ICON BEARER**：{Boltgun; Fists} 或 {Bolt pistol; Chainsword}
+  - **WARRIOR**：{Boltgun; Fists} 或 {Bolt pistol; Chainsword}
+- 除 WARRIOR 外，列表中每种干员**只能进一次** [LG] p.14
+
+## 10. 地形、Killzone 与 Close Quarters（[KA] p.1–6；[TW] p.1–9）
+
+> 本地 [KA]（6 页）与 [TW]（9 页）均**只有地形 / 特殊规则页**，没有任务地图、部署区、objective 或 VP 计分。
+
+### 10.1 Killzone: Armageddon（[KA]）
+
+- 地形清单：2x bunker、1x large ruin、2x small ruin、3x heavy wreck、3x light wreck、4x light debris（部分任务图用更少）[KA] p.1
+- **Large ruin**：上层是 Ceiling + Vantage，与 bunker 上层同高（用于 intervening/targeting）；门是 Accessible + Heavy，判定 control range 时忽略门；风扇上方开窗是 **Barred**（除非干员或目标水平 1" 内，否则不能穿过它画可见线）；风扇与封窗的缝隙是 Blocking；其余为 Heavy [KA] p.2
+- **Small ruin**：Heavy；封窗缝隙是 Blocking [KA] p.3
+- **Light debris**：Light；风扇与路障缝隙是 Blocking [KA] p.3
+- **Light wreck**：Light；**Heavy wreck**：Heavy [KA] p.4
+- **Bunker**：上层 Vantage（与 large ruin 上层同高）；窗洞开口是 Blocking（不能穿过它判定可见，但可以对它/从它判定）；强化 rampart 是 Heavy，最下缘 D 同时是 Insignificant；基座贴住 rampart 内侧者获得 **Searchlight**（>32mm 基座不能这样放，但若能同时贴住两段 D 且无人从该 rampart 获得则也可）；其余 Heavy；战斗中只能通过 Garrisoning 进入；圆基座 >50mm 或椭圆 >60×35mm 不能进入；入口 E 与窗龛 F 2" 内不能放 equipment terrain 或 Set Up 期间放的 marker [KA] p.5
+- **Searchlight**：判定可见时可改为从探照灯 G 出发/到 G；自身不能被 obscured，其他干员对它也不能被 obscured [KA] p.5
+- **Garrisoning a Bunker**：Dash/Fall Back/Reposition 结束时若贴 rampart 内侧或入口在 control range 内，可驻守该 bunker：分配到无人占用的窗口，移出棋盘放到窗下（放不下则放一侧，用同尺寸标记代表）；已有敌方或 4 名友方驻守则不能进。驻守者做移动动作时可选择离开（移到 rampart 内侧或入口 control range 内，放不下则动作取消）或被重新分配到空窗口；除此之外不能移动；同一激活/反制内不能既进又出。可见性可判定到所分配窗口开口；测距/control range 若窗龛更近则按窗龛；驻守者与 bunker 上层互相不可见也不在 control range 内。射击驻守友方时，若能保留 cover save，可额外保留 1 个 cover save 或把 1 个 cover save 保留为 critical（不与 Vantage 改进叠加）。驻守友方反击时若 Heavy terrain 完全 intervening（如穿窗反击），由己方先处理第一颗攻击骰 [KA] p.6
+- **BUNKER FIGHT（通用动作，1AP）**：视为 Fight；选敌规则改为（本动作期间双方视为互在 control range 内）：未驻守、在地面且 bunker 入口在自身 control range 内 → 选驻守该 bunker 的敌方；或自身驻守 → 选 bunker 入口 2" 内的地面敌方。自身已在敌方 control range 内不能做；必须驻守或在地面且入口在 control range 内 [KA] p.6
+
+### 10.2 Killzone: Tomb World 与 Close Quarters（[TW]）
+
+- 棋盘 **606mm × 703mm**，6×7 网格布置；地形含 sarcophagus、4x debris 等 [TW] p.1
+- **Wall terrain**（Tomb World wall 是 Heavy + Wall）：不能越过/穿过 Wall；不能越过/穿过它判定可见；除到区域（棋盘中心、drop zone 等）外，距离必须绕墙最短路径量；cover/obscured 只有墙角与末端能 intervening，除非主动干员已越过它。斜向/离散网格下这些是几何引擎的硬约束 [TW] p.2
+- **Hatchway**：初始关闭；分 access point 与 hatch。关闭时 access point 与 hatch 都是 Heavy + Wall；打开时 hatch 移出棋盘，access point 是 Accessible + Insignificant 且 **Exposed**（两侧墙用于 cover/obscured）[TW] p.3
+- **OPERATE HATCH（通用动作，1AP）**：打开/关闭 access point 在 control range 内的 hatchway；可在 Dash/Reposition 中执行并用剩余移动；敌方 control range 内不能做；若 hatchway 打开且 access point 在敌方 control range 内也不能关闭 [TW] p.3
+- **Breach point**：初始关闭；关闭时 access point 与 breach wall 都是 Heavy + Wall；打开后 breach wall 移出，access point 为 Accessible + Insignificant + Exposed；只能打开不能关闭 [TW] p.4
+- **BREACH（任务动作，2AP）**：打开 access point 在 control range 内的关闭 breach point；数据卡含 'breach marker'/'grenadier'/'mine' 或带 Piercing 2 / Piercing Crits 2（不含带 Blast/Torrent 的武器）的干员少花 1AP（最低 1AP），但若同激活/反制做过 Charge 或 Shoot（或反之）则不能少于 2AP；对 breach point 另一侧且在 control range 内的每名干员各掷 1D6，4+ 则其下次激活结束前 APL −1 并受 ceil(骰点/2) 伤害；敌方 control range 内或已打开时不能做 [TW] p.4
+- **Teleport pad**：Exposed + Insignificant + Vantage；同时只能一名干员在上面；在 pad 上者不能同时触地；2" 内不能放 equipment terrain；一名干员基座贴 pad 时若另一名在 pad 上则双方视为互在 control range。从第 2 个 TP 开始，在 pad 上的友方做 Charge/Fall Back/Reposition 时可传送（移到另一 pad；若另一 pad 有人则交换），仍须满足动作全部要求，每激活限一次 [TW] p.5
+- **Close Quarters — Room**：由 Tomb World wall 与棋盘边完全围成的区域 [TW] p.6
+- **Condensed Environment**：带 Blast、Torrent 和/或 x" Devastating 的武器同时获得 Lethal 5+ [TW] p.7
+- **GUARD（通用动作，1AP）**：进入 on guard，直到下列之一发生：自己执行任何动作；敌方在自身 control range 内结束动作且你未打断其激活；order 被改变；下个 TP 开始。视为 Shoot 动作；Conceal 时或敌方 control range 内不能做 [TW] p.7
+- **On Guard（打断）**：每个敌方激活限一次，在敌方做完一个动作后可打断该激活，选一名 on guard 友方免费做一次 Shoot 或 Fight（含视为它们的动作如 Hatchway Fight）。可对 control range 内敌方做**point-blank shot**：目标为 control range 内敌方（即使通常不是合法目标）；Hit stat 变差 1；到被打断敌方激活结束前该友方不能 retaliate [TW] p.7
+- **HATCHWAY FIGHT（通用动作，1AP）**：视为 Fight；选敌改为选与自身基座正贴着的开放 hatchway/breach point 之 access point 另一侧 2" 内敌方；本动作期间视为互在 control range 内。自身已在敌方 control range 内或基座未贴着开放 access point 时不能做 [TW] p.7
+
+## 11. Universal Equipment（[UE] 7 页）
+
+- **1x Comms Device**：战前设在己方 territory；友方控制它时，其 SUPPORT 规则里对友方的距离要求 +3"；不能享用对方 Comms Device [UE] p.1
+- **1x Mines**：战前设在己方 territory 且距其他 marker、access point、Accessible terrain >2"；首次进入任一干员 control range 时移除，对该干员造成 D3+3 伤害 [UE] p.1, p.6
+- **1x Ammo Cache**：战前设在己方 territory；友方可用 **AMMO RESUPPLY 0AP**（任务动作）：控制己方 ammo cache，本 TP 用掉它，直到下个 TP 开始该干员用数据卡武器射击时可重掷一颗攻击骰；敌方 control range 内、非己方 marker 或本 TP 已用过则不能做 [UE] p.1
+- **1x Razor Wire**：Exposed + Obstructing；战前设在己方 territory、地面、距其他 equipment terrain/access point/Accessible terrain >2"；cross over 它且在其 1" 内时距离 +1" [UE] p.1, p.6
+- **Utility Grenades**：选 2 枚（2 smoke / 2 stun / 1+1），每次选择对应一个 unique action，全队全场总次数等于选择数；**Stun Grenade 1AP**（可见 6" 内一名敌方及其 1" 内所有干员做 stun test：掷 D6，3+（若对施放者而言是合法目标则 2+）则其下次激活结束前 APL −1；敌方 control range 内或次数用尽不能做）[UE] p.2–4
+- **Explosive Grenades**：选 2 枚（2 frag / 2 krak / 1+1），对应远程武器全队全场使用次数等于选择数：Frag grenade 4/4+/2/4 Range 6", Blast 2", Saturate；Krak grenade 4/4+/4/5 Range 6", Piercing 1, Saturate [UE] p.2
+- **2x Light Barricades**：Light（脚 Insignificant + Exposed）；战前设在己方 territory、地面、距其他 equipment terrain/access point/Accessible terrain >2" [UE] p.2, p.6
+- **1x Heavy Barricade**：Heavy；战前设在己方 drop zone 4" 内、地面、距其他 equipment terrain/access point/Accessible terrain >2" [UE] p.2, p.6
+- **2x Ladders**：Insignificant + Exposed；战前设在己方 territory、靠在 ≥2" 高的地形上、距其他 equipment terrain >2"、距门与 access point >1"；攀爬所靠地形时若整次攀爬 ladder 都在 control range 内，垂直距离按 1"（可穿行 ladder 但不能停在上面）[UE] p.2, p.6
+- **1x Portable Barricade**：Light + Protective + Portable（脚 Insignificant + Exposed）；战前设在己方 territory、地面、距其他 equipment terrain/access point/Accessible terrain >2"；处于其 cover 时 Save +1（上限 2+）；连接内侧者可做 **MOVE WITH BARRICADE 1AP**（视为 Reposition，移动上限 Move−2" 且不能 climb/drop/jump/重摆规则；移动前移除，移动后重放，若 2" 限制内放不下则不再放）[UE] p.3–4, p.6
+- **Utility Smoke Grenade 1AP**：在 6" 内可见处或可见 Vantage 地形上放 Smoke marker；烟区水平 1"、垂直无限（不含下方）；烟区内干员对 >2" 外干员互为 obscured；射击烟区内敌方时 Piercing 2 / Piercing Crits 2 降为 1（除非双方 ≤2"）；下次 Strategy phase 的 Ready step 掷 1D3，在等于该结果的激活数完成后或 TP 结束时移除 [UE] p.4, p.6
+- **Breaching Charge**：每场战斗一次，友方做 Breach 时可少花 1AP（最低 1AP），如同数据卡有 'breach marker' [UE] p.3, p.6
+
+## 12. 待办与来源缺口
+
+| 项 | 状态 |
+|---|---|
+| 任务包 objective 定义、VP 计分、部署区坐标、任务地图 | **本地 PDF 无法补齐**：[KA]（6 页）与 [TW]（9 页）都只有地形/特殊规则页，没有任务与计分数据。需获取完整任务包 PDF；在此之前 M2 只能做**无任务遭遇战**（[LR] p.1 明确允许「不玩任务、只学基础机制」）或留接口等数据 |
+| CP 是否有上限 | Lite Rules 与 Update Log 均无，**需完整核心规则书（付费），无法从免费件核实**；暂按无上限实现并标注 |
+| 完整核心规则书的地形/Visible/Cover 细则 | 免费件只有零散定义；现有引擎的 `cover.lightRatio/heavyRatio` 是工程近似阈值，待用真实地形校准 |
+| 基座直径 / baseRadius | 官方套件尺寸表未读，测试夹具用 1" 占位 |
+| Hivestorm 任务包 | 官方资源返回 **403**，未纳入 |
+| 完整 Legionaries 点数 | 本批 [LG] 未印点数，`.ros` 若需要点数需另找官方来源 |
