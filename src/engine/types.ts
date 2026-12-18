@@ -44,34 +44,36 @@ export type ActivationState = "ready" | "expended";
 export type Order = "engage" | "conceal";
 
 /** 通用动作类型，AP 费用见 RuleParams.apCost（rules-notes §3.1）。 */
-export type ActionKind =
-  | "deploy"
-  | "activate" // 激活开始时选定 order，不算「动作」
-  | "reposition"
-  | "dash"
-  | "fall_back"
-  | "charge"
-  | "shoot"
-  | "fight"
-  | "guard"
-  | "operate_hatch" // Close Quarters 通用动作，1AP（[TW] p.3）
-  | "hatchway_fight" // Close Quarters 通用动作，1AP，视为 Fight（[TW] p.7）
-  | "breach" // Close Quarters 任务动作，2AP，可减至 1AP（[TW] p.4）
-  | "unique"
-  | "finish_move" // 嵌入 Operate Hatch 的 Dash/Reposition 剩余移动（0AP，不算新动作；[TW] p.3）
-  | "on_guard_interrupt" // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
-  | "skip_guard" // 放弃 on guard 打断窗口
-  | "spend_cp"
-  | "end_activation"
+export const ACTION_KINDS = [
+  "deploy",
+  "activate", // 激活开始时选定 order，不算「动作」
+  "reposition",
+  "dash",
+  "fall_back",
+  "charge",
+  "shoot",
+  "fight",
+  "guard",
+  "operate_hatch", // Close Quarters 通用动作，1AP（[TW] p.3）
+  "hatchway_fight", // Close Quarters 通用动作，1AP，视为 Fight（[TW] p.7）
+  "breach", // Close Quarters 任务动作，2AP，可减至 1AP（[TW] p.4）
+  "unique",
+  "finish_move", // 嵌入 Operate Hatch 的 Dash/Reposition 剩余移动（0AP，不算新动作；[TW] p.3）
+  "on_guard_interrupt", // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
+  "skip_guard", // 放弃 on guard 打断窗口
+  "spend_cp",
+  "end_activation",
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
-  | "start_deployment" // setup → deploy，随机决定部署 initiative
-  | "choose_drop_zone" // 无任务开放对战：由部署 initiative 方选 killzone 边（[LR] p.1）
-  | "roll_initiative" // 每个 Strategy phase 掷骰决定谁有 initiative 决定权
-  | "choose_initiative" // 决定权持有者指定 initiative 归属，并执行 CP 发放与 ready
-  | "pass_gambit" // Strategic gambit 轮次里 pass
-  | "strategic_gambit" // 使用一个 strategy ploy
-  | "counteract" // 对方无 ready 干员时，选一名 expended 且 Engage（或有例外）的友方开始反制
-  | "skip_counteract"; // 放弃本次 counteract 机会（或取消尚未做动作的反制）
+  "start_deployment", // setup → deploy，随机决定部署 initiative
+  "choose_drop_zone", // 无任务开放对战：由部署 initiative 方选 killzone 边（[LR] p.1）
+  "roll_initiative", // 每个 Strategy phase 掷骰决定谁有 initiative 决定权
+  "choose_initiative", // 决定权持有者指定 initiative 归属，并执行 CP 发放与 ready
+  "pass_gambit", // Strategic gambit 轮次里 pass
+  "strategic_gambit", // 使用一个 strategy ploy
+  "counteract", // 对方无 ready 干员时，选一名 expended 且 Engage（或有例外）的友方开始反制
+  "skip_counteract", // 放弃本次 counteract 机会（或取消尚未做动作的反制）
+] as const;
+export type ActionKind = (typeof ACTION_KINDS)[number];
 
 export type ObjectiveKind = "primary" | "secondary";
 
@@ -222,19 +224,51 @@ export interface ObjectiveState {
 }
 
 /** 第 3 版的 CP 收支项（rules-notes §6）。 */
-export type CpReason =
-  | "start" // 开局各 2CP
-  | "strategy_phase_gain" // 首个 Strategy phase 各 +1；之后有先手 +1、无先手 +2
-  | "strategic_gambit" // Strategy phase 用的 ploy，1CP
-  | "firefight_ploy" // Firefight phase 用的 ploy，1CP
-  | "command_re_roll" // 唯一的「每 TP 可重复」firefight ploy
-  | "mission_action"; // 任务包给的行动
+export const CP_REASONS = [
+  "start", // 开局各 2CP
+  "strategy_phase_gain", // 首个 Strategy phase 各 +1；之后有先手 +1、无先手 +2
+  "strategic_gambit", // Strategy phase 用的 ploy，1CP
+  "firefight_ploy", // Firefight phase 用的 ploy，1CP
+  "command_re_roll", // 唯一的「每 TP 可重复」firefight ploy
+  "mission_action", // 任务包给的行动
+] as const;
+export type CpReason = (typeof CP_REASONS)[number];
 
 export interface CpEvent {
   tp: number;
   team: TeamId;
   delta: number;
   reason: CpReason;
+}
+
+/**
+ * 第 3 版 VP 收支项。本地免费 PDF 没有任务计分规则（§12）；
+ * 这里只预留流水形状，任务包数据接入前不产生任何 VP 事件（§14）。
+ */
+export const VP_REASONS = ["mission_objective"] as const;
+export type VpReason = (typeof VP_REASONS)[number];
+
+export interface VpEvent {
+  tp: number;
+  team: TeamId;
+  delta: number;
+  reason: VpReason;
+}
+
+/**
+ * 终局胜负（仅 phase === "game_end" 时非 null）。
+ * 任务包的官方胜利条件/平局判定/计分规则不在本地免费 PDF 中（§12）；
+ * 当前只按终局 VP 做确定性比较（高者胜、相等平局），并显式标注口径，
+ * 不宣称这是任务包的官方胜负规则（§14）。
+ */
+export interface BattleResult {
+  outcome: "win" | "draw";
+  /** 胜者 team id；平局为 null。 */
+  winner: TeamId | null;
+  /** 终局 VP 快照，供逐条核对。 */
+  vp: Record<TeamId, number>;
+  tp: number;
+  basis: "vp_comparison";
 }
 
 export interface RngState {
@@ -357,7 +391,11 @@ export interface GameState {
   accessPoints: AccessPointFeature[];
   /** Teleport pad；没有 Tomb World 地形的对局为空数组。传送需要恰好两个（[TW] p.5）。 */
   teleportPads: TeleportPadFeature[];
+  /** 终局胜负；仅 phase === "game_end" 时非 null（§14）。 */
+  result: BattleResult | null;
   vp: Record<TeamId, number>;
+  /** VP 流水；开放对战与尚未接入的任务模式恒为空（§14）。 */
+  vpLedger: VpEvent[];
   cp: Record<TeamId, number>;
   cpLedger: CpEvent[];
   rng: RngState;

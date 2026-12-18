@@ -1,0 +1,768 @@
+import { auditState } from "./audit";
+import { canonicalize, hashJson, stateHash } from "./canonical";
+import { KT3_PARAMS, type RuleParams } from "./params";
+import {
+  ACTION_KINDS,
+  CP_REASONS,
+  VP_REASONS,
+  type ActionKind,
+  type GameState,
+  type ReplayLog,
+  type ReplayStep,
+  type Weights,
+} from "./types";
+
+/**
+ * 对局快照 / 中断恢复（M3 验收：「中断重开能恢复」）。
+ *
+ * 快照是纯工程载体，不是官方规则内容：
+ * - 内容 = `GameState` + 回放日志 `ReplayLog`（v4 §3.2 / §4.7）+ 指纹；
+ * - 不含时间戳等非确定字段，同一状态 + 同一回放导出必得同一字符串；
+ * - `GameState` 内的 `Set`（`actionsUsed` / `repeatExceptions` / `statuses`）按
+ *   `{"#set": [...]}` 编码（与 `canonicalize` 同一记号），导入时解码回 `Set`；
+ * - 外层有 `format` / `version` / `edition`：跨版本（N6）与未知版本明确拒绝；
+ * - `stateHash` / `replayHash` 保护载荷不被篡改/损坏；导入还要通过结构校验、
+ *   回放与状态一致性（edition、seed、累计 rngDraws）以及 `auditState`（CP/VP 台账、终局结果）。
+ */
+
+export const SNAPSHOT_FORMAT = "killzone-local/session";
+export const SNAPSHOT_VERSION = 1;
+
+export class SnapshotError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SnapshotError";
+  }
+}
+
+export interface RestoredSession {
+  state: GameState;
+  replay: ReplayLog;
+  stateHash: string;
+}
+
+const MODES = ["open_play", "mission"] as const;
+const PHASES = ["setup", "deploy", "turning_point", "game_end"] as const;
+const SUB_PHASES = ["strategy", "firefight"] as const;
+const STRATEGY_STEPS = ["roll", "decide", "gambits"] as const;
+const ORDERS = ["engage", "conceal"] as const;
+const ACTIVATION_STATES = ["ready", "expended"] as const;
+const WEAPON_KINDS = ["ranged", "melee"] as const;
+const WEAPON_RULE_TYPES = [
+  "accurate",
+  "balanced",
+  "blast",
+  "brutal",
+  "ceaseless",
+  "devastating",
+  "heavy",
+  "hot",
+  "lethal",
+  "limited",
+  "piercing",
+  "piercing_crits",
+  "punishing",
+  "relentless",
+  "rending",
+  "saturate",
+  "seek",
+  "severe",
+  "shock",
+  "silent",
+  "stun",
+  "torrent",
+  "psychic",
+] as const;
+const MOVE_ACTION_KINDS = ["reposition", "dash", "fall_back", "charge"] as const;
+const OBJECTIVE_KINDS = ["primary", "secondary"] as const;
+const TERRAIN_KINDS = [
+  "blocking",
+  "heavy",
+  "accessible",
+  "ceiling",
+  "vantage",
+  "exposed",
+  "insignificant",
+] as const;
+const ACCESS_POINT_KINDS = ["hatchway", "breach"] as const;
+const ACCESS_POINT_STATUSES = ["closed", "open"] as const;
+const PENDING_MOVE_KINDS = ["dash", "reposition"] as const;
+const BATTLE_OUTCOMES = ["win", "draw"] as const;
+const BATTLE_BASES = ["vp_comparison"] as const;
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+// ---------------------------------------------------------------------------
+// 基础校验助手
+// ---------------------------------------------------------------------------
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Set) &&
+    !(value instanceof Map)
+  );
+}
+
+function recordAt(value: unknown, path: string): Record<string, unknown> {
+  if (!isRecord(value)) throw new SnapshotError(`快照字段 ${path} 应为对象`);
+  return value;
+}
+
+function arrayAt(value: unknown, path: string): unknown[] {
+  if (!Array.isArray(value)) throw new SnapshotError(`快照字段 ${path} 应为数组`);
+  return value;
+}
+
+function stringAt(value: unknown, path: string): string {
+  if (typeof value !== "string") throw new SnapshotError(`快照字段 ${path} 应为字符串`);
+  return value;
+}
+
+function nonEmptyStringAt(value: unknown, path: string): string {
+  const text = stringAt(value, path);
+  if (text.trim() === "") throw new SnapshotError(`快照字段 ${path} 不能为空字符串`);
+  return text;
+}
+
+function booleanAt(value: unknown, path: string): boolean {
+  if (typeof value !== "boolean") throw new SnapshotError(`快照字段 ${path} 应为布尔值`);
+  return value;
+}
+
+function numberAt(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new SnapshotError(`快照字段 ${path} 应为有限数值`);
+  }
+  return value;
+}
+
+function integerAt(value: unknown, path: string, min?: number, max?: number): number {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new SnapshotError(`快照字段 ${path} 应为整数（收到 ${String(value)}）`);
+  }
+  if (min !== undefined && value < min) {
+    throw new SnapshotError(`快照字段 ${path}=${value} 不能小于 ${min}`);
+  }
+  if (max !== undefined && value > max) {
+    throw new SnapshotError(`快照字段 ${path}=${value} 不能大于 ${max}`);
+  }
+  return value;
+}
+
+function oneOfAt<T extends string>(value: unknown, allowed: readonly T[], path: string): T {
+  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
+    throw new SnapshotError(`快照字段 ${path} 取值非法：${String(value)}`);
+  }
+  return value as T;
+}
+
+function optionalOneOfAt<T extends string>(value: unknown, allowed: readonly T[], path: string): T | null {
+  if (value === null) return null;
+  return oneOfAt(value, allowed, path);
+}
+
+function stringArrayAt(value: unknown, path: string): string[] {
+  const array = arrayAt(value, path);
+  array.forEach((item, index) => stringAt(item, `${path}[${index}]`));
+  return array as string[];
+}
+
+function stringSetAt(value: unknown, path: string): Set<string> {
+  if (!(value instanceof Set)) {
+    throw new SnapshotError(`快照字段 ${path} 应为 Set（须经 #set 编码/解码）`);
+  }
+  for (const item of value) {
+    if (typeof item !== "string") throw new SnapshotError(`快照字段 ${path} 的集合元素应为字符串`);
+  }
+  return value as Set<string>;
+}
+
+function actionKindSetAt(value: unknown, path: string): Set<ActionKind> {
+  if (!(value instanceof Set)) {
+    throw new SnapshotError(`快照字段 ${path} 应为 Set（须经 #set 编码/解码）`);
+  }
+  for (const item of value) {
+    if (typeof item !== "string" || !(ACTION_KINDS as readonly string[]).includes(item)) {
+      throw new SnapshotError(`快照字段 ${path} 含未知动作类型 ${String(item)}`);
+    }
+  }
+  return value as Set<ActionKind>;
+}
+
+function nullableTeamAt(value: unknown, teams: readonly string[], path: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || !teams.includes(value)) {
+    throw new SnapshotError(`快照字段 ${path} 应为 null 或本局阵营（收到 ${String(value)}）`);
+  }
+  return value;
+}
+
+function teamKeysRecordAt(value: unknown, teams: readonly string[], path: string): Record<string, unknown> {
+  const record = recordAt(value, path);
+  for (const team of teams) {
+    if (!(team in record)) throw new SnapshotError(`快照字段 ${path} 缺少阵营 ${team}`);
+  }
+  for (const key of Object.keys(record)) {
+    if (!teams.includes(key)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${key}`);
+  }
+  return record;
+}
+
+function pointAt(value: unknown, path: string): void {
+  const point = recordAt(value, path);
+  numberAt(point.x, `${path}.x`);
+  numberAt(point.y, `${path}.y`);
+}
+
+function pointsAt(value: unknown, path: string, minLength: number): void {
+  const points = arrayAt(value, path);
+  if (points.length < minLength) {
+    throw new SnapshotError(`快照字段 ${path} 至少需要 ${minLength} 个点`);
+  }
+  points.forEach((point, index) => pointAt(point, `${path}[${index}]`));
+}
+
+// ---------------------------------------------------------------------------
+// 解码：把 canonicalize 写出的 {"#set": [...]} 还原为 Set
+// ---------------------------------------------------------------------------
+
+function decodeValue(value: unknown, path: string): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item, index) => decodeValue(item, `${path}[${index}]`));
+  }
+  if (isRecord(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 1 && keys[0] === "#set") {
+      const items = value["#set"];
+      if (!Array.isArray(items)) throw new SnapshotError(`快照字段 ${path}.#set 应为数组`);
+      return new Set(items.map((item, index) => decodeValue(item, `${path}.#set[${index}]`)));
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (FORBIDDEN_KEYS.has(key)) throw new SnapshotError(`快照字段 ${path} 含非法键名 ${key}`);
+      out[key] = decodeValue(value[key], `${path}.${key}`);
+    }
+    return out;
+  }
+  return value;
+}
+
+// ---------------------------------------------------------------------------
+// 状态结构校验
+// ---------------------------------------------------------------------------
+
+function validateWeapon(raw: unknown, path: string): void {
+  const weapon = recordAt(raw, path);
+  nonEmptyStringAt(weapon.id, `${path}.id`);
+  stringAt(weapon.name, `${path}.name`);
+  oneOfAt(weapon.kind, WEAPON_KINDS, `${path}.kind`);
+  numberAt(weapon.atk, `${path}.atk`);
+  numberAt(weapon.hit, `${path}.hit`);
+  numberAt(weapon.dmgNormal, `${path}.dmgNormal`);
+  numberAt(weapon.dmgCrit, `${path}.dmgCrit`);
+  if (weapon.rangeIn !== null) numberAt(weapon.rangeIn, `${path}.rangeIn`);
+  const rules = arrayAt(weapon.rules, `${path}.rules`);
+  rules.forEach((rawRule, index) => {
+    const rulePath = `${path}.rules[${index}]`;
+    const rule = recordAt(rawRule, rulePath);
+    oneOfAt(rule.type, WEAPON_RULE_TYPES, `${rulePath}.type`);
+    for (const [key, value] of Object.entries(rule)) {
+      if (key === "type") continue;
+      if (key === "only") {
+        const only = arrayAt(value, `${rulePath}.only`);
+        only.forEach((move, moveIndex) =>
+          oneOfAt(move, MOVE_ACTION_KINDS, `${rulePath}.only[${moveIndex}]`),
+        );
+      } else if (typeof value === "number") {
+        numberAt(value, `${rulePath}.${key}`);
+      } else if (typeof value !== "boolean" && typeof value !== "string") {
+        throw new SnapshotError(`快照字段 ${rulePath}.${key} 类型非法`);
+      }
+    }
+  });
+}
+
+function validateOperative(raw: unknown, path: string, teams: readonly string[]): string {
+  const op = recordAt(raw, path);
+  const id = nonEmptyStringAt(op.id, `${path}.id`);
+  const team = stringAt(op.team, `${path}.team`);
+  if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path}.team 不是本局阵营：${team}`);
+  booleanAt(op.deployed, `${path}.deployed`);
+  pointAt(op.position, `${path}.position`);
+  const baseRadius = numberAt(op.baseRadius, `${path}.baseRadius`);
+  if (baseRadius <= 0) throw new SnapshotError(`快照字段 ${path}.baseRadius 必须大于 0`);
+  const weapons = arrayAt(op.weapons, `${path}.weapons`);
+  weapons.forEach((weapon, index) => validateWeapon(weapon, `${path}.weapons[${index}]`));
+  stringArrayAt(op.weaponsUsed, `${path}.weaponsUsed`);
+  const weaponUses = recordAt(op.weaponUses, `${path}.weaponUses`);
+  for (const [key, value] of Object.entries(weaponUses)) {
+    if (key.trim() === "") throw new SnapshotError(`快照字段 ${path}.weaponUses 含空武器 id`);
+    integerAt(value, `${path}.weaponUses.${key}`, 0);
+  }
+  const moveIn = numberAt(op.moveIn, `${path}.moveIn`);
+  if (moveIn < 0) throw new SnapshotError(`快照字段 ${path}.moveIn 不能为负`);
+  integerAt(op.aplBase, `${path}.aplBase`, 0);
+  numberAt(op.save, `${path}.save`);
+  const woundsMax = numberAt(op.woundsMax, `${path}.woundsMax`);
+  if (woundsMax <= 0) throw new SnapshotError(`快照字段 ${path}.woundsMax 必须大于 0`);
+  const woundsCurrent = numberAt(op.woundsCurrent, `${path}.woundsCurrent`);
+  if (woundsCurrent < 0 || woundsCurrent > woundsMax) {
+    throw new SnapshotError(`快照字段 ${path}.woundsCurrent=${woundsCurrent} 超出 0..${woundsMax}`);
+  }
+  const aplSpent = numberAt(op.aplSpent, `${path}.aplSpent`);
+  if (aplSpent < 0) throw new SnapshotError(`快照字段 ${path}.aplSpent 不能为负`);
+  actionKindSetAt(op.actionsUsed, `${path}.actionsUsed`);
+  actionKindSetAt(op.repeatExceptions, `${path}.repeatExceptions`);
+  oneOfAt(op.activationState, ACTIVATION_STATES, `${path}.activationState`);
+  booleanAt(op.activationStarted, `${path}.activationStarted`);
+  optionalOneOfAt(op.order, ORDERS, `${path}.order`);
+  stringSetAt(op.statuses, `${path}.statuses`);
+  integerAt(op.stunTurns, `${path}.stunTurns`, 0);
+  for (const key of [
+    "counteractedThisTp",
+    "counteractAnyOrder",
+    "breachAtReducedCost",
+    "teleportedThisActivation",
+    "onGuard",
+    "cannotCounteractThisTp",
+    "cannotRetaliate",
+  ] as const) {
+    booleanAt(op[key], `${path}.${key}`);
+  }
+  stringArrayAt(op.keywords, `${path}.keywords`);
+  const aplPenalties = arrayAt(op.aplPenalties, `${path}.aplPenalties`);
+  aplPenalties.forEach((rawPenalty, index) => {
+    const penaltyPath = `${path}.aplPenalties[${index}]`;
+    const penalty = recordAt(rawPenalty, penaltyPath);
+    const amount = numberAt(penalty.amount, `${penaltyPath}.amount`);
+    if (amount <= 0) throw new SnapshotError(`快照字段 ${penaltyPath}.amount 必须大于 0`);
+    integerAt(penalty.activationsRemaining, `${penaltyPath}.activationsRemaining`, 0);
+  });
+  return id;
+}
+
+function validateObjective(raw: unknown, path: string, teams: readonly string[]): void {
+  const objective = recordAt(raw, path);
+  nonEmptyStringAt(objective.id, `${path}.id`);
+  oneOfAt(objective.kind, OBJECTIVE_KINDS, `${path}.kind`);
+  pointsAt(objective.zone, `${path}.zone`, 3);
+  nullableTeamAt(objective.controller, teams, `${path}.controller`);
+  const controlled = recordAt(objective.controlledTps, `${path}.controlledTps`);
+  for (const [key, value] of Object.entries(controlled)) {
+    if (!teams.includes(key)) throw new SnapshotError(`快照字段 ${path}.controlledTps 含未知阵营 ${key}`);
+    integerAt(value, `${path}.controlledTps.${key}`, 0);
+  }
+}
+
+function validateTerrain(raw: unknown, path: string): void {
+  const terrain = recordAt(raw, path);
+  nonEmptyStringAt(terrain.id, `${path}.id`);
+  oneOfAt(terrain.kind, TERRAIN_KINDS, `${path}.kind`);
+  pointsAt(terrain.outline, `${path}.outline`, 3);
+}
+
+function validateAccessPoint(raw: unknown, path: string): void {
+  const access = recordAt(raw, path);
+  nonEmptyStringAt(access.id, `${path}.id`);
+  oneOfAt(access.kind, ACCESS_POINT_KINDS, `${path}.kind`);
+  const segment = recordAt(access.accessPoint, `${path}.accessPoint`);
+  pointAt(segment.a, `${path}.accessPoint.a`);
+  pointAt(segment.b, `${path}.accessPoint.b`);
+  oneOfAt(access.status, ACCESS_POINT_STATUSES, `${path}.status`);
+  if ("sideWalls" in access && access.sideWalls !== undefined) {
+    const walls = arrayAt(access.sideWalls, `${path}.sideWalls`);
+    walls.forEach((rawWall, index) => {
+      const wallPath = `${path}.sideWalls[${index}]`;
+      const wall = recordAt(rawWall, wallPath);
+      pointAt(wall.a, `${wallPath}.a`);
+      pointAt(wall.b, `${wallPath}.b`);
+    });
+  }
+}
+
+function validateTeleportPad(raw: unknown, path: string): void {
+  const pad = recordAt(raw, path);
+  nonEmptyStringAt(pad.id, `${path}.id`);
+  pointAt(pad.position, `${path}.position`);
+  const radiusIn = numberAt(pad.radiusIn, `${path}.radiusIn`);
+  if (radiusIn <= 0) throw new SnapshotError(`快照字段 ${path}.radiusIn 必须大于 0`);
+}
+
+function validateBattleResultShape(raw: unknown, path: string, teams: readonly string[]): void {
+  const result = recordAt(raw, path);
+  const outcome = oneOfAt(result.outcome, BATTLE_OUTCOMES, `${path}.outcome`);
+  const winner = nullableTeamAt(result.winner, teams, `${path}.winner`);
+  if (outcome === "draw" && winner !== null) {
+    throw new SnapshotError(`快照字段 ${path}: 平局时 winner 应为 null`);
+  }
+  if (outcome === "win" && winner === null) {
+    throw new SnapshotError(`快照字段 ${path}: 胜负结果必须给出 winner`);
+  }
+  const vp = teamKeysRecordAt(result.vp, teams, `${path}.vp`);
+  for (const team of teams) integerAt(vp[team], `${path}.vp.${team}`, 0);
+  integerAt(result.tp, `${path}.tp`, 1);
+  oneOfAt(result.basis, BATTLE_BASES, `${path}.basis`);
+}
+
+function validateState(raw: unknown, expectedEdition: string): GameState {
+  const state = recordAt(raw, "state");
+  const edition = nonEmptyStringAt(state.edition, "state.edition");
+  if (edition !== expectedEdition) {
+    throw new SnapshotError(
+      `快照版本不符：快照状态版本是 ${edition}，当前引擎是 ${expectedEdition}。拒绝恢复（N6）。`,
+    );
+  }
+  oneOfAt(state.mode, MODES, "state.mode");
+  const teams = stringArrayAt(state.teams, "state.teams");
+  if (teams.length < 2) throw new SnapshotError("快照字段 state.teams 至少需要 2 个阵营");
+  if (new Set(teams).size !== teams.length) throw new SnapshotError("快照字段 state.teams 含重复阵营");
+
+  const phase = oneOfAt(state.phase, PHASES, "state.phase");
+  const tp = integerAt(state.tp, "state.tp", 0);
+  if ((phase === "setup" || phase === "deploy") && tp !== 0) {
+    throw new SnapshotError(`快照字段 state.tp=${tp} 与 phase=${phase} 不符（应为 0）`);
+  }
+  if ((phase === "turning_point" || phase === "game_end") && tp < 1) {
+    throw new SnapshotError(`快照字段 state.tp=${tp} 与 phase=${phase} 不符（应 ≥ 1）`);
+  }
+  const subPhase = optionalOneOfAt(state.subPhase, SUB_PHASES, "state.subPhase");
+  if (phase === "turning_point" && subPhase === null) {
+    throw new SnapshotError("快照字段 state.subPhase 在 turning_point 阶段不能为空");
+  }
+  if (phase !== "turning_point" && subPhase !== null) {
+    throw new SnapshotError(`快照字段 state.subPhase 在 phase=${phase} 时应为 null`);
+  }
+  const strategyStep = optionalOneOfAt(state.strategyStep, STRATEGY_STEPS, "state.strategyStep");
+  if (subPhase === "strategy" && strategyStep === null) {
+    throw new SnapshotError("快照字段 state.strategyStep 在 strategy 子阶段不能为空");
+  }
+  if (subPhase !== "strategy" && strategyStep !== null) {
+    throw new SnapshotError("快照字段 state.strategyStep 仅在 strategy 子阶段非空");
+  }
+
+  const initiative = nullableTeamAt(state.initiative, teams, "state.initiative");
+  if (phase === "setup" && initiative !== null) {
+    throw new SnapshotError("快照字段 state.initiative 在 setup 阶段应为 null");
+  }
+  const activeTeam = nullableTeamAt(state.activeTeam, teams, "state.activeTeam");
+  if (phase === "setup" && activeTeam !== null) {
+    throw new SnapshotError("快照字段 state.activeTeam 在 setup 阶段应为 null");
+  }
+  const initiativeDecider = nullableTeamAt(state.initiativeDecider, teams, "state.initiativeDecider");
+  if (strategyStep === "decide" && initiativeDecider === null) {
+    throw new SnapshotError("快照字段 state.initiativeDecider 在 decide 步骤不能为空");
+  }
+  if (strategyStep !== "decide" && initiativeDecider !== null) {
+    throw new SnapshotError("快照字段 state.initiativeDecider 仅在 decide 步骤非空");
+  }
+
+  const activeOperativeId =
+    state.activeOperativeId === null
+      ? null
+      : nonEmptyStringAt(state.activeOperativeId, "state.activeOperativeId");
+  const counteracting = booleanAt(state.counteracting, "state.counteracting");
+  if (counteracting && activeOperativeId === null) {
+    throw new SnapshotError("快照字段 state.counteracting=true 但 activeOperativeId 为空");
+  }
+  const rawPending = state.pendingMove;
+  let pendingActorId: string | null = null;
+  if (rawPending !== null) {
+    const pending = recordAt(rawPending, "state.pendingMove");
+    pendingActorId = nonEmptyStringAt(pending.actorId, "state.pendingMove.actorId");
+    oneOfAt(pending.kind, PENDING_MOVE_KINDS, "state.pendingMove.kind");
+    const allowanceIn = numberAt(pending.allowanceIn, "state.pendingMove.allowanceIn");
+    if (allowanceIn < 0) throw new SnapshotError("快照字段 state.pendingMove.allowanceIn 不能为负");
+    const movedIn = numberAt(pending.movedIn, "state.pendingMove.movedIn");
+    if (movedIn < 0) throw new SnapshotError("快照字段 state.pendingMove.movedIn 不能为负");
+  }
+  const guardWindow = nullableTeamAt(state.guardWindow, teams, "state.guardWindow");
+  const guardInterruptUsed = booleanAt(state.guardInterruptUsed, "state.guardInterruptUsed");
+
+  const gambitPassed = teamKeysRecordAt(state.gambitPassed, teams, "state.gambitPassed");
+  for (const team of teams) booleanAt(gambitPassed[team], `state.gambitPassed.${team}`);
+  const gambitsUsed = teamKeysRecordAt(state.gambitsUsed, teams, "state.gambitsUsed");
+  for (const team of teams) stringArrayAt(gambitsUsed[team], `state.gambitsUsed.${team}`);
+
+  const dropZones = recordAt(state.dropZones, "state.dropZones");
+  for (const [team, zone] of Object.entries(dropZones)) {
+    if (!teams.includes(team)) throw new SnapshotError(`快照字段 state.dropZones 含未知阵营 ${team}`);
+    pointsAt(zone, `state.dropZones.${team}`, 3);
+  }
+
+  const operativesRaw = arrayAt(state.operatives, "state.operatives");
+  const operativeIds = new Set<string>();
+  operativesRaw.forEach((rawOp, index) => {
+    const id = validateOperative(rawOp, `state.operatives[${index}]`, teams);
+    if (operativeIds.has(id)) throw new SnapshotError(`快照字段 state.operatives 含重复干员 id：${id}`);
+    operativeIds.add(id);
+  });
+  if (activeOperativeId !== null && !operativeIds.has(activeOperativeId)) {
+    throw new SnapshotError(`快照字段 state.activeOperativeId 引用了不存在的干员 ${activeOperativeId}`);
+  }
+  if (pendingActorId !== null && !operativeIds.has(pendingActorId)) {
+    throw new SnapshotError(`快照字段 state.pendingMove.actorId 引用了不存在的干员 ${pendingActorId}`);
+  }
+
+  // 阶段边界不变量
+  if (phase !== "turning_point" && activeOperativeId !== null) {
+    throw new SnapshotError(`快照字段 state.activeOperativeId 在 phase=${phase} 时应为 null`);
+  }
+  if (phase !== "turning_point" && counteracting) {
+    throw new SnapshotError(`快照字段 state.counteracting 在 phase=${phase} 时应为 false`);
+  }
+  if (phase !== "turning_point" && rawPending !== null) {
+    throw new SnapshotError(`快照字段 state.pendingMove 在 phase=${phase} 时应为 null`);
+  }
+  if (phase !== "turning_point" && guardWindow !== null) {
+    throw new SnapshotError(`快照字段 state.guardWindow 在 phase=${phase} 时应为 null`);
+  }
+  if (phase === "game_end") {
+    if (activeTeam !== null) throw new SnapshotError("快照字段 state.activeTeam 在 game_end 时应为 null");
+    if (guardInterruptUsed) throw new SnapshotError("快照字段 state.guardInterruptUsed 在 game_end 时应为 false");
+  }
+  if (subPhase !== "firefight") {
+    if (activeOperativeId !== null) {
+      throw new SnapshotError("快照字段 state.activeOperativeId 仅在 firefight 子阶段非空");
+    }
+    if (counteracting) throw new SnapshotError("快照字段 state.counteracting 仅在 firefight 子阶段可为 true");
+    if (guardWindow !== null) throw new SnapshotError("快照字段 state.guardWindow 仅在 firefight 子阶段非空");
+  }
+
+  stringArrayAt(state.casualties, "state.casualties");
+  const objectives = arrayAt(state.objectives, "state.objectives");
+  objectives.forEach((objective, index) => validateObjective(objective, `state.objectives[${index}]`, teams));
+  const terrain = arrayAt(state.terrain, "state.terrain");
+  terrain.forEach((feature, index) => validateTerrain(feature, `state.terrain[${index}]`));
+  const accessPoints = arrayAt(state.accessPoints, "state.accessPoints");
+  accessPoints.forEach((access, index) => validateAccessPoint(access, `state.accessPoints[${index}]`));
+  const teleportPads = arrayAt(state.teleportPads, "state.teleportPads");
+  teleportPads.forEach((pad, index) => validateTeleportPad(pad, `state.teleportPads[${index}]`));
+
+  if (state.result === null) {
+    if (phase === "game_end") {
+      throw new SnapshotError('快照字段 state.result 在 phase === "game_end" 时不能为 null');
+    }
+  } else {
+    if (phase !== "game_end") {
+      throw new SnapshotError(`快照字段 state.result 在 phase=${phase} 时应为 null`);
+    }
+    validateBattleResultShape(state.result, "state.result", teams);
+  }
+
+  const vp = teamKeysRecordAt(state.vp, teams, "state.vp");
+  for (const team of teams) integerAt(vp[team], `state.vp.${team}`, 0);
+  const vpLedger = arrayAt(state.vpLedger, "state.vpLedger");
+  vpLedger.forEach((rawEvent, index) => {
+    const path = `state.vpLedger[${index}]`;
+    const event = recordAt(rawEvent, path);
+    integerAt(event.tp, `${path}.tp`, 1);
+    const eventTeam = stringAt(event.team, `${path}.team`);
+    if (!teams.includes(eventTeam)) throw new SnapshotError(`快照字段 ${path}.team 不是本局阵营：${eventTeam}`);
+    integerAt(event.delta, `${path}.delta`);
+    oneOfAt(event.reason, VP_REASONS, `${path}.reason`);
+  });
+
+  const cp = teamKeysRecordAt(state.cp, teams, "state.cp");
+  for (const team of teams) integerAt(cp[team], `state.cp.${team}`);
+  const cpLedger = arrayAt(state.cpLedger, "state.cpLedger");
+  cpLedger.forEach((rawEvent, index) => {
+    const path = `state.cpLedger[${index}]`;
+    const event = recordAt(rawEvent, path);
+    integerAt(event.tp, `${path}.tp`);
+    const eventTeam = stringAt(event.team, `${path}.team`);
+    if (!teams.includes(eventTeam)) throw new SnapshotError(`快照字段 ${path}.team 不是本局阵营：${eventTeam}`);
+    integerAt(event.delta, `${path}.delta`);
+    oneOfAt(event.reason, CP_REASONS, `${path}.reason`);
+  });
+
+  const rng = recordAt(state.rng, "state.rng");
+  nonEmptyStringAt(rng.seed, "state.rng.seed");
+  integerAt(rng.drawn, "state.rng.drawn", 0);
+
+  return state as unknown as GameState;
+}
+
+// ---------------------------------------------------------------------------
+// 回放日志校验
+// ---------------------------------------------------------------------------
+
+function validateReplay(raw: unknown): ReplayLog {
+  const replay = recordAt(raw, "replay");
+  const seed = nonEmptyStringAt(replay.seed, "replay.seed");
+  const edition = nonEmptyStringAt(replay.edition, "replay.edition");
+  const stepsRaw = arrayAt(replay.steps, "replay.steps");
+  const steps: ReplayStep[] = stepsRaw.map((rawStep, index) => {
+    const path = `replay.steps[${index}]`;
+    const step = recordAt(rawStep, path);
+    const seq = integerAt(step.seq, `${path}.seq`, 0);
+    if (seq !== index) {
+      throw new SnapshotError(`快照字段 ${path}.seq=${seq} 应为 ${index}（步骤须连续编号）`);
+    }
+    const phase = oneOfAt(step.phase, PHASES, `${path}.phase`);
+    const actorId = nonEmptyStringAt(step.actorId, `${path}.actorId`);
+    const actionId = nonEmptyStringAt(step.actionId, `${path}.actionId`);
+    const actionKind = oneOfAt(step.actionKind, ACTION_KINDS, `${path}.actionKind`);
+    const rawCost = recordAt(step.cost, `${path}.cost`);
+    const ap = numberAt(rawCost.ap, `${path}.cost.ap`);
+    if (ap < 0) throw new SnapshotError(`快照字段 ${path}.cost.ap 不能为负`);
+    const cost: { ap: number; cp?: number } = { ap };
+    if ("cp" in rawCost && rawCost.cp !== undefined) {
+      const cp = numberAt(rawCost.cp, `${path}.cost.cp`);
+      if (cp < 0) throw new SnapshotError(`快照字段 ${path}.cost.cp 不能为负`);
+      cost.cp = cp;
+    }
+    const rngDraws = integerAt(step.rngDraws, `${path}.rngDraws`, 0);
+    return { seq, phase, actorId, actionId, actionKind, cost, rngDraws };
+  });
+
+  const rawWeights = recordAt(replay.llmWeights, "replay.llmWeights");
+  const llmWeights: Record<number, Weights> = {};
+  for (const [key, rawWeightsForTp] of Object.entries(rawWeights)) {
+    if (!/^(0|[1-9]\d*)$/.test(key)) {
+      throw new SnapshotError(`快照字段 replay.llmWeights 的键 ${key} 应为 TP 序号`);
+    }
+    const weightsPath = `replay.llmWeights.${key}`;
+    const weightsRecord = recordAt(rawWeightsForTp, weightsPath);
+    const weights: Weights = {};
+    for (const [name, rawValue] of Object.entries(weightsRecord)) {
+      weights[name] = numberAt(rawValue, `${weightsPath}.${name}`);
+    }
+    llmWeights[Number(key)] = weights;
+  }
+
+  return { seed, edition, steps, llmWeights };
+}
+
+function checkReplayAgainstState(state: GameState, replay: ReplayLog, expectedEdition: string): void {
+  if (replay.edition !== expectedEdition) {
+    throw new SnapshotError(
+      `快照版本不符：回放版本是 ${replay.edition}，当前引擎是 ${expectedEdition}。拒绝恢复（N6）。`,
+    );
+  }
+  if (replay.edition !== state.edition) {
+    throw new SnapshotError(`快照不一致：回放版本 ${replay.edition} 与对局版本 ${state.edition} 不同`);
+  }
+  if (replay.seed !== state.rng.seed) {
+    throw new SnapshotError(`快照不一致：回放种子 ${replay.seed} 与对局种子 ${state.rng.seed} 不同`);
+  }
+  const totalDraws = replay.steps.reduce((sum, step) => sum + step.rngDraws, 0);
+  if (totalDraws !== state.rng.drawn) {
+    throw new SnapshotError(
+      `快照不一致：回放记录消耗随机数 ${totalDraws} 个，但对局状态已消耗 ${state.rng.drawn} 个`,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 导出 / 导入
+// ---------------------------------------------------------------------------
+
+/**
+ * 导出会话快照（确定性 JSON）。要求：
+ * - 回放与对局版本（N6）、种子、累计随机数消耗一致；
+ * - 对局状态通过结构校验与 `auditState`（CP/VP 台账、终局结果）。
+ */
+export function exportSnapshot(
+  state: GameState,
+  replay: ReplayLog,
+  params: RuleParams = KT3_PARAMS,
+): string {
+  if (replay.edition !== state.edition) {
+    throw new SnapshotError(
+      `回放版本 ${replay.edition} 与对局状态版本 ${state.edition} 不一致，拒绝导出快照（N6）`,
+    );
+  }
+  const checkedState = validateState(state, state.edition);
+  const checkedReplay = validateReplay(replay);
+  checkReplayAgainstState(checkedState, checkedReplay, state.edition);
+  const audit = auditState(checkedState, params);
+  if (!audit.ok) {
+    throw new SnapshotError(`对局状态台账/胜负校验失败，拒绝导出快照：${audit.errors.join("；")}`);
+  }
+  const payload = {
+    format: SNAPSHOT_FORMAT,
+    version: SNAPSHOT_VERSION,
+    edition: checkedState.edition,
+    stateHash: stateHash(checkedState),
+    replayHash: hashJson(checkedReplay),
+    state: canonicalize(checkedState),
+    replay: canonicalize(checkedReplay),
+  };
+  return JSON.stringify(canonicalize(payload), null, 2);
+}
+
+/**
+ * 导入会话快照并恢复对局。拒绝：
+ * - 非法 JSON、结构不符、未知 format/version；
+ * - 跨版本（edition 不等于 `expectedEdition`，N6）；
+ * - 未重新计算指纹的篡改（`stateHash` / `replayHash` 不符）；
+ * - 解码后的结构/类型不合法、回放日志不合法或与状态不一致；
+ * - 台账/终局结果审计失败（`auditState`）。
+ */
+export function importSnapshot(
+  raw: string,
+  expectedEdition: string,
+  params: RuleParams = KT3_PARAMS,
+): RestoredSession {
+  if (typeof raw !== "string") throw new SnapshotError("快照内容应为字符串");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new SnapshotError(`快照不是合法 JSON：${error instanceof Error ? error.message : String(error)}`);
+  }
+  const envelope = recordAt(parsed, "快照");
+  if (envelope.format !== SNAPSHOT_FORMAT) {
+    throw new SnapshotError(`快照格式标识不符：${String(envelope.format)}（应为 ${SNAPSHOT_FORMAT}）`);
+  }
+  if (envelope.version !== SNAPSHOT_VERSION) {
+    throw new SnapshotError(`快照版本不受支持：${String(envelope.version)}（当前只支持 ${SNAPSHOT_VERSION}），拒绝恢复`);
+  }
+  const edition = nonEmptyStringAt(envelope.edition, "edition");
+  if (edition !== expectedEdition) {
+    throw new SnapshotError(
+      `快照版本不符：快照是 ${edition}，当前引擎是 ${expectedEdition}。拒绝恢复（N6）。`,
+    );
+  }
+  const declaredStateHash = nonEmptyStringAt(envelope.stateHash, "stateHash");
+  if (!SHA256_HEX.test(declaredStateHash)) {
+    throw new SnapshotError("快照字段 stateHash 应为 64 位小写十六进制 SHA-256");
+  }
+  const declaredReplayHash = nonEmptyStringAt(envelope.replayHash, "replayHash");
+  if (!SHA256_HEX.test(declaredReplayHash)) {
+    throw new SnapshotError("快照字段 replayHash 应为 64 位小写十六进制 SHA-256");
+  }
+  if (!("state" in envelope)) throw new SnapshotError("快照字段 state 缺失");
+  if (!("replay" in envelope)) throw new SnapshotError("快照字段 replay 缺失");
+
+  if (hashJson(envelope.state) !== declaredStateHash) {
+    throw new SnapshotError("快照状态哈希不符：state 内容被篡改或损坏，拒绝恢复");
+  }
+  if (hashJson(envelope.replay) !== declaredReplayHash) {
+    throw new SnapshotError("快照回放哈希不符：replay 内容被篡改或损坏，拒绝恢复");
+  }
+
+  const decodedState = decodeValue(envelope.state, "state");
+  const state = validateState(decodedState, expectedEdition);
+  const decodedReplay = decodeValue(envelope.replay, "replay");
+  const replay = validateReplay(decodedReplay);
+
+  // 解码后再次核对指纹，确保 Set 编解码与字段规整没有改变内容
+  if (stateHash(state) !== declaredStateHash) {
+    throw new SnapshotError("快照状态哈希不符：解码后状态指纹与声明不一致，拒绝恢复");
+  }
+  if (hashJson(replay) !== declaredReplayHash) {
+    throw new SnapshotError("快照回放哈希不符：解码后回放指纹与声明不一致，拒绝恢复");
+  }
+
+  checkReplayAgainstState(state, replay, expectedEdition);
+  const audit = auditState(state, params);
+  if (!audit.ok) {
+    throw new SnapshotError(`快照内容校验失败：${audit.errors.join("；")}`);
+  }
+  return { state, replay, stateHash: declaredStateHash };
+}

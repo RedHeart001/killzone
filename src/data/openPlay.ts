@@ -13,7 +13,8 @@ import { assertValidRoster, rosterToOperatives, type Roster } from "./roster";
  * - `mode = "open_play"`，没有 objectives / terrain / 任务 VP；
  * - 流程：setup → start_deployment 掷 initiative → 有 initiative 方 choose_drop_zone 选边
  *   （对边归对方，部署区为距各自边 3" 的带状区）→ 双方轮流每批 1/3（向上取整）部署
- *   → 自动进入 TP1 Strategy → … → TP4 结束进入 game_end（VP 结算见 settleTurningPointVp）。
+ *   → 自动进入 TP1 Strategy → … → TP4 结束进入 game_end（终局 result 按终局 VP 比较，
+ *   开放对战恒 0–0 ⇒ 平局；VP 结算与审计口径见 §14）。
  * - KT3 没有独立 scout 阶段：部署即给 Conceal order（[LR] p.1）。
  */
 export interface OpenPlaySetup {
@@ -69,7 +70,9 @@ export function createOpenPlayGame(setup: OpenPlaySetup): GameState {
     terrain: [],
     accessPoints: [],
     teleportPads: [],
+    result: null,
     vp: { alpha: 0, beta: 0 },
+    vpLedger: [],
     cp: { alpha: params.startCp, beta: params.startCp },
     cpLedger: [],
     rng: { seed: setup.seed, drawn: 0 },

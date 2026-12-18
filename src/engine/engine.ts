@@ -8,12 +8,14 @@ import type {
   Action,
   ActionCost,
   ActionKind,
+  BattleResult,
   Context,
   CpReason,
   GameState,
   Operative,
   ReplayStep,
   TeamId,
+  VpReason,
 } from "./types";
 
 /**
@@ -207,6 +209,24 @@ export function addCp(state: GameState, team: TeamId, delta: number, reason: CpR
   state.cpLedger = [...state.cpLedger, { tp: state.tp, team, delta, reason }];
 }
 
+/**
+ * VP 入账助手（v4 §4.3：VP 只增不减的台账 + 当前值）。
+ * 任务计分规则未接入前引擎不会调用它；预留给任务包 VP 结算并供审计测试构造合法流水。
+ */
+export function addVp(
+  state: GameState,
+  team: TeamId,
+  delta: number,
+  reason: VpReason = "mission_objective",
+): void {
+  if (!state.teams.includes(team)) throw new Error(`未知阵营 ${team}，不能记 VP`);
+  if (!Number.isInteger(delta) || delta <= 0) {
+    throw new RangeError(`VP 只增不减，delta 必须为正整数（收到 ${delta}）`);
+  }
+  state.vp = { ...state.vp, [team]: (state.vp[team] ?? 0) + delta };
+  state.vpLedger = [...state.vpLedger, { tp: state.tp, team, delta, reason }];
+}
+
 /** 进入某个 TP 的 Strategy phase（掷 initiative 步骤），重置本 TP 的策略记录。 */
 export function enterTurningPoint(state: GameState, tp: number): void {
   state.phase = "turning_point";
@@ -220,6 +240,7 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   state.guardWindow = null;
   state.guardInterruptUsed = false;
   state.initiativeDecider = null;
+  state.result = null;
   state.gambitPassed = emptyTeamRecord(state.teams, () => false);
   state.gambitsUsed = emptyTeamRecord(state.teams, () => []);
   // on guard 持续到「下个 TP 开始」；on guard 打断后的 counteract 禁令按 TP 重置（[TW] p.7；[UL] p.8）
@@ -240,7 +261,39 @@ export function enterTurningPoint(state: GameState, tp: number): void {
  */
 export function settleTurningPointVp(state: GameState): void {
   if (state.mode === "open_play" || state.objectives.length === 0) return;
-  // 任务模式 VP 结算待任务包规则接入（§12 / §13）。
+  // 任务模式 VP 结算待任务包规则接入（§12 / §13 / §14）。
+}
+
+/**
+ * 终局胜负计算（纯函数，不改 state）。
+ * 官方任务包的胜利条件/平局规则/计分数据不在本地免费 PDF 中（§12），
+ * 这里只按当前 VP 做确定性比较并将 `basis` 标为 "vp_comparison"；
+ * 开放对战 VP 恒为 0–0 ⇒ 平局。它不是对任务包官方胜负规则的宣称（§14）。
+ */
+export function computeBattleResult(state: GameState): BattleResult {
+  const vp: Record<TeamId, number> = {};
+  let best = -Infinity;
+  let leader: TeamId | null = null;
+  let tied = false;
+  for (const team of state.teams) {
+    const value = state.vp[team] ?? 0;
+    vp[team] = value;
+    if (value > best) {
+      best = value;
+      leader = team;
+      tied = false;
+    } else if (value === best) {
+      tied = true;
+    }
+  }
+  const draw = tied || leader === null;
+  return {
+    outcome: draw ? "draw" : "win",
+    winner: draw ? null : leader,
+    vp,
+    tp: state.tp,
+    basis: "vp_comparison",
+  };
 }
 
 /**
@@ -266,6 +319,7 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
       op.cannotRetaliate = false;
       op.teleportedThisActivation = false;
     }
+    state.result = computeBattleResult(state);
     return;
   }
   enterTurningPoint(state, state.tp + 1);

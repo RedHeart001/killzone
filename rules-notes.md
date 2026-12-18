@@ -34,7 +34,7 @@
 | TP 何时结束 | 当**所有**干员都 expended 时该 TP 结束 | [LR] p.1「When all operatives are expended, the turning point ends」 |
 | 棋盘尺寸 | **30" × 22"**，除非任务包另有说明 | [LR] p.1 |
 | 骰子 | 10 面骰（D6 表述见下，实际是 six-sided dice） | [LR] p.1「10 six-sided dice (D6)」 |
-| 胜负判定 | 由任务包决定 | 待任务包节 §8 |
+| 胜负判定 | 由任务包决定；本地免费 PDF 没有任务胜负条件/平局/全灭规则，当前引擎只用显式工程口径按终局 VP 比较（§12、§14） | [LR] p.1；§12；§14 |
 
 ## 2. 部署与侦察
 
@@ -462,8 +462,10 @@
 | Hivestorm 任务包 | 官方资源返回 **403**，未纳入 |
 | 完整 Legionaries 点数与点数上限 | 本批 [LG] 未印点数，官方点数与点数上限需另找官方来源；军表模型只原样保留 `.ros` 声明的非负 `points`（可空），不推算点数、不校验点数上限（§13） |
 | `.rosz` 与 `.ros` 支持子集 | Stage 9 只支持未压缩 `.ros` XML、Legionaries 单 force 子集；`.rosz`（ZIP）直接报错；只识别干员 selection、数据卡装备选项与 Mark of Chaos，未知干员/装备/Mark、重复选项与畸形 XML 一律拒绝（不静默忽略），BattleScribe 其它元数据忽略；导出为本项目确定性规范 XML，往返保留编成与声明点数（§13） |
-| 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13） |
-| 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，但含 objectives 时当前也不改 VP；任务计分规则待官方任务包接入（§12、§13） |
+| 官方胜利条件、平局与全灭规则 | 本地可核实免费 PDF（[LR] p.1–3、[UL]、[LG]、[TW]）只写「一局 4 个 TP（除非任务包另有说明）」与「胜负由任务包决定」，**没有通用终局胜负/平局/全灭规则，也没有无任务模式的官方胜负条款**。Stage 10 的 `BattleResult` / `computeBattleResult` 只是显式标注 `basis: "vp_comparison"` 的工程表示（高 VP 胜、相等平局；开放对战 0–0 平局），不宣称是官方规则；任务包胜利条件接入时替换此口径（§14） |
+| 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13、§14） |
+| 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14） |
+| 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；但 `ReplayStep` 目前仍不含动作参数载荷，**从零重放动作序列并重算终局哈希**尚未实现（M7 的单步/重复回放验收待在后续阶段补全，§14） |
 | Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
@@ -510,3 +512,37 @@
 ### 13.4 明确未实现（与 §12 对应）
 
 - `.rosz` ZIP、官方点数/点数上限、BattleScribe 完整数据卡集合与多 force/多队、任务包 objective/VP 计分/部署区坐标/任务地图、Legionaries 的 Marks of Chaos 被动、Astartes 重复 Shoot/Fight 与无视 order 反制、数据卡专属能力/动作、所有 ploys 与装备均未在本阶段接入；`baseRadius` 仍为 1" 占位；任务模式 VP 结算钩子为空实现。替换/补充时按 §12 更新本表与测试。
+
+## 14. M3 切片：终局胜负、台账审计与快照恢复实现口径（Stage 10，已实现）
+
+依据与边界：[LR] p.1 只确认「A battle includes four turning points (unless specified otherwise)」与「胜负由任务包决定」；本地免费 [LR] p.1–3、[UL]、[LG]、[TW] 均未给出通用终局胜负、平局/全灭处理、任务 objective/VP 计分或 CP 上限（§1、§12）。因此本阶段把 M3 可离线完成的三件事落地为**可核对、可显式区分来源的工程口径**：4 TP 打满判胜负、CP/VP 台账逐条审计、中断快照恢复；凡不是官方规则的部分都写进类型字段（`basis: "vp_comparison"`）与本表，不伪装成官方规则。
+
+### 14.1 终局结果（`types.ts`、`engine.ts`）
+
+- **`BattleResult`**：`{ outcome: "win" | "draw"; winner: TeamId | null; vp: Record<TeamId, number>; tp: number; basis: "vp_comparison" }`；`GameState.result: BattleResult | null`，仅 `phase === "game_end"` 时非 null。
+- **`computeBattleResult(state)`**（纯函数）：按 `state.vp` 比较，唯一最高者胜（`winner` 为其 id），并列或不存在唯一最高者平局（`winner: null`）；`vp` 是终局 VP 快照；`tp = state.tp`；`basis` 固定 `"vp_comparison"`。
+- **写入时机**：`enterTurningPoint` 清空 `result = null`；`endTurningPoint` 在 TP4 结束进入 `game_end` 时写入 `state.result = computeBattleResult(state)`。开放对战 4 TP 后 VP 恒 0–0 ⇒ 终局 `draw`。任务的官方胜利条件（如任务包特定目标、全灭判定、平局规则）未接入前不改变此口径。
+- **VP 入账**：`addVp(state, team, delta, reason = "mission_objective")` 校验阵营属于本局、`delta` 为正整数（VP 只增不减），追加 `VpEvent { tp, team, delta, reason }` 到 `state.vpLedger` 并更新 `state.vp`。引擎当前不主动调用它（无任务计分规则），仅预留给任务包结算与审计测试。
+
+### 14.2 台账审计（`src/engine/audit.ts`）
+
+- **`auditCpLedger(state, params = KT3_PARAMS)`**：返回 `ok/errors`、`opening`（每方 `params.startCp`，默认 2，§6/[LR] p.1）、`actual`、`reconciled`（开局 + 流水逐条重放）、`gained`/`spent`（正数累计）、`entries`（每条含 `ok/errors/balances`，余额重放即使该条非法也尽量给出）、`byTp`（每个 TP 的 `teams` 获得/消耗/净额与 `closing` 余额，即 CP 消耗曲线原始数据）。
+  - 逐条校验：事件为对象；`team` 为本局阵营；`tp` 为 `1..min(state.tp, params.turningPoints)` 的整数且不倒退；`reason ∈ CP_REASONS` 且 `delta` 符号符合 reason（`start` / `strategy_phase_gain` 为正，`strategic_gambit` / `firefight_ploy` / `command_re_roll` / `mission_action` 为负）；`delta` 为非零整数；应用本条后该阵营余额不为负。
+  - 发放模式（[LR] p.1，§6）：每个 TP 一旦出现 `strategy_phase_gain`，双方必须各恰好一条；TP1 双方均为 `params.firstStrategyPhaseCp`（1）；TP>1 恰好为一方的 `withInitiative`（1）与其余方的 `withoutInitiative`（2）（按金额排序比对，不依赖阵营顺序）。已结束的 TP（`tp < state.tp`；`game_end` 时为全部 4 个 TP）必须存在完整发放；当前 TP 在 `chooseInitiative` 之前可暂无。
+  - 对账：`state.cp` 不含未知阵营，`params.startCp + Σdelta === state.cp[team]`。未发明 CP 上限（§12）。
+- **`auditVpLedger(state, params = KT3_PARAMS)`**：逐条校验 `tp` 合法且不倒退、`team`、`reason ∈ VP_REASONS`、`delta` 为正整数；`vpLedger` 必须为数组；按流水重放 `totals` 与 `byTp`（每 TP 新增与累计）；对账 `0 + Σdelta === state.vp[team]` 且无未知阵营。任务计分未接入时开放对战流水为空、0–0 通过。
+- **`auditBattleResult(state)`**：非 `game_end` 阶段 `result` 必须为 null；`game_end` 必须为对象且 `outcome/winner/tp/basis/vp` 与 `computeBattleResult(state)` 完全一致，平局 `winner` 必须为 null、胜负必须给出本局 winner、`result.vp` 不含未知阵营且与 `state.vp` 相符。
+- **`auditState(state, params = KT3_PARAMS)`**：汇总 `edition` 与 `params.edition` 一致性（N6）+ 三本审计（`cp` / `vp` / `result`），返回 `ok/errors`。快照导入与导出都会调用它。
+
+### 14.3 快照导出 / 导入与中断恢复（`src/engine/snapshot.ts`）
+
+- **格式**：`SNAPSHOT_FORMAT = "killzone-local/session"`、`SNAPSHOT_VERSION = 1`；顶层 JSON 为 `{ format, version, edition, stateHash, replayHash, state, replay }`，由 `canonicalize` 后 `JSON.stringify(..., null, 2)` 生成，**无时间戳等非确定字段**，同状态 + 同回放导出逐字符一致。`GameState` 的 `Set` 字段（`actionsUsed` / `repeatExceptions` / `statuses`）按 `{"#set": [...]}` 编码，导入时解码回真正的 `Set`。
+- **`exportSnapshot(state, replay, params = KT3_PARAMS)`**：校验回放版本 === 状态版本（N6）、结构（复用导入同一套 `validateState` / `validateReplay`）、回放与状态一致（版本、`seed === state.rng.seed`、Σ`ReplayStep.rngDraws === state.rng.drawn`）、`auditState` 通过；计算 `stateHash = stateHash(state)` 与 `replayHash = hashJson(replay)`。任一失败抛 `SnapshotError`。
+- **`importSnapshot(raw, expectedEdition, params = KT3_PARAMS)`**：拒绝非法 JSON、非对象、未知 `format`/`version`、跨 edition（快照外层/状态/回放任一与 `expectedEdition` 不符时给出明确 N6 提示）、`stateHash`/`replayHash` 非 64 位小写十六进制或与载荷不符（未重算指纹的篡改/损坏）、禁用键（`__proto__` / `constructor` / `prototype`）；解码后重新计算 `stateHash`/`hashJson(replay)` 核对，再做全套结构校验（阶段/阵营/干员/武器/规则/位置/objective/terrain/access point/teleport pad/result/台账/rng 类型与边界、干员 id 唯一与引用一致、阶段边界不变量）、回放步骤校验（`seq` 连续等于下标、`phase`/`actionKind`/`cost` 非负/`rngDraws`/`llmWeights` 键为 TP 序号）、回放-状态交叉一致性、最后 `auditState`；成功返回 `{ state, replay, stateHash }`。
+- **可恢复内容与交接**：保存并恢复 `GameState`（含进行中的激活、pending move、guard 窗口、抓取随机数进度 `rng.drawn`、CP/VP 流水、终局 result）与 `ReplayLog`（步骤 + `llmWeights`）。从中途快照导入后可继续提交动作，终局 `stateHash` 与不中断对局一致（`tests/m3.test.ts` 覆盖部署中与 TP2 火拼激活中两个切点）。`ReplayStep` 仍不含动作参数载荷，**完整动作重放/单步回放/战报聚合留待后续 M7 切片**（§12）。
+
+### 14.4 M3 验收对照与测试覆盖（`tests/m3.test.ts`）
+
+- 「一局 4 个 TP 从头打到尾并判胜负」：开放对战脚本完整跑完部署 + 4 TP（含每 TP 掷先手、TP2 strategic gambit、TP1–TP3 Command Re-roll / Firefight ploy 花费）进入 `game_end`，`result` 为 0–0 平局且 `basis: "vp_comparison"`；另测 `addVp` 后的任务式 VP（2–0、1–3）⇒ `computeBattleResult` 给出胜者与平局，且终局 `result` 与按终局 VP 的比较一致。
+- 「VP 与 CP 台账逐条可核对」：完整对局逐条 `CpEntryAudit`（含余额重放、累计与 `byTp` 消耗曲线原始数据）与对账通过；花费动作用 `spendCp` 按 `command_re_roll` / `firefight_ploy` / `mission_action` 入账，用尽 CP 时动作被拒且状态/台账/哈希不动；篡改余额、负数流水、中间余额为负、`strategy_phase_gain` 缺项/金额不符、`tp` 越界/倒退、未知阵营/reason、非零整数、`game_end` 缺发放等均能定位到具体条目或 TP；VP 侧测 `addVp` 非法入账拒绝、`vp` 与流水不符、负数流水、`auditBattleResult` 缺失/stale/篡改与 `auditState` 汇总。
+- 「中断重开能恢复」：部署中与 TP2 火拼激活中导出快照→导入→续打到终局，终局 `stateHash`、`state`、`replay.steps`、`llmWeights` 与不中断对局完全一致；同一快照再导出逐字符一致；`#set` 往返保持 `Set`；跨版本、未知 format/version、畸形 JSON、缺字段、未重算指纹的篡改、重算指纹后的语义/结构/回放篡改均抛出 `SnapshotError` 并给出对应提示。
