@@ -60,6 +60,56 @@ export type ActionKind =
 
 export type ObjectiveKind = "primary" | "secondary";
 
+/** 可以作为 Heavy (x only) 例外的移动动作。 */
+export type MoveActionKind = "reposition" | "dash" | "fall_back" | "charge";
+
+/**
+ * 武器规则（[LR] p.3；[UL] p.3 的版本修订已并入）。
+ * 仅描述规则形状，不含任何具体武器的数值——数值由数据卡表提供。
+ */
+export type WeaponRule =
+  | { type: "accurate"; x: number }
+  | { type: "balanced" }
+  | { type: "blast"; x: number }
+  | { type: "brutal" }
+  | { type: "ceaseless" }
+  | { type: "devastating"; x: number; distanceIn?: number }
+  | { type: "heavy"; only?: MoveActionKind[] }
+  | { type: "hot" }
+  | { type: "lethal"; x: number }
+  | { type: "limited"; x: number }
+  | { type: "piercing"; x: number }
+  | { type: "piercing_crits"; x: number }
+  | { type: "punishing" }
+  | { type: "relentless" }
+  | { type: "rending" }
+  | { type: "saturate" }
+  | { type: "seek" }
+  | { type: "severe" }
+  | { type: "shock" }
+  | { type: "silent" }
+  | { type: "stun" }
+  | { type: "torrent"; x: number }
+  | { type: "psychic" }; // PSYCHIC 关键词，纯标签
+
+/**
+ * 武器数据（[LG] p.1–3 的 NAME / ATK / HIT / DMG / WR 五栏）。
+ * Dmg 是「normal/critical」两值，拆成 dmgNormal / dmgCrit；Range 放进 rangeIn（null = 无限制）。
+ */
+export interface Weapon {
+  id: string;
+  name: string;
+  kind: "ranged" | "melee";
+  atk: number;
+  /** HIT 目标值，例如 3 表示 3+。 */
+  hit: number;
+  dmgNormal: number;
+  dmgCrit: number;
+  /** Range x：只有距离 ≤ x 的敌方才能成为合法目标；null 表示无射程限制。 */
+  rangeIn: number | null;
+  rules: WeaponRule[];
+}
+
 export interface Operative {
   id: string;
   team: TeamId;
@@ -69,6 +119,15 @@ export interface Operative {
   position: Point;
   /** 基座半径，所有几何判定都要用它，不能用点。 */
   baseRadius: number;
+  /** 数据卡上的武器列表（远程 + 近战）。 */
+  weapons: Weapon[];
+  /**
+   * 本次激活/反制中已使用过的武器 id（Heavy 规则的「用过就不能再移动」用）。
+   * 每次选定 order / 开始反制 / Ready step 重置。
+   */
+  weaponsUsed: string[];
+  /** 全场累计各武器使用次数（Limited x 用，键为武器 id）。 */
+  weaponUses: Record<string, number>;
   /** 数据卡 MOVE，英寸。这是干员属性，不是全局规则参数（rules-notes §0）。 */
   moveIn: number;
   /** 数据卡 APL：一次激活内可花的 AP 上限（rules-notes §3，Update Log p.8）。 */
@@ -102,6 +161,11 @@ export interface Operative {
   order: Order | null;
   /** 眩晕、灼烧等状态标记的集合。 */
   statuses: Set<string>;
+  /**
+   * Stun 的剩余激活次数：0 = 未眩晕；1 = 到本次/下次激活结束；2 = 当前激活 + 下次激活都受影响。
+   * 依据 [LR] p.3 Stun 与 [UL] p.8（若在自身激活中被降低，则本激活与下次激活都生效）。
+   */
+  stunTurns: number;
   /** Counteract 每人每 TP 只能一次（[LR] p.1）。 */
   counteractedThisTp: boolean;
   /** 阵营规则可允许无视 order 进行 counteract（如 Legionaries Astartes，[LG] p.6）。 */
@@ -192,6 +256,8 @@ export interface GameState {
   /** 任务给定的双方部署区（英寸坐标多边形）；deploy 只认这里。 */
   dropZones: Record<TeamId, Point[]>;
   operatives: Operative[];
+  /** 已失能并移出棋盘的干员 id，按失能顺序累积（战报与任务计分用）。 */
+  casualties: string[];
   objectives: ObjectiveState[];
   terrain: TerrainFeature[];
   vp: Record<TeamId, number>;

@@ -21,8 +21,45 @@ export function findOperative(state: GameState, id: string): Operative | undefin
   return state.operatives.find((o) => o.id === id);
 }
 
+/** Injured：剩余伤口少于起始值的一半（[LR] p.2）。 */
+export function isInjured(op: Operative): boolean {
+  return op.woundsCurrent < op.woundsMax / 2;
+}
+
+/** 生效 APL：Stun 期间 −1（[LR] p.3）。名字类规则后续可叠加其他修正。 */
+export function effectiveApl(op: Operative): number {
+  return Math.max(0, op.aplBase - (op.statuses.has("stunned") ? 1 : 0));
+}
+
 export function aplRemaining(op: Operative): number {
-  return Math.max(0, op.aplBase - op.aplSpent);
+  return Math.max(0, effectiveApl(op) - op.aplSpent);
+}
+
+/**
+ * 给目标挂上 Stun 状态。[LR] p.3「until the end of its next activation」；
+ * [UL] p.8：若在它自己的激活中施加，则「本次与下次激活」都受影响（stunTurns = 2）。
+ */
+export function applyStun(state: GameState, targetId: string): boolean {
+  const target = findOperative(state, targetId);
+  if (!target || target.woundsCurrent <= 0) return false;
+  const inOwnActivation =
+    !state.counteracting &&
+    state.activeOperativeId === target.id &&
+    target.activationStarted &&
+    target.activationState === "ready";
+  target.statuses.add("stunned");
+  target.stunTurns = Math.max(target.stunTurns, inOwnActivation ? 2 : 1);
+  return true;
+}
+
+/** 一次激活结束时推进 Stun 持续时间；到点后移除状态。Counteraction 不算激活。 */
+export function expireStunOnActivationEnd(op: Operative): void {
+  if (op.stunTurns <= 0) return;
+  op.stunTurns -= 1;
+  if (op.stunTurns <= 0) {
+    op.stunTurns = 0;
+    op.statuses.delete("stunned");
+  }
 }
 
 /** 基座互不重叠：任何两枚模型的圆心距必须不小于半径之和。 */
@@ -352,6 +389,7 @@ export interface Rejected {
 
 export function commit(state: GameState, action: Action, ctx: Context): Committed | Rejected {
   const before = stateHash(state);
+  const actorBefore = findOperative(state, action.actorId);
 
   const gate = activationGate(state, action, ctx.params);
   if (gate) {
@@ -368,12 +406,16 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   }
 
   const next = payCost(result, action, state);
-  // 反制只做一次 1AP 动作：动作成功后自动结束反制并交接回合（不扣 AP、不记入激活动作台账）
-  if (state.counteracting && isOperativeAction(action.kind)) {
-    const op = findOperative(next, action.actorId);
-    if (op) {
-      op.counteractedThisTp = true;
-      advanceTurn(next, ctx.params, op.team);
+  if (isOperativeAction(action.kind) && actorBefore) {
+    const actorAfter = findOperative(next, action.actorId);
+    if (state.counteracting) {
+      // 反制只做一次 1AP 动作：动作成功后自动结束反制并交接回合（不扣 AP、不记入激活动作台账）。
+      // 即使干员在动作中失能（如 Hot 自伤/被反击击杀），回合也必须交接。
+      if (actorAfter) actorAfter.counteractedThisTp = true;
+      advanceTurn(next, ctx.params, actorBefore.team);
+    } else if (!actorAfter) {
+      // 当前激活干员在动作中失能：激活立即结束并交接回合（[UL] p.3）。
+      advanceTurn(next, ctx.params, actorBefore.team);
     }
   }
   const rngDraws = next.rng.drawn - state.rng.drawn;

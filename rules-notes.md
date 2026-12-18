@@ -154,6 +154,55 @@
 | 动作中途变 Injured | 该动作**做完才生效**；但武器规则的改动**立即生效** | [UL] p.3 |
 | 失能前先做一次免费动作 | 有些规则允许；此时**不能做超过一个免费动作**（Place Marker 除外），由该干员的控制者决定顺序 | [UL] p.3 |
 
+### 7.4 引擎固定策略与口径（确定性自动决策）
+
+规则原文把若干选择留给玩家（重掷哪颗骰、防御骰如何分配、Fight 中 Strike/Block 选哪颗、Blast 次要目标顺序等）。
+为了让 AI、回放与测试共享唯一确定的结果，引擎把未显式传入的选择统一为下列固定策略；所有随机数仍只来自 `state.rng`（N2）。
+
+**攻击骰（`src/engine/combat.ts` `rollAttackDice`）**
+
+- **Accurate x**：总是保留满额 `min(Atk, x)` 颗为 normal success（不掷骰）；同一武器有多个 Accurate x 时按 [LR] p.3 合并为 Accurate 2。
+- **重掷顺序**：Relentless → Ceaseless → Balanced。只重掷失败骰；Ceaseless 选数量最多的失败点数（并列取点数小者）；Balanced 重掷第一颗尚未重掷的失败骰。每颗骰子最多重掷一次，Accurate 直接保留的骰子不参与重掷（[UL] p.7）。
+- **Rending / Punishing / Severe 结算顺序**：先 Rending（有 critical 时把一颗**掷出的** normal 改为 critical；Accurate 保留的骰子不能被 Rending 转化，[UL] p.7），再 Punishing（有 critical 时把一颗 fail 保留为 normal），最后 Severe（没有 critical 时把一颗 normal 改为 critical）。因此 Severe 产生的 critical 不会触发 Punishing / Rending，但仍计入 Devastating 与 Piercing Crits（[LR] p.3；[UL] p.3）。
+- **Injured**：剩余伤口 `< woundsMax / 2` 时 Hit +1（变差 1）；Move −2"（[LR] p.2）。边界取「严格少于一半」。
+- **默认武器选择**：未显式指定 `weaponId` 时按 `weapons` 列表顺序取第一件可用武器，跳过 Limited 耗尽、被 Heavy 本激活移动限制的武器；Conceal 时还会跳过非 Silent 武器。显式指定非法/不可用武器则整个动作非法，不会回退到别的武器。
+
+**防御骰与分配（`rollDefenceDice` / `allocateDefence`）**
+
+- **防御骰池**：`max(0, 3 − Piercing − (攻击方保有 critical ? Piercing Crits : 0))`；先扣减骰池，再由 cover 保留。Cover 的「直接保留一枚防御骰为 normal success」只在骰池 > 0、且武器没有 Saturate 时执行；若武器带 **Brutal**（normal success 不能用于格挡），则不自动保留 cover save，改为掷满骰池以争取 critical（[LR] p.2–3；[UL] p.3）。
+- **防御骰分配**：Shoot 第 5 步在双方成功骰都确定后，用确定性 DP 求「未被挡住的攻击骰总伤害最小」的分配（normal 挡 normal；两枚 normal 挡一枚 critical；critical 挡 normal 或 critical）；伤害相同时优先让未挡住的 critical 更少，其次未挡住的 normal 更少。Brutal 下 normal 防御骰不能用于格挡。
+- **Saturate**：完全不获得 cover 保留，但掩体本身（例如 Blast 继承的 in cover 结论）仍按规则读取。
+- **Piercing Crits** 的触发以最终攻击骰的 critical 数为准（包含 Rending、Severe 产生的 critical）。
+
+**Shoot（`resolveShoot` / `resolveShootSequence`）**
+
+- **结算顺序**：每个目标单独按「攻击骰 → Devastating 立即伤害 → Stun → 防御骰（若目标仍存活）→ 分配 → 伤害 → 移除失能」结算（[LR] p.2–3）。Devastating 在攻击骰步骤立即生效；若目标因此失能，不再为其掷防御骰。Devastating 不消耗该 critical，若目标仍存活该骰继续参与后续防御分配。
+- **Devastating x / 距离前缀**：每个保有的 critical 造成 x 伤害；带距离前缀（`distanceIn`）时，同时对「攻击方可见、且距目标基座间距 ≤ 该距离」的其他干员各造成同样伤害。固定排除目标本身与武器使用者；包含友方与敌方；可见性以武器使用者为观察点（按 [LR] p.3 原文 "visible to and within that distance of it" 的确定性读法；未见官方进一步澄清，记入 §12）。多个 Devastating 实例取 x 之和、距离取最大值。
+- **Blast x**：主目标结算前按当前状态一次性算出次要目标：除主目标与攻击者外，所有已部署、存活、对攻击方可见且距主目标基座间距 ≤ x 的干员（含友方），不检查 Conceal 与 friendly control range；次要目标沿用主目标的 in cover 结论（[UL] p.6），各自单独掷攻击/防御骰。按 `state.operatives` 顺序结算（与玩家自选顺序等价，固定为确定性顺序）；已在之前序列中失能/移除的目标跳过。
+- **Torrent x**：次要目标必须由调用方通过 `secondaryTargetIds` 显式给出（按给定顺序结算）；每个候选必须通过 `isValidShootTarget`（可见、Conceal/cover、Range、目标 control range 内无攻击方友方）、距主目标 ≤ x、且不在攻击方友方 control range 内（[LR] p.3；[UL] p.3）。重复 id、主目标/攻击者自身、无 Torrent 武器传次要目标都会使动作非法。次要目标使用各自实际的 cover 结论（不继承主目标）。
+- **Silent**：Conceal 时仍可 Shoot，但只有带 Silent 的远程武器可用（[LR] p.3）。目标合法性与普通 Shoot 相同。
+- **Hot**：整次 Shoot 动作结束后（Blast/Torrent 全部序列之后）只掷一颗 D6；点数 `< 当前生效 Hit stat` 时对使用者造成 `点数 × 2` 伤害（[LR] p.3）。生效 Hit 取当时的 Injured 等修正（[UL] p.8 FAQ）；若使用者因此失能，`commit` 立即结束当前激活/反制并交接回合。
+- **Limited x**：每次 Shoot/Fight 动作使用该武器计 1 次（Blast/Torrent 多目标也只计 1 次）；射击记录写在结算前，达上限后 `weaponAvailable` 返回 false。Fight 中防守方反击使用武器也计入其 `weaponUses`，但不写入其 `weaponsUsed`。
+- **Stun**：保有任意 critical 即触发（即使该 critical 之后被挡掉）；APL −1 持续到目标的下一次激活结束（[LR] p.3）。若在目标自己的激活中生效，则本次与下次激活都受影响（[UL] p.8）。当前实现记为 `stunTurns`（非叠加：同一目标再次 Stun 取 max，原因见 §12）；在每次正常激活结束扣减，反制结束不扣减。APL 降低后若已超支，允许保留但不能再花 AP（[UL] p.8）；`aplRemaining` 不会为负。
+
+**Heavy 与移动**
+
+- 双向限制：本次激活/反制中移动过（`actionsUsed` 含 `reposition` / `dash` / `fall_back` / `charge`）则不能用 Heavy 武器；本次激活/反制中用过 Heavy 武器（`weaponsUsed`）则不能再做移动动作（[UL] p.3）。`weaponsUsed` 在选定 order、开始反制、每个 TP 的 Ready step 重置；`actionsUsed` 在选定 order / Ready step 重置。
+- **Heavy (x only)**：只允许 `only` 列表里的移动动作（如 Heavy (Reposition only) 允许 Reposition，但移动过 Dash / Fall Back / Charge 后不能使用；用过该武器后也只能再做 Reposition）。模型用 `only?: MoveActionKind[]` 表示，方便以后放多动作例外。
+- 反制只允许一个 1AP 动作且做完自动结束，因此 Heavy 不会阻止反制中使用或移动；Heavy 不影响 Guard 动作（[LR] p.3，Guard 待在后续阶段建模）。
+- 防守方在别人发起的 Fight 中反击不属于自己的激活/反制，故不写入 `weaponsUsed`，其 Heavy 不限制之后的回合。
+
+**Fight（`resolveFight`）**
+
+- 双方同时各掷一次攻击骰并应用攻击骰规则；双方的 Devastating 与 Stun 都在交替处理前结算（双方都保有 critical 时可互相造成伤害/Stun；双方同时失能也都会移除）。
+- 从攻击方开始交替处理未被挡住的成功骰；某一方没有骰子时另一方连续处理其余骰；Shock 在每方本序列**第一次**用 critical Strike 时额外弃掉对方一颗未处理 normal（没有则 critical）（[LR] p.3）。
+- 每颗骰的固定选择策略：
+  1. 若能直接击倒对方：用满足条件的最低代价骰 Strike（normal 够用先用 normal，否则 critical）；
+  2. 否则，若对方下一手有能击倒自己的骰且自己能挡掉它：Block 该骰（优先挡 critical；挡 normal 时优先用 normal，若对方武器 Brutal 则只能用 critical）；
+  3. 否则 Strike：有 critical 先用 critical，否则用 normal（简单确定性策略，不比较两值大小）。
+- Block 规则：normal 只能挡 normal；critical 可挡 normal 或 critical；Brutal 下被 Brutal 武器攻击的一方只能用 critical 格挡。某一方失能时立即停止处理并结算移除（[UL] p.3）；若当前激活中的攻击方失能，`commit` 自动结束激活并交接回合。
+- Fight 中双方都可使用武器规则（Rending、Severe、Shock、Brutal、Stun、Devastating 等）；Piercing / Saturate / cover 不参与 Fight。
+
 ## 8. Legionaries 数据卡与规则全文（已读完 [LG] p.1–15）
 
 字段栏固定为：**APL / MOVE / SAVE / WOUNDS** + 武器表 **NAME / ATK / HIT / DMG / WR**，WR 里含 Range。
@@ -327,3 +376,5 @@
 | 基座直径 / baseRadius | 官方套件尺寸表未读，测试夹具用 1" 占位 |
 | Hivestorm 任务包 | 官方资源返回 **403**，未纳入 |
 | 完整 Legionaries 点数 | 本批 [LG] 未印点数，`.ros` 若需要点数需另找官方来源 |
+| Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
+| 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |

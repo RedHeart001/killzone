@@ -1,0 +1,899 @@
+import { baseGap } from "../geometry";
+import { applyStun, findOperative, inControlRange, inCover, isVisible } from "./engine";
+import type { RuleParams } from "./params";
+import { preRoll, resolve } from "./rng";
+import type { GameState, Operative, Weapon } from "./types";
+import {
+  accurateRetainCount,
+  effectiveHitStat,
+  hasRule,
+  lethalThreshold,
+  rangeRuleOf,
+  ruleSum,
+  rulesOfType,
+} from "./weapons";
+
+/**
+ * 射击与近战结算（[LR] p.2–3；[UL] p.3 修订）。
+ *
+ * 引擎的骰子全部来自确定性 RNG：调用方传入 DiceRoller，本模块不自己取随机数。
+ * apply 用的 roller 由 stateDiceRoller 提供，每次掷骰直接推进 state.rng.drawn，
+ * 因此 ReplayStep.rngDraws 能精确记录一次动作消耗了几颗骰子（N2）。
+ *
+ * 约定：resolve* 函数会修改传入的 state——调用前必须先 cloneState（actions.ts 已这样做）。
+ * 规则原文留出的玩家选择（重掷哪颗、防御骰怎么分配、Fight 的 Strike/Block 选择等）
+ * 由引擎取固定确定性策略，详见 rules-notes §7.4。
+ */
+
+export type DiceRoller = (count: number) => number[];
+
+export function stateDiceRoller(state: GameState): DiceRoller {
+  return (count: number) => {
+    if (count <= 0) return [];
+    const { roll, next } = preRoll(state.rng, count);
+    state.rng = next;
+    return resolve(state.rng.seed, roll);
+  };
+}
+
+function ensureRoll(values: number[], expected: number): number[] {
+  if (values.length !== expected) {
+    throw new Error(`骰子数量不符：期望 ${expected} 颗，实际 ${values.length} 颗`);
+  }
+  for (const v of values) {
+    if (!Number.isInteger(v) || v < 1 || v > 6) throw new RangeError(`骰点非法：${v}`);
+  }
+  return values;
+}
+
+// ---------------------------------------------------------------------------
+// 攻击骰
+// ---------------------------------------------------------------------------
+
+export type AttackDieState = "normal" | "critical" | "fail";
+
+export interface AttackDiceResult {
+  /** 生效 Hit 值（含 Injured 修正）。 */
+  hitStat: number;
+  /** 最终 normal / critical 成功数（已计入 Accurate、重掷、Rending、Punishing、Severe）。 */
+  normals: number;
+  criticals: number;
+  fails: number;
+  /** 实际掷出的骰面（含重掷，按时间顺序）；不含 Accurate 直接保留的骰子。 */
+  rolledValues: number[];
+  /** Accurate 直接保留为 normal success 的骰子数。 */
+  accurateNormals: number;
+  /** Rending 转化的 critical 数。 */
+  rendingCrits: number;
+  /** Punishing 保留的 normal 数。 */
+  punishingNormals: number;
+  /** Severe 转化的 critical 数。 */
+  severeCrits: number;
+}
+
+/**
+ * 单颗攻击骰的定性（[LR] p.2）：
+ * 1 恒为失败；6 恒为成功且 critical；≥ Hit 为成功；≥ Lethal x+ 为 critical。
+ */
+export function classifyAttackDie(value: number, hit: number, lethal: number | null): AttackDieState {
+  if (value === 1) return "fail";
+  if (value === 6) return "critical";
+  if (value < hit) return "fail";
+  if (lethal !== null && value >= lethal) return "critical";
+  return "normal";
+}
+
+interface RolledDie {
+  value: number;
+  state: AttackDieState;
+  rerolled: boolean;
+}
+
+/**
+ * 掷攻击骰并结算所有「掷骰阶段」武器规则。
+ *
+ * 固定策略（见 rules-notes §7.4）：
+ * - Accurate x：保留 min(x, Atk) 颗为 normal success（不掷）；多重 Accurate 按 LR 视为 Accurate 2；
+ * - Relentless → Ceaseless → Balanced 依次重掷尚未重掷的失败骰（每颗骰最多重掷一次，[UL] p.7）；
+ * - Rending：有 critical 时把一颗**掷出的** normal 改成 critical
+ *   （Accurate 直接保留的骰子不能再被 Rending 转化，[UL] p.7）；
+ * - Punishing：有 critical 时把一颗失败骰保留为 normal success；
+ * - Severe：没有 critical 时把一颗 normal 改成 critical（Devastating / Piercing Crits
+ *   照常生效，Punishing / Rending 不因此触发，[LR] p.3；[UL] p.3）。
+ */
+export function rollAttackDice(
+  op: Operative,
+  weapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+  extraHitWorsen = 0,
+): AttackDiceResult {
+  const hit = effectiveHitStat(op, weapon, params, extraHitWorsen);
+  const lethal = lethalThreshold(weapon);
+  const accurate = Math.min(weapon.atk, accurateRetainCount(weapon));
+  const toRoll = Math.max(0, weapon.atk - accurate);
+
+  const initial = toRoll > 0 ? ensureRoll(roller(toRoll), toRoll) : [];
+  const rolled: RolledDie[] = initial.map((value) => ({
+    value,
+    state: classifyAttackDie(value, hit, lethal),
+    rerolled: false,
+  }));
+  const rolledValues = initial.slice();
+
+  const rerollIndices = (indices: number[]): void => {
+    const todo = indices.filter((i) => !rolled[i]!.rerolled);
+    if (todo.length === 0) return;
+    const fresh = ensureRoll(roller(todo.length), todo.length);
+    todo.forEach((idx, k) => {
+      const value = fresh[k]!;
+      rolled[idx] = { value, state: classifyAttackDie(value, hit, lethal), rerolled: true };
+      rolledValues.push(value);
+    });
+  };
+
+  if (hasRule(weapon, "relentless")) {
+    rerollIndices(rolled.flatMap((d, i) => (d.state === "fail" ? [i] : [])));
+  }
+  if (hasRule(weapon, "ceaseless")) {
+    const byFace = new Map<number, number[]>();
+    rolled.forEach((d, i) => {
+      if (d.state !== "fail" || d.rerolled) return;
+      const arr = byFace.get(d.value) ?? [];
+      arr.push(i);
+      byFace.set(d.value, arr);
+    });
+    if (byFace.size > 0) {
+      let bestFace = Infinity;
+      let bestIndices: number[] = [];
+      for (const [face, indices] of byFace) {
+        if (indices.length > bestIndices.length || (indices.length === bestIndices.length && face < bestFace)) {
+          bestFace = face;
+          bestIndices = indices;
+        }
+      }
+      rerollIndices(bestIndices);
+    }
+  }
+  if (hasRule(weapon, "balanced")) {
+    const idx = rolled.findIndex((d) => d.state === "fail" && !d.rerolled);
+    if (idx >= 0) rerollIndices([idx]);
+  }
+
+  let normals = accurate;
+  let criticals = 0;
+  let fails = 0;
+  const rolledNormalIndices: number[] = [];
+  rolled.forEach((d, i) => {
+    if (d.state === "critical") criticals++;
+    else if (d.state === "normal") {
+      normals++;
+      rolledNormalIndices.push(i);
+    } else fails++;
+  });
+
+  let rendingCrits = 0;
+  if (hasRule(weapon, "rending") && criticals > 0 && rolledNormalIndices.length > 0) {
+    normals--;
+    criticals++;
+    rendingCrits = 1;
+  }
+
+  let punishingNormals = 0;
+  if (hasRule(weapon, "punishing") && criticals > 0 && fails > 0) {
+    fails--;
+    normals++;
+    punishingNormals = 1;
+  }
+
+  let severeCrits = 0;
+  if (hasRule(weapon, "severe") && criticals === 0 && normals > 0) {
+    normals--;
+    criticals++;
+    severeCrits = 1;
+  }
+
+  return {
+    hitStat: hit,
+    normals,
+    criticals,
+    fails,
+    rolledValues,
+    accurateNormals: accurate,
+    rendingCrits,
+    punishingNormals,
+    severeCrits,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 防御骰与分配（Shoot 步骤 4–5）
+// ---------------------------------------------------------------------------
+
+export interface DefenceDiceResult {
+  normals: number;
+  criticals: number;
+  /** 其中由 cover 直接保留、未掷骰的 normal success 数（0 或 1）。 */
+  coverNormals: number;
+  /** 实际掷出的骰面（不含 cover 直接保留的骰子）。 */
+  rolls: number[];
+}
+
+export interface DefenceModifiers {
+  inCover: boolean;
+  saturate: boolean;
+  /** 攻击方武器带 Brutal：防守方的 normal success 不能用于格挡，因此不自动保留 cover save。 */
+  brutal?: boolean;
+  piercing: number;
+  piercingCrits: number;
+  attackerCriticals: number;
+}
+
+/**
+ * 防守方防御骰。[LR] p.2 第 4 步：
+ * 3 枚 D6；≥ Save 为成功，6 为 critical，1 为失败。
+ * 有 cover 时可以直接保留一枚防御骰为 normal success（固定策略：总是保留，少掷一颗；
+ * 但武器带 Brutal 时 normal success 派不上用场，改为全部掷出，见 rules-notes §7.4）；
+ * Saturate 时不能保留。Piercing x 少收 x 枚；Piercing Crits x 只在攻击方保有 critical 时少收 x 枚。
+ */
+export function rollDefenceDice(
+  target: Operative,
+  params: RuleParams,
+  mods: DefenceModifiers,
+  roller: DiceRoller,
+): DefenceDiceResult {
+  const reduction = Math.max(0, mods.piercing + (mods.attackerCriticals > 0 ? mods.piercingCrits : 0));
+  const pool = Math.max(0, params.defenceDiceCount - reduction);
+  let coverNormals = 0;
+  let toRoll = pool;
+  if (pool > 0 && mods.inCover && !mods.saturate && !mods.brutal) {
+    coverNormals = 1;
+    toRoll = pool - 1;
+  }
+  const rolls = toRoll > 0 ? ensureRoll(roller(toRoll), toRoll) : [];
+  let normals = coverNormals;
+  let criticals = 0;
+  for (const v of rolls) {
+    if (v === 1) continue;
+    if (v === 6) criticals++;
+    else if (v >= target.save) normals++;
+  }
+  return { normals, criticals, coverNormals, rolls };
+}
+
+export interface DefenceAllocation {
+  blockedNormals: number;
+  blockedCriticals: number;
+  unblockedNormals: number;
+  unblockedCriticals: number;
+  /** 未被挡住的攻击骰造成的总伤害。 */
+  damage: number;
+}
+
+interface AllocationState {
+  damage: number;
+  unNormals: number;
+  unCrits: number;
+}
+
+function betterAllocation(a: AllocationState, b: AllocationState): boolean {
+  if (a.damage !== b.damage) return a.damage < b.damage;
+  if (a.unCrits !== b.unCrits) return a.unCrits < b.unCrits;
+  return a.unNormals < b.unNormals;
+}
+
+/**
+ * 防守方分配成功防御骰去挡攻击骰（[LR] p.2 第 5 步）：
+ * normal 挡 normal；两枚 normal 挡一枚 critical；critical 挡 normal 或 critical。
+ * Brutal：防守方只能用 critical 挡（[LR] p.3），normal 防御骰全部作废。
+ *
+ * 采用小规模 DP 求「总伤害最小」的确定性最优分配（骰子数量很小）。
+ */
+export function allocateDefence(
+  attackNormals: number,
+  attackCriticals: number,
+  defenceNormals: number,
+  defenceCriticals: number,
+  opts: { dmgNormal: number; dmgCrit: number; brutal: boolean },
+): DefenceAllocation {
+  const memo = new Map<string, AllocationState>();
+  const solve = (an: number, ac: number, dn: number, dc: number): AllocationState => {
+    if (an <= 0 && ac <= 0) return { damage: 0, unNormals: 0, unCrits: 0 };
+    const key = `${an},${ac},${dn},${dc}`;
+    const cached = memo.get(key);
+    if (cached) return cached;
+
+    let best: AllocationState = {
+      damage: Math.max(0, an) * opts.dmgNormal + Math.max(0, ac) * opts.dmgCrit,
+      unNormals: Math.max(0, an),
+      unCrits: Math.max(0, ac),
+    };
+    const consider = (next: AllocationState): void => {
+      if (betterAllocation(next, best)) best = next;
+    };
+
+    if (dc > 0) {
+      if (ac > 0) consider(solve(an, ac - 1, dn, dc - 1));
+      if (an > 0) consider(solve(an - 1, ac, dn, dc - 1));
+    }
+    if (dn > 0 && !opts.brutal) {
+      if (an > 0) consider(solve(an - 1, ac, dn - 1, dc));
+      if (ac > 0 && dn >= 2) consider(solve(an, ac - 1, dn - 2, dc));
+    }
+    memo.set(key, best);
+    return best;
+  };
+
+  const res = solve(attackNormals, attackCriticals, defenceNormals, defenceCriticals);
+  return {
+    blockedNormals: attackNormals - res.unNormals,
+    blockedCriticals: attackCriticals - res.unCrits,
+    unblockedNormals: res.unNormals,
+    unblockedCriticals: res.unCrits,
+    damage: res.damage,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 伤害、失能、目标判定
+// ---------------------------------------------------------------------------
+
+export interface Incapacitated {
+  id: string;
+  team: string;
+}
+
+/** 扣除伤口（不超过当前值）。返回实际扣掉的伤口数。 */
+export function applyDamage(state: GameState, opId: string, amount: number): number {
+  if (amount <= 0) return 0;
+  const op = findOperative(state, opId);
+  if (!op) return 0;
+  const before = op.woundsCurrent;
+  op.woundsCurrent = Math.max(0, before - amount);
+  return before - op.woundsCurrent;
+}
+
+/** 扣除伤口并把失能者移出 operatives、记入 casualties。返回本次新失能名单。 */
+export function removeIncapacitated(state: GameState): Incapacitated[] {
+  const dead = state.operatives.filter((o) => o.woundsCurrent <= 0);
+  if (dead.length === 0) return [];
+  state.operatives = state.operatives.filter((o) => o.woundsCurrent > 0);
+  state.casualties = [...state.casualties, ...dead.map((o) => o.id)];
+  return dead.map((o) => ({ id: o.id, team: o.team }));
+}
+
+/**
+ * 合法目标（[LR] p.2「VALID TARGET」）：
+ * - Engage：可见即可；Conceal：可见且不在 cover；
+ * - Seek：选择 Conceal 目标时忽略 cover（但掩体保护仍在，[LR] p.3）；
+ * - Range x：基座间距 ≤ x；
+ * - Shoot 步骤 2 的选择限制：目标 control range 内不能有攻击方的其他友方干员。
+ * 攻击方自身处于敌方 control range 内不能 Shoot，由动作的 canExecute 单独判。
+ */
+export function isValidShootTarget(
+  state: GameState,
+  attacker: Operative,
+  target: Operative,
+  weapon: Weapon,
+  params: RuleParams,
+): boolean {
+  if (weapon.kind !== "ranged") return false;
+  if (target.team === attacker.team) return false;
+  if (!attacker.deployed || !target.deployed) return false;
+  if (target.woundsCurrent <= 0 || attacker.woundsCurrent <= 0) return false;
+  if (weapon.rangeIn !== null && baseGap(attacker, target) > weapon.rangeIn) return false;
+  if (!isVisible(state, attacker, target)) return false;
+  if (target.order === "conceal" && inCover(state, attacker, target, params) && !hasRule(weapon, "seek")) {
+    return false;
+  }
+  const friendlyNearTarget = state.operatives.some(
+    (o) =>
+      o.team === attacker.team &&
+      o.id !== attacker.id &&
+      o.id !== target.id &&
+      o.deployed &&
+      o.woundsCurrent > 0 &&
+      inControlRange(state, o, target, params.controlRangeIn),
+  );
+  return !friendlyNearTarget;
+}
+
+/**
+ * Blast x 的次要目标（[LR] p.3）：其他干员中，对攻击方可见且距主目标 ≤ x 的所有人。
+ * 「次要目标不是选出来的」（[UL] p.6），所以不因 Conceal 或目标选择类规则失效；
+ * 按原文 "other operatives" 包含友方，但排除攻击者自身（见 rules-notes §7.4）。
+ */
+export function blastSecondaryTargets(
+  state: GameState,
+  attacker: Operative,
+  primary: Operative,
+  weapon: Weapon,
+  params: RuleParams,
+): Operative[] {
+  const x = rangeRuleOf(weapon, "blast");
+  if (x === null) return [];
+  return state.operatives.filter(
+    (o) =>
+      o.id !== primary.id &&
+      o.id !== attacker.id &&
+      o.deployed &&
+      o.woundsCurrent > 0 &&
+      baseGap(primary, o) <= x &&
+      isVisible(state, attacker, o),
+  );
+}
+
+/**
+ * Torrent x 的次要目标合法性（[LR] p.3；[UL] p.3 修订）：
+ * 必须是「其他合法目标」、距主目标 ≤ x、且不在友方干员 control range 内。
+ * isValidShootTarget 已包含敌方、可见、Conceal/cover、Range 与「目标 control range 内无友方」。
+ */
+export function isValidTorrentSecondary(
+  state: GameState,
+  attacker: Operative,
+  primary: Operative,
+  candidate: Operative,
+  weapon: Weapon,
+  params: RuleParams,
+): boolean {
+  const x = rangeRuleOf(weapon, "torrent");
+  if (x === null) return false;
+  if (candidate.id === primary.id || candidate.id === attacker.id) return false;
+  if (baseGap(primary, candidate) > x) return false;
+  if (!isValidShootTarget(state, attacker, candidate, weapon, params)) return false;
+  const friendlyNearCandidate = state.operatives.some(
+    (o) =>
+      o.team === attacker.team &&
+      o.id !== attacker.id &&
+      o.deployed &&
+      o.woundsCurrent > 0 &&
+      inControlRange(state, o, candidate, params.controlRangeIn),
+  );
+  return !friendlyNearCandidate;
+}
+
+function applyDevastating(
+  state: GameState,
+  userId: string,
+  targetId: string,
+  weapon: Weapon,
+  criticals: number,
+): { toTarget: number; toOthers: Record<string, number> } {
+  const toOthers: Record<string, number> = {};
+  const rules = rulesOfType(weapon, "devastating");
+  if (rules.length === 0 || criticals <= 0) return { toTarget: 0, toOthers };
+  const user = findOperative(state, userId);
+  const target = findOperative(state, targetId);
+  if (!user || !target) return { toTarget: 0, toOthers };
+
+  const perCrit = rules.reduce((sum, r) => sum + r.x, 0);
+  const amount = perCrit * criticals;
+  applyDamage(state, targetId, amount);
+
+  const distances = rules
+    .map((r) => r.distanceIn)
+    .filter((d): d is number => d !== undefined && d !== null);
+  if (distances.length > 0) {
+    const distance = Math.max(...distances);
+    for (const other of [...state.operatives]) {
+      if (other.id === targetId || other.id === userId) continue;
+      if (other.woundsCurrent <= 0) continue;
+      if (baseGap(target, other) <= distance && isVisible(state, user, other)) {
+        applyDamage(state, other.id, amount);
+        toOthers[other.id] = (toOthers[other.id] ?? 0) + amount;
+      }
+    }
+  }
+  return { toTarget: amount, toOthers };
+}
+
+// ---------------------------------------------------------------------------
+// Shoot 结算
+// ---------------------------------------------------------------------------
+
+export interface ShootSequenceResult {
+  attackerId: string;
+  targetId: string;
+  weaponId: string;
+  inCover: boolean;
+  attack: AttackDiceResult;
+  defence: DefenceDiceResult | null;
+  devastatingToTarget: number;
+  devastatingToOthers: Record<string, number>;
+  /** 本次序列是否给目标挂上了 Stun。 */
+  stunnedTarget: boolean;
+  blocked: { normals: number; criticals: number };
+  unblocked: { normals: number; criticals: number };
+  damageFromAttackDice: number;
+  /** Devastating 对目标的伤害 + 未被挡住的攻击骰伤害（名义值）。 */
+  totalDamageToTarget: number;
+  incapacitated: Incapacitated[];
+}
+
+export interface ShootSequenceOptions {
+  /** Blast 次要目标沿用主目标的掩体结论（[UL] p.6）。 */
+  coverOverride?: boolean;
+}
+
+/**
+ * 结算对一个目标的一次完整 Shoot 序列（攻击骰 → Devastating/Stun → 防御骰 → 分配 → 伤害）。[LR] p.2 六步。
+ * 不含 Hot（Hot 是整次动作结束后只掷一次，由 resolveShoot 负责）。
+ * 调用前必须已通过合法性检查且 state 已克隆。
+ */
+export function resolveShootSequence(
+  state: GameState,
+  attackerId: string,
+  targetId: string,
+  weapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+  opts: ShootSequenceOptions = {},
+): ShootSequenceResult {
+  const attacker = findOperative(state, attackerId);
+  const target = findOperative(state, targetId);
+  if (!attacker || !target) throw new Error("resolveShootSequence：攻击方或目标不存在");
+
+  const cover = opts.coverOverride ?? inCover(state, attacker, target, params);
+  const attack = rollAttackDice(attacker, weapon, params, roller);
+
+  const dev = applyDevastating(state, attackerId, targetId, weapon, attack.criticals);
+
+  let stunnedTarget = false;
+  if (hasRule(weapon, "stun") && attack.criticals > 0) {
+    stunnedTarget = applyStun(state, targetId);
+  }
+
+  let defence: DefenceDiceResult | null = null;
+  let blocked = { normals: 0, criticals: 0 };
+  let unblocked = { normals: 0, criticals: 0 };
+  let damageFromAttackDice = 0;
+
+  const stillAlive = findOperative(state, targetId);
+  if (stillAlive && stillAlive.woundsCurrent > 0) {
+    defence = rollDefenceDice(
+      stillAlive,
+      params,
+      {
+        inCover: cover,
+        saturate: hasRule(weapon, "saturate"),
+        brutal: hasRule(weapon, "brutal"),
+        piercing: ruleSum(weapon, "piercing"),
+        piercingCrits: ruleSum(weapon, "piercing_crits"),
+        attackerCriticals: attack.criticals,
+      },
+      roller,
+    );
+    const alloc = allocateDefence(attack.normals, attack.criticals, defence.normals, defence.criticals, {
+      dmgNormal: weapon.dmgNormal,
+      dmgCrit: weapon.dmgCrit,
+      brutal: hasRule(weapon, "brutal"),
+    });
+    blocked = { normals: alloc.blockedNormals, criticals: alloc.blockedCriticals };
+    unblocked = { normals: alloc.unblockedNormals, criticals: alloc.unblockedCriticals };
+    damageFromAttackDice = alloc.damage;
+    applyDamage(state, targetId, damageFromAttackDice);
+  }
+
+  const incapacitated = removeIncapacitated(state);
+  return {
+    attackerId,
+    targetId,
+    weaponId: weapon.id,
+    inCover: cover,
+    attack,
+    defence,
+    devastatingToTarget: dev.toTarget,
+    devastatingToOthers: dev.toOthers,
+    stunnedTarget,
+    blocked,
+    unblocked,
+    damageFromAttackDice,
+    totalDamageToTarget: dev.toTarget + damageFromAttackDice,
+    incapacitated,
+  };
+}
+
+export interface ShootResolutionOptions {
+  /** Torrent x 的次要目标 id（由攻击方选择；顺序即结算顺序）。Blast 次要目标自动产生。 */
+  secondaryTargetIds?: string[];
+}
+
+export interface ShootResolution {
+  attackerId: string;
+  primary: ShootSequenceResult;
+  secondary: ShootSequenceResult[];
+  /** Hot 只在整次动作结束后掷一颗 D6（即使 Blast/Torrent 打了多个目标）。 */
+  hot: { roll: number; hitStat: number; damage: number } | null;
+  incapacitated: Incapacitated[];
+}
+
+/**
+ * 结算整次 Shoot 动作（主目标 + Blast/Torrent 次要目标 + 一次性 Hot）。
+ * 调用前必须已通过合法性检查且 state 已克隆。
+ */
+export function resolveShoot(
+  state: GameState,
+  attackerId: string,
+  targetId: string,
+  weapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+  opts: ShootResolutionOptions = {},
+): ShootResolution {
+  const attacker = findOperative(state, attackerId);
+  const primary = findOperative(state, targetId);
+  if (!attacker || !primary) throw new Error("resolveShoot：攻击方或主目标不存在");
+
+  const primaryCover = inCover(state, attacker, primary, params);
+  const blastTargets = blastSecondaryTargets(state, attacker, primary, weapon, params).map((o) => o.id);
+  const torrentTargets = opts.secondaryTargetIds ?? [];
+  if (torrentTargets.length > 0 && rangeRuleOf(weapon, "torrent") === null) {
+    throw new Error("resolveShoot：只有带 Torrent 的武器可以传入次要目标");
+  }
+  const seen = new Set<string>([targetId, attackerId]);
+  const secondaries: { id: string; coverOverride?: boolean }[] = [];
+  for (const id of blastTargets) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    // Blast 次要目标沿用主目标的 cover 结论
+    secondaries.push({ id, coverOverride: primaryCover });
+  }
+  for (const id of torrentTargets) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    secondaries.push({ id });
+  }
+
+  const primaryResult = resolveShootSequence(state, attackerId, targetId, weapon, params, roller, {
+    coverOverride: primaryCover,
+  });
+  const incapacitated: Incapacitated[] = [...primaryResult.incapacitated];
+  const secondaryResults: ShootSequenceResult[] = [];
+  for (const sec of secondaries) {
+    const current = findOperative(state, sec.id);
+    if (!current || current.woundsCurrent <= 0) continue;
+    const seq = resolveShootSequence(state, attackerId, sec.id, weapon, params, roller, {
+      coverOverride: sec.coverOverride,
+    });
+    secondaryResults.push(seq);
+    incapacitated.push(...seq.incapacitated);
+  }
+
+  let hot: ShootResolution["hot"] = null;
+  if (hasRule(weapon, "hot")) {
+    const attackerNow = findOperative(state, attackerId);
+    if (attackerNow) {
+      const [roll] = ensureRoll(roller(1), 1);
+      const hitStat = effectiveHitStat(attackerNow, weapon, params);
+      let damage = 0;
+      if (roll! < hitStat) {
+        damage = roll! * 2;
+        applyDamage(state, attackerId, damage);
+      }
+      hot = { roll: roll!, hitStat, damage };
+      incapacitated.push(...removeIncapacitated(state));
+    }
+  }
+
+  return { attackerId, primary: primaryResult, secondary: secondaryResults, hot, incapacitated };
+}
+
+// ---------------------------------------------------------------------------
+// Fight 结算
+// ---------------------------------------------------------------------------
+
+export type FightActor = "attacker" | "defender";
+
+export type FightStepLog =
+  | {
+      actor: FightActor;
+      action: "strike";
+      die: "normal" | "critical";
+      damage: number;
+      shockDiscard?: "normal" | "critical";
+    }
+  | {
+      actor: FightActor;
+      action: "block";
+      die: "normal" | "critical";
+      blocked: "normal" | "critical";
+    };
+
+export interface FightResult {
+  attackerId: string;
+  defenderId: string;
+  attackerWeaponId: string;
+  defenderWeaponId: string;
+  attackerAttack: AttackDiceResult;
+  defenderAttack: AttackDiceResult;
+  devastatingToAttacker: number;
+  devastatingToDefender: number;
+  devastatingToOthers: Record<string, number>;
+  stunnedAttacker: boolean;
+  stunnedDefender: boolean;
+  log: FightStepLog[];
+  damageToAttacker: number;
+  damageToDefender: number;
+  incapacitated: Incapacitated[];
+}
+
+/**
+ * 结算一次 Fight 序列（攻击方 + 反击方）。[LR] p.2 四步；[UL] p.3「一方失能动作立即结束」。
+ *
+ * 交替处理攻击骰的固定策略（双方相同，见 rules-notes §7.4）：
+ * 1. 能用一颗骰直接击倒对方 → Strike（normal 够用则优先用 normal）；
+ * 2. 否则如果对方下一手有一颗能击倒自己的骰，且自己能挡掉它 → Block 那颗骰；
+ * 3. 否则 Strike 手中伤害最高的一颗骰（critical 优先）。
+ * Brutal 限制对手只能用 critical success 去挡（[LR] p.3）。
+ */
+export function resolveFight(
+  state: GameState,
+  attackerId: string,
+  defenderId: string,
+  attackerWeapon: Weapon,
+  defenderWeapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+): FightResult {
+  const attacker = findOperative(state, attackerId);
+  const defender = findOperative(state, defenderId);
+  if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
+
+  const attackerAttack = rollAttackDice(attacker, attackerWeapon, params, roller);
+  const defenderAttack = rollAttackDice(defender, defenderWeapon, params, roller);
+  const log: FightStepLog[] = [];
+
+  // Devastating 在保有 critical 时立即生效（双方骰子同一步骤保留，均结算）
+  const devFromAttacker = applyDevastating(state, attackerId, defenderId, attackerWeapon, attackerAttack.criticals);
+  const devFromDefender = applyDevastating(state, defenderId, attackerId, defenderWeapon, defenderAttack.criticals);
+  const devastatingToOthers: Record<string, number> = {};
+  for (const src of [devFromAttacker.toOthers, devFromDefender.toOthers]) {
+    for (const [id, amount] of Object.entries(src)) {
+      devastatingToOthers[id] = (devastatingToOthers[id] ?? 0) + amount;
+    }
+  }
+
+  // Stun：保有 critical 时对对手生效
+  let stunnedDefender = false;
+  let stunnedAttacker = false;
+  if (defenderAttack.criticals > 0) stunnedAttacker = applyStun(state, attackerId);
+  if (attackerAttack.criticals > 0) stunnedDefender = applyStun(state, defenderId);
+
+  let damageToAttacker = devFromDefender.toTarget;
+  let damageToDefender = devFromAttacker.toTarget;
+
+  let an = attackerAttack.normals;
+  let ac = attackerAttack.criticals;
+  let dn = defenderAttack.normals;
+  let dc = defenderAttack.criticals;
+  let turn: FightActor = "attacker";
+  const shockUsed = { attacker: false, defender: false };
+  const wounds = (id: string): number => findOperative(state, id)!.woundsCurrent;
+
+  while (wounds(attackerId) > 0 && wounds(defenderId) > 0 && an + ac + dn + dc > 0) {
+    const attackerTurn: boolean = turn === "attacker";
+    const selfN = attackerTurn ? an : dn;
+    const selfC = attackerTurn ? ac : dc;
+    if (selfN + selfC === 0) {
+      turn = attackerTurn ? "defender" : "attacker";
+      continue;
+    }
+    const oppN = attackerTurn ? dn : an;
+    const oppC = attackerTurn ? dc : ac;
+    const selfId = attackerTurn ? attackerId : defenderId;
+    const oppId = attackerTurn ? defenderId : attackerId;
+    const selfWeapon = attackerTurn ? attackerWeapon : defenderWeapon;
+    const oppWeapon = attackerTurn ? defenderWeapon : attackerWeapon;
+    const selfHp = wounds(selfId);
+    const oppHp = wounds(oppId);
+    const oppBrutal = hasRule(oppWeapon, "brutal");
+
+    type FightChoice =
+      | { action: "strike"; die: "normal" | "critical" }
+      | { action: "block"; die: "normal" | "critical"; target: "normal" | "critical" };
+    let choice: FightChoice | null = null;
+
+    // 1. 直接击倒
+    if (selfN > 0 && selfWeapon.dmgNormal >= oppHp) {
+      choice = { action: "strike", die: "normal" };
+    } else if (selfC > 0 && selfWeapon.dmgCrit >= oppHp) {
+      choice = { action: "strike", die: "critical" };
+    }
+
+    // 2. 挡住对方下一手的致命骰
+    if (!choice && oppN + oppC > 0) {
+      const killerCrit = oppC > 0 && oppWeapon.dmgCrit >= selfHp;
+      const killerNormal = oppN > 0 && oppWeapon.dmgNormal >= selfHp;
+      const canBlockTarget = (target: "normal" | "critical"): boolean => {
+        if (target === "critical") return selfC > 0;
+        return selfC > 0 || (selfN > 0 && !oppBrutal);
+      };
+      let target: "normal" | "critical" | null = null;
+      if (killerCrit && canBlockTarget("critical")) target = "critical";
+      else if (killerNormal && canBlockTarget("normal")) target = "normal";
+      if (target) {
+        const blockDie: "normal" | "critical" =
+          target === "normal" && selfN > 0 && !oppBrutal ? "normal" : "critical";
+        choice = { action: "block", die: blockDie, target };
+      }
+    }
+
+    // 3. 默认用最高伤害骰 Strike
+    if (!choice) {
+      choice = selfC > 0 ? { action: "strike", die: "critical" } : { action: "strike", die: "normal" };
+    }
+
+    if (choice.action === "strike") {
+      if (choice.die === "critical") {
+        if (attackerTurn) ac--;
+        else dc--;
+      } else {
+        if (attackerTurn) an--;
+        else dn--;
+      }
+
+      let shockDiscard: "normal" | "critical" | undefined;
+      if (choice.die === "critical" && hasRule(selfWeapon, "shock") && !shockUsed[turn]) {
+        shockUsed[turn] = true;
+        if (oppN > 0) {
+          if (attackerTurn) dn--;
+          else an--;
+          shockDiscard = "normal";
+        } else if (oppC > 0) {
+          if (attackerTurn) dc--;
+          else ac--;
+          shockDiscard = "critical";
+        }
+      }
+
+      const dmg = choice.die === "critical" ? selfWeapon.dmgCrit : selfWeapon.dmgNormal;
+      applyDamage(state, oppId, dmg);
+      if (attackerTurn) damageToDefender += dmg;
+      else damageToAttacker += dmg;
+      log.push({
+        actor: turn,
+        action: "strike",
+        die: choice.die,
+        damage: dmg,
+        ...(shockDiscard ? { shockDiscard } : {}),
+      });
+    } else {
+      if (choice.die === "critical") {
+        if (attackerTurn) ac--;
+        else dc--;
+      } else {
+        if (attackerTurn) an--;
+        else dn--;
+      }
+      if (choice.target === "critical") {
+        if (attackerTurn) dc--;
+        else ac--;
+      } else {
+        if (attackerTurn) dn--;
+        else an--;
+      }
+      log.push({ actor: turn, action: "block", die: choice.die, blocked: choice.target });
+    }
+
+    turn = attackerTurn ? "defender" : "attacker";
+  }
+
+  const incapacitated = removeIncapacitated(state);
+  return {
+    attackerId,
+    defenderId,
+    attackerWeaponId: attackerWeapon.id,
+    defenderWeaponId: defenderWeapon.id,
+    attackerAttack,
+    defenderAttack,
+    devastatingToAttacker: devFromDefender.toTarget,
+    devastatingToDefender: devFromAttacker.toTarget,
+    devastatingToOthers,
+    stunnedAttacker,
+    stunnedDefender,
+    log,
+    damageToAttacker,
+    damageToDefender,
+    incapacitated,
+  };
+}

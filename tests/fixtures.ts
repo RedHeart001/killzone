@@ -1,5 +1,39 @@
 import { KT3_PARAMS, type RuleParams } from "../src/engine/params";
-import type { ActionKind, Context, GameState, ObjectiveState, Operative, Point, TerrainFeature } from "../src/engine/types";
+import type {
+  ActionKind,
+  Context,
+  GameState,
+  ObjectiveState,
+  Operative,
+  Point,
+  TerrainFeature,
+  Weapon,
+} from "../src/engine/types";
+
+/** 夹具默认武器：Legionary Warrior 的 Boltgun 与 Chainsword（[LG] p.3）。 */
+export const TEST_BOLTGUN: Weapon = {
+  id: "boltgun",
+  name: "Boltgun",
+  kind: "ranged",
+  atk: 4,
+  hit: 3,
+  dmgNormal: 3,
+  dmgCrit: 4,
+  rangeIn: null,
+  rules: [],
+};
+
+export const TEST_CHAINSWORD: Weapon = {
+  id: "chainsword",
+  name: "Chainsword",
+  kind: "melee",
+  atk: 5,
+  hit: 3,
+  dmgNormal: 4,
+  dmgCrit: 5,
+  rangeIn: null,
+  rules: [],
+};
 
 /**
  * 测试场景。干员属性取自 Legionaries 数据卡（rules-notes §8，[LG] p.1–3）：
@@ -51,6 +85,9 @@ function op(
     deployed: false,
     position,
     baseRadius: 1, // 夹具值，见文件头说明
+    weapons: [TEST_BOLTGUN, TEST_CHAINSWORD],
+    weaponsUsed: [],
+    weaponUses: {},
     moveIn: 6, // [LG] p.1–3
     aplBase: 3, // [LG] p.1–3
     save: 3, // 3+ [LG] p.1–3
@@ -63,6 +100,7 @@ function op(
     activationStarted: false,
     order: null,
     statuses: new Set<string>(),
+    stunTurns: 0,
     counteractedThisTp: false,
     counteractAnyOrder: false,
     ...over,
@@ -93,6 +131,7 @@ export function makeState(over: Partial<GameState> = {}): GameState {
       op("b2", "beta", { x: -8, y: BOARD.depthIn + 5 }),
     ],
     objectives: [objective("center", CENTER_ZONE)],
+    casualties: [],
     terrain: [],
     vp: { alpha: 0, beta: 0 },
     cp: { alpha: KT3_PARAMS.startCp, beta: KT3_PARAMS.startCp },

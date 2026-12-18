@@ -1,21 +1,36 @@
 import { circleFitsInZone, distance } from "../geometry";
 import {
+  isValidShootTarget,
+  isValidTorrentSecondary,
+  resolveFight,
+  resolveShoot,
+  stateDiceRoller,
+} from "./combat";
+import {
   addCp,
   advanceTurn,
   cloneState,
   emptyTeamRecord,
   enemiesInControlRange,
   enterTurningPoint,
+  expireStunOnActivationEnd,
   findOperative,
   inControlRange,
-  inCover,
-  isVisible,
+  isInjured,
   otherTeam,
   overlapsAt,
 } from "./engine";
 import type { RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
-import type { Action, GameState, Operative, Point } from "./types";
+import type { Action, GameState, Operative, Point, Weapon } from "./types";
+import {
+  hasRule,
+  heavyAllowsUse,
+  heavyBlocksMove,
+  pickWeapon,
+  rangeRuleOf,
+  weaponAvailable,
+} from "./weapons";
 
 /**
  * 第 3 版的动作集合。AP 费用与约束全部来自 rules-notes.md，出处标在各函数上。
@@ -26,8 +41,7 @@ import type { Action, GameState, Operative, Point } from "./types";
 
 /** 生效的 Move：Injured 时减 2"。[LR] p.2 */
 export function effectiveMoveIn(op: Operative, params: RuleParams): number {
-  const injured = op.woundsCurrent < op.woundsMax / 2;
-  return Math.max(0, op.moveIn - (injured ? params.injured.movePenaltyIn : 0));
+  return Math.max(0, op.moveIn - (isInjured(op) ? params.injured.movePenaltyIn : 0));
 }
 
 /**
@@ -59,6 +73,7 @@ export function reposition(actorId: string, to: Point, params: RuleParams, id = 
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
+      if (heavyBlocksMove(op, "reposition")) return false;
       if (!state.counteracting && (op.actionsUsed.has("charge") || op.actionsUsed.has("fall_back"))) return false;
       if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
       if (!placeable(state, op, to)) return false;
@@ -89,6 +104,7 @@ export function dash(actorId: string, to: Point, params: RuleParams, id = `dash:
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
+      if (heavyBlocksMove(op, "dash")) return false;
       if (!state.counteracting && op.actionsUsed.has("charge")) return false;
       if (
         distance(op.position, to) >
@@ -122,6 +138,7 @@ export function fallBack(actorId: string, to: Point, params: RuleParams, id = `f
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
+      if (heavyBlocksMove(op, "fall_back")) return false;
       if (!state.counteracting && (op.actionsUsed.has("reposition") || op.actionsUsed.has("charge"))) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length === 0) return false;
       if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
@@ -150,6 +167,7 @@ export function charge(actorId: string, to: Point, params: RuleParams, id = `cha
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op || op.order === "conceal") return false;
+      if (heavyBlocksMove(op, "charge")) return false;
       if (
         !state.counteracting &&
         (op.actionsUsed.has("reposition") || op.actionsUsed.has("dash") || op.actionsUsed.has("fall_back"))
@@ -178,12 +196,54 @@ export function charge(actorId: string, to: Point, params: RuleParams, id = `cha
   };
 }
 
+export interface ShootActionOptions {
+  /** 显式指定武器；不指定时取第一件可用 ranged 武器（Conceal 时取第一件 Silent 远程武器）。 */
+  weaponId?: string;
+  /** Torrent x 的次要目标（攻击方选择，顺序即结算顺序）；Blast 次要目标自动产生。 */
+  secondaryTargetIds?: string[];
+}
+
 /**
- * Shoot，1AP。合法目标定义见 [LR] p.2：
- * Engage → 可见即可；Conceal → 可见且不在掩体；且目标周围不能有攻击方的友军在其 control range 内。
- * 结算序列（6 步）属于 M3，这里只把「能不能射」判对。
+ * 射击武器选择：Conceal 时只能选带 Silent 的远程武器（[LR] p.3 Silent）；
+ * 可用性包含 Limited 次数与 Heavy 的本激活限制。未指定 weaponId 时取第一件可用武器，
+ * 指定了则必须就是它。
  */
-export function shoot(actorId: string, targetId: string, params: RuleParams, id = `shoot:${actorId}`): Action {
+function chooseShootWeapon(op: Operative, opts: ShootActionOptions, counteracting: boolean): Weapon | null {
+  const usable = (w: Weapon): boolean =>
+    w.kind === "ranged" &&
+    weaponAvailable(op, w) &&
+    heavyAllowsUse(counteracting, op, w) &&
+    (op.order !== "conceal" || hasRule(w, "silent"));
+  if (opts.weaponId !== undefined) {
+    const w = op.weapons.find((x) => x.id === opts.weaponId);
+    return w && usable(w) ? w : null;
+  }
+  return op.weapons.find(usable) ?? null;
+}
+
+/** 近战武器选择：同样跳过 Limited 耗尽与 Heavy 被本激活移动限制的武器。 */
+function chooseMeleeWeapon(op: Operative, weaponId: string | undefined, counteracting: boolean): Weapon | null {
+  const usable = (w: Weapon): boolean =>
+    w.kind === "melee" && weaponAvailable(op, w) && heavyAllowsUse(counteracting, op, w);
+  if (weaponId !== undefined) {
+    const w = op.weapons.find((x) => x.id === weaponId);
+    return w && usable(w) ? w : null;
+  }
+  return op.weapons.find(usable) ?? null;
+}
+
+/**
+ * Shoot，1AP。合法目标与结算见 [LR] p.2（6 步）：合法目标 + 目标 control range 内无友方；
+ * 处于敌方 control range 内或 Conceal order 时不能 Shoot（Silent 武器除外，[LR] p.3）。
+ * 结算（攻击骰、防御骰、覆盖/Seek/Silent/Piercing/Blast/Torrent/Hot 等）在 combat.ts。
+ */
+export function shoot(
+  actorId: string,
+  targetId: string,
+  params: RuleParams,
+  id = `shoot:${actorId}`,
+  opts: ShootActionOptions = {},
+): Action {
   const ap = params.apCost.shoot;
   return {
     id,
@@ -192,25 +252,55 @@ export function shoot(actorId: string, targetId: string, params: RuleParams, id 
     cost: { ap },
     canExecute(state) {
       const op = activeOp(state, actorId);
-      if (!op || op.order === "conceal") return false;
+      if (!op) return false;
+      const weapon = chooseShootWeapon(op, opts, state.counteracting);
+      if (!weapon) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
       const target = findOperative(state, targetId);
-      if (!target || target.team === op.team) return false;
-      if (!isVisible(state, op, target)) return false;
-      if (target.order === "conceal" && inCover(state, op, target, params)) return false;
-      // 攻击方不能有友军落在目标的 control range 内
-      return !state.operatives.some(
-        (f) => f.team === op.team && f.id !== op.id && inControlRange(state, f, target, params.controlRangeIn),
-      );
+      if (!target) return false;
+      if (!isValidShootTarget(state, op, target, weapon, params)) return false;
+      const secondary = opts.secondaryTargetIds ?? [];
+      if (secondary.length > 0) {
+        if (rangeRuleOf(weapon, "torrent") === null) return false;
+        if (new Set(secondary).size !== secondary.length) return false;
+        for (const sid of secondary) {
+          const candidate = findOperative(state, sid);
+          if (!candidate) return false;
+          if (!isValidTorrentSecondary(state, op, target, candidate, weapon, params)) return false;
+        }
+      }
+      return true;
     },
     apply(state) {
-      return cloneState(state); // 结算序列在 M3 落地
+      const next = cloneState(state);
+      const op = findOperative(next, actorId);
+      const weapon = op ? chooseShootWeapon(op, opts, next.counteracting) : null;
+      if (!op || !weapon) return { aborted: true, reason: "找不到可用的远程武器" };
+      // 武器使用记录在结算前写入：Limited 整次动作只计一次（即使 Blast/Torrent 打多个目标，[LR] p.3）
+      op.weaponsUsed = [...op.weaponsUsed, weapon.id];
+      op.weaponUses = { ...op.weaponUses, [weapon.id]: (op.weaponUses[weapon.id] ?? 0) + 1 };
+      resolveShoot(next, actorId, targetId, weapon, params, stateDiceRoller(next), {
+        secondaryTargetIds: opts.secondaryTargetIds ?? [],
+      });
+      return next;
     },
   };
 }
 
-/** Fight，1AP：必须有敌方在其 control range 内。[LR] p.1 */
-export function fight(actorId: string, targetId: string, params: RuleParams, id = `fight:${actorId}`): Action {
+export interface FightActionOptions {
+  weaponId?: string;
+  /** 防守方（反击方）选择的近战武器；不指定时取第一件可用近战武器。 */
+  defenderWeaponId?: string;
+}
+
+/** Fight，1AP：必须有敌方在其 control range 内；双方各选一件近战武器，从攻击方开始交替结算。[LR] p.1–2 */
+export function fight(
+  actorId: string,
+  targetId: string,
+  params: RuleParams,
+  id = `fight:${actorId}`,
+  opts: FightActionOptions = {},
+): Action {
   const ap = params.apCost.fight;
   return {
     id,
@@ -222,10 +312,35 @@ export function fight(actorId: string, targetId: string, params: RuleParams, id 
       if (!op) return false;
       const target = findOperative(state, targetId);
       if (!target || target.team === op.team) return false;
-      return inControlRange(state, op, target, params.controlRangeIn);
+      if (!op.deployed || !target.deployed) return false;
+      if (op.woundsCurrent <= 0 || target.woundsCurrent <= 0) return false;
+      if (!inControlRange(state, op, target, params.controlRangeIn)) return false;
+      const attackerWeapon = chooseMeleeWeapon(op, opts.weaponId, state.counteracting);
+      if (!attackerWeapon) return false;
+      return pickWeapon(target, "melee", opts.defenderWeaponId) !== null;
     },
     apply(state) {
-      return cloneState(state); // 双方交替结算在 M3 落地
+      const next = cloneState(state);
+      const attacker = findOperative(next, actorId);
+      const defender = findOperative(next, targetId);
+      const attackerWeapon = attacker ? chooseMeleeWeapon(attacker, opts.weaponId, next.counteracting) : null;
+      const defenderWeapon = defender ? pickWeapon(defender, "melee", opts.defenderWeaponId) : null;
+      if (!attacker || !defender || !attackerWeapon || !defenderWeapon) {
+        return { aborted: true, reason: "找不到可用的近战武器" };
+      }
+      attacker.weaponsUsed = [...attacker.weaponsUsed, attackerWeapon.id];
+      attacker.weaponUses = {
+        ...attacker.weaponUses,
+        [attackerWeapon.id]: (attacker.weaponUses[attackerWeapon.id] ?? 0) + 1,
+      };
+      // 防守方（反击方）也用掉了所选近战武器的一次 Limited 次数；但这次激活不属于它，
+      // 所以不写入它的 weaponsUsed（Heavy 的「本次激活移动/用过」台账只记自己的激活/反制）。
+      defender.weaponUses = {
+        ...defender.weaponUses,
+        [defenderWeapon.id]: (defender.weaponUses[defenderWeapon.id] ?? 0) + 1,
+      };
+      resolveFight(next, actorId, targetId, attackerWeapon, defenderWeapon, params, stateDiceRoller(next));
+      return next;
     },
   };
 }
@@ -279,6 +394,7 @@ export function endActivation(actorId: string, id = `endAct:${actorId}`): Action
       const op = findOperative(next, actorId)!;
       op.activationState = "expended";
       op.activationStarted = false;
+      expireStunOnActivationEnd(op); // Stun 持续到「下次激活结束」（[LR] p.3）
       advanceTurn(next, ctx.params, op.team);
       return next;
     },
@@ -300,6 +416,8 @@ export function counteract(actorId: string, id = `counteract:${actorId}`): Actio
       const next = cloneState(state);
       next.activeOperativeId = actorId;
       next.counteracting = true;
+      const op = findOperative(next, actorId);
+      if (op) op.weaponsUsed = []; // 新的 counteraction 重新开始 Heavy 台账
       return next;
     },
   };
@@ -339,6 +457,7 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
       op.activationStarted = true;
       op.aplSpent = 0;
       op.actionsUsed = new Set();
+      op.weaponsUsed = [];
       next.activeOperativeId = op.id;
       return next;
     },
@@ -500,6 +619,7 @@ export function chooseInitiative(
         op.activationStarted = false;
         op.aplSpent = 0;
         op.actionsUsed = new Set();
+        op.weaponsUsed = [];
         op.counteractedThisTp = false;
       }
       next.activeOperativeId = null;
