@@ -684,6 +684,7 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
     actionKind: action.kind,
     cost: { ...cost },
     rngDraws,
+    ...(action.spec ? { action: structuredClone(action.spec) } : {}),
   };
 
   return { ok: true, state: next, step, hash: stateHash(next) };

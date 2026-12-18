@@ -1,0 +1,474 @@
+import {
+  breach,
+  charge,
+  chooseDropZone,
+  chooseInitiative,
+  counteract,
+  dash,
+  deploy,
+  endActivation,
+  fallBack,
+  fight,
+  finishMove,
+  guard,
+  hatchwayFight,
+  onGuardInterrupt,
+  operateHatch,
+  passGambit,
+  reposition,
+  rollInitiative,
+  setOrder,
+  shoot,
+  skipCounteract,
+  skipGuard,
+  spendCp,
+  startDeployment,
+  strategicGambit,
+} from "./actions";
+import { BOARD_EDGES, type BoardEdge } from "./dropZone";
+import type { RuleParams } from "./params";
+import type { Action, ActionKind, ActionSpec, Point, SpendCpReason } from "./types";
+
+/** 回放/动作参数相关错误（replay 层抛出，与 SnapshotError 区分）。 */
+export class ReplayError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ReplayError";
+  }
+}
+
+/**
+ * 动作参数的运行时校验与重建（M7，v4 §4.7）。
+ *
+ * ReplayStep 里保存的是可序列化的 `ActionSpec`（不是闭包 Action），
+ * 因此既能从 JSON 读回，也能在重放时重建出与录制时等价的动作：
+ * - 校验（checkActionSpec）只做形状检查，错误信息带字段路径；
+ * - 重建（actionFromSpec）调用 actions.ts 里同一套动作工厂，保证重放与实战走同一入口；
+ * - 跨版本（N6）在 replay/snapshot 层检查，不在本文件。
+ *
+ * `unique`（数据卡专属动作，无工厂）不在 ActionSpec 的覆盖范围内。
+ */
+
+const SPEC_KINDS = [
+  "reposition",
+  "dash",
+  "fall_back",
+  "charge",
+  "finish_move",
+  "deploy",
+  "shoot",
+  "fight",
+  "operate_hatch",
+  "breach",
+  "hatchway_fight",
+  "on_guard_interrupt",
+  "spend_cp",
+  "activate",
+  "choose_drop_zone",
+  "choose_initiative",
+  "strategic_gambit",
+  "guard",
+  "end_activation",
+  "counteract",
+  "skip_guard",
+  "skip_counteract",
+  "pass_gambit",
+  "start_deployment",
+  "roll_initiative",
+] as const;
+
+type SpecKind = (typeof SPEC_KINDS)[number];
+
+const SPEND_CP_REASONS: readonly SpendCpReason[] = [
+  "strategic_gambit",
+  "firefight_ploy",
+  "command_re_roll",
+  "mission_action",
+];
+const ON_GUARD_VARIANTS = ["shoot", "fight", "hatchway_fight"] as const;
+const ORDERS = ["engage", "conceal"] as const;
+
+export type ActionSpecCheck = { ok: true; spec: ActionSpec } | { ok: false; error: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+class SpecChecker {
+  error: string | null = null;
+
+  fail(message: string): void {
+    if (this.error === null) this.error = message;
+  }
+
+  nonEmptyString(value: unknown, path: string): string {
+    if (typeof value !== "string" || value.trim() === "") {
+      this.fail(`${path} 应为非空字符串（收到 ${String(value)}）`);
+      return "";
+    }
+    return value;
+  }
+
+  optionalNonEmptyString(value: unknown, path: string): string | undefined {
+    if (value === undefined) return undefined;
+    return this.nonEmptyString(value, path);
+  }
+
+  finiteNumber(value: unknown, path: string): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      this.fail(`${path} 应为有限数值（收到 ${String(value)}）`);
+      return 0;
+    }
+    return value;
+  }
+
+  integer(value: unknown, path: string, min = 0): number {
+    if (typeof value !== "number" || !Number.isInteger(value)) {
+      this.fail(`${path} 应为整数（收到 ${String(value)}）`);
+      return 0;
+    }
+    if (value < min) {
+      this.fail(`${path} 不能小于 ${min}（收到 ${value}）`);
+      return min;
+    }
+    return value;
+  }
+
+  oneOf<T extends string>(value: unknown, allowed: readonly T[], path: string): T | undefined {
+    if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
+      this.fail(`${path} 取值非法：${String(value)}（允许 ${allowed.join(" / ")}）`);
+      return undefined;
+    }
+    return value as T;
+  }
+
+  point(value: unknown, path: string): Point {
+    if (!isRecord(value)) {
+      this.fail(`${path} 应为坐标对象 {x, y}`);
+      return { x: 0, y: 0 };
+    }
+    return {
+      x: this.finiteNumber(value.x, `${path}.x`),
+      y: this.finiteNumber(value.y, `${path}.y`),
+    };
+  }
+
+  optionalStringArray(value: unknown, path: string): string[] | undefined {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value)) {
+      this.fail(`${path} 应为字符串数组`);
+      return undefined;
+    }
+    const out: string[] = [];
+    value.forEach((item, index) => out.push(this.nonEmptyString(item, `${path}[${index}]`)));
+    return out;
+  }
+
+  optionalHatch(
+    value: unknown,
+    path: string,
+  ): { accessPointId: string; waypoint: Point } | undefined {
+    if (value === undefined) return undefined;
+    if (!isRecord(value)) {
+      this.fail(`${path} 应为对象 {accessPointId, waypoint}`);
+      return undefined;
+    }
+    return {
+      accessPointId: this.nonEmptyString(value.accessPointId, `${path}.accessPointId`),
+      waypoint: this.point(value.waypoint, `${path}.waypoint`),
+    };
+  }
+}
+
+/**
+ * 校验来自 JSON / 快照的 ActionSpec 形状。
+ * 不做局面合法性检查（那是 commit/引擎闸门的事）。
+ */
+export function checkActionSpec(raw: unknown): ActionSpecCheck {
+  if (!isRecord(raw)) return { ok: false, error: "动作参数应为对象" };
+  const c = new SpecChecker();
+  const kind = c.oneOf(raw.kind, SPEC_KINDS, "action.kind") as SpecKind | undefined;
+  const id = c.nonEmptyString(raw.id, "action.id");
+  const actorId = c.nonEmptyString(raw.actorId, "action.actorId");
+  if (kind === undefined) return { ok: false, error: c.error ?? "动作参数 kind 非法" };
+
+  let spec: Record<string, unknown> = { id, kind, actorId };
+
+  switch (kind) {
+    case "reposition":
+    case "dash": {
+      const to = c.point(raw.to, "action.to");
+      const teleport = raw.teleport === undefined ? undefined : raw.teleport;
+      if (teleport !== undefined && teleport !== true) {
+        c.fail("action.teleport 只能缺省或为 true");
+      }
+      const hatch = c.optionalHatch(raw.hatch, "action.hatch");
+      if (teleport === true && hatch !== undefined) {
+        c.fail("action 不能同时带 teleport 与 hatch");
+      }
+      spec = {
+        ...spec,
+        to,
+        ...(teleport === true ? { teleport: true } : {}),
+        ...(hatch !== undefined ? { hatch } : {}),
+      };
+      break;
+    }
+    case "fall_back":
+    case "charge": {
+      const to = c.point(raw.to, "action.to");
+      const teleport = raw.teleport === undefined ? undefined : raw.teleport;
+      if (teleport !== undefined && teleport !== true) {
+        c.fail("action.teleport 只能缺省或为 true");
+      }
+      if (raw.hatch !== undefined) c.fail(`action.${kind} 不支持 hatch`);
+      spec = { ...spec, to, ...(teleport === true ? { teleport: true } : {}) };
+      break;
+    }
+    case "finish_move":
+    case "deploy": {
+      spec = { ...spec, to: c.point(raw.to, "action.to") };
+      break;
+    }
+    case "shoot": {
+      const targetId = c.nonEmptyString(raw.targetId, "action.targetId");
+      const weaponId = c.optionalNonEmptyString(raw.weaponId, "action.weaponId");
+      const secondaryTargetIds = c.optionalStringArray(
+        raw.secondaryTargetIds,
+        "action.secondaryTargetIds",
+      );
+      spec = {
+        ...spec,
+        targetId,
+        ...(weaponId !== undefined ? { weaponId } : {}),
+        ...(secondaryTargetIds !== undefined && secondaryTargetIds.length > 0
+          ? { secondaryTargetIds }
+          : {}),
+      };
+      break;
+    }
+    case "fight": {
+      const targetId = c.nonEmptyString(raw.targetId, "action.targetId");
+      const weaponId = c.optionalNonEmptyString(raw.weaponId, "action.weaponId");
+      const defenderWeaponId = c.optionalNonEmptyString(
+        raw.defenderWeaponId,
+        "action.defenderWeaponId",
+      );
+      spec = {
+        ...spec,
+        targetId,
+        ...(weaponId !== undefined ? { weaponId } : {}),
+        ...(defenderWeaponId !== undefined ? { defenderWeaponId } : {}),
+      };
+      break;
+    }
+    case "operate_hatch":
+    case "breach": {
+      spec = { ...spec, accessPointId: c.nonEmptyString(raw.accessPointId, "action.accessPointId") };
+      break;
+    }
+    case "hatchway_fight": {
+      const accessPointId = c.nonEmptyString(raw.accessPointId, "action.accessPointId");
+      const targetId = c.nonEmptyString(raw.targetId, "action.targetId");
+      const weaponId = c.optionalNonEmptyString(raw.weaponId, "action.weaponId");
+      const defenderWeaponId = c.optionalNonEmptyString(
+        raw.defenderWeaponId,
+        "action.defenderWeaponId",
+      );
+      spec = {
+        ...spec,
+        accessPointId,
+        targetId,
+        ...(weaponId !== undefined ? { weaponId } : {}),
+        ...(defenderWeaponId !== undefined ? { defenderWeaponId } : {}),
+      };
+      break;
+    }
+    case "on_guard_interrupt": {
+      const variant = c.oneOf(raw.variant, ON_GUARD_VARIANTS, "action.variant");
+      const targetId = c.nonEmptyString(raw.targetId, "action.targetId");
+      const accessPointId = c.optionalNonEmptyString(raw.accessPointId, "action.accessPointId");
+      if (variant === "hatchway_fight" && accessPointId === undefined) {
+        c.fail("action: hatchway_fight 变体必须带 accessPointId");
+      }
+      const weaponId = c.optionalNonEmptyString(raw.weaponId, "action.weaponId");
+      const secondaryTargetIds = c.optionalStringArray(
+        raw.secondaryTargetIds,
+        "action.secondaryTargetIds",
+      );
+      if (secondaryTargetIds !== undefined && variant !== "shoot") {
+        c.fail("action.secondaryTargetIds 仅 shoot 变体可用");
+      }
+      const defenderWeaponId = c.optionalNonEmptyString(
+        raw.defenderWeaponId,
+        "action.defenderWeaponId",
+      );
+      spec = {
+        ...spec,
+        variant: variant ?? "shoot",
+        targetId,
+        ...(accessPointId !== undefined ? { accessPointId } : {}),
+        ...(weaponId !== undefined ? { weaponId } : {}),
+        ...(secondaryTargetIds !== undefined && secondaryTargetIds.length > 0
+          ? { secondaryTargetIds }
+          : {}),
+        ...(defenderWeaponId !== undefined ? { defenderWeaponId } : {}),
+      };
+      break;
+    }
+    case "spend_cp": {
+      const cpCost = c.integer(raw.cpCost, "action.cpCost", 0);
+      const diceCount = c.integer(raw.diceCount, "action.diceCount", 0);
+      const reason = c.oneOf(raw.reason, SPEND_CP_REASONS, "action.reason");
+      spec = { ...spec, cpCost, diceCount, reason: reason ?? "firefight_ploy" };
+      break;
+    }
+    case "activate": {
+      const order = c.oneOf(raw.order, ORDERS, "action.order");
+      spec = { ...spec, order: order ?? "conceal" };
+      break;
+    }
+    case "choose_drop_zone": {
+      const edge = c.oneOf(raw.edge, BOARD_EDGES, "action.edge");
+      spec = { ...spec, edge: edge ?? "top" };
+      break;
+    }
+    case "choose_initiative": {
+      spec = { ...spec, chosenTeam: c.nonEmptyString(raw.chosenTeam, "action.chosenTeam") };
+      break;
+    }
+    case "strategic_gambit": {
+      spec = { ...spec, ployId: c.nonEmptyString(raw.ployId, "action.ployId") };
+      break;
+    }
+    case "guard":
+    case "end_activation":
+    case "counteract":
+    case "skip_guard":
+    case "skip_counteract":
+    case "pass_gambit":
+    case "start_deployment":
+    case "roll_initiative": {
+      break;
+    }
+  }
+
+  if (c.error !== null) return { ok: false, error: c.error };
+  return { ok: true, spec: spec as unknown as ActionSpec };
+}
+
+/**
+ * 从 ActionSpec 重建可提交动作（调用同一套动作工厂）。
+ * 调用前应已通过 checkActionSpec；未通过则抛 ReplayError。
+ */
+export function actionFromSpec(raw: unknown, params: RuleParams): Action {
+  const checked = checkActionSpec(raw);
+  if (!checked.ok) throw new ReplayError(`动作参数非法：${checked.error}`);
+  const spec = checked.spec;
+  switch (spec.kind) {
+    case "reposition": {
+      const opts = {
+        ...(spec.teleport ? { teleport: true } : {}),
+        ...(spec.hatch ? { hatch: spec.hatch } : {}),
+      };
+      return reposition(spec.actorId, spec.to, params, spec.id, opts);
+    }
+    case "dash": {
+      const opts = {
+        ...(spec.teleport ? { teleport: true } : {}),
+        ...(spec.hatch ? { hatch: spec.hatch } : {}),
+      };
+      return dash(spec.actorId, spec.to, params, spec.id, opts);
+    }
+    case "fall_back":
+      return fallBack(spec.actorId, spec.to, params, spec.id, spec.teleport ? { teleport: true } : {});
+    case "charge":
+      return charge(spec.actorId, spec.to, params, spec.id, spec.teleport ? { teleport: true } : {});
+    case "finish_move":
+      return finishMove(spec.actorId, spec.to, spec.id);
+    case "deploy":
+      return deploy(spec.actorId, spec.to, spec.id);
+    case "shoot":
+      return shoot(spec.actorId, spec.targetId, params, spec.id, {
+        ...(spec.weaponId !== undefined ? { weaponId: spec.weaponId } : {}),
+        ...(spec.secondaryTargetIds !== undefined
+          ? { secondaryTargetIds: spec.secondaryTargetIds }
+          : {}),
+      });
+    case "fight":
+      return fight(spec.actorId, spec.targetId, params, spec.id, {
+        ...(spec.weaponId !== undefined ? { weaponId: spec.weaponId } : {}),
+        ...(spec.defenderWeaponId !== undefined ? { defenderWeaponId: spec.defenderWeaponId } : {}),
+      });
+    case "operate_hatch":
+      return operateHatch(spec.actorId, spec.accessPointId, params, spec.id);
+    case "breach":
+      return breach(spec.actorId, spec.accessPointId, params, spec.id);
+    case "hatchway_fight":
+      return hatchwayFight(spec.actorId, spec.accessPointId, spec.targetId, params, spec.id, {
+        ...(spec.weaponId !== undefined ? { weaponId: spec.weaponId } : {}),
+        ...(spec.defenderWeaponId !== undefined ? { defenderWeaponId: spec.defenderWeaponId } : {}),
+      });
+    case "on_guard_interrupt":
+      return onGuardInterrupt(
+        spec.actorId,
+        {
+          kind: spec.variant,
+          targetId: spec.targetId,
+          ...(spec.accessPointId !== undefined ? { accessPointId: spec.accessPointId } : {}),
+          ...(spec.weaponId !== undefined ? { weaponId: spec.weaponId } : {}),
+          ...(spec.secondaryTargetIds !== undefined
+            ? { secondaryTargetIds: spec.secondaryTargetIds }
+            : {}),
+          ...(spec.defenderWeaponId !== undefined
+            ? { defenderWeaponId: spec.defenderWeaponId }
+            : {}),
+        },
+        params,
+        spec.id,
+      );
+    case "spend_cp":
+      return spendCp(spec.actorId, params, spec.cpCost, spec.diceCount, spec.reason, spec.id);
+    case "activate":
+      return setOrder(spec.actorId, spec.order, spec.id);
+    case "choose_drop_zone":
+      return chooseDropZone(spec.actorId, spec.edge as BoardEdge, params, spec.id);
+    case "choose_initiative":
+      return chooseInitiative(spec.actorId, spec.chosenTeam, params, spec.id);
+    case "strategic_gambit":
+      return strategicGambit(spec.actorId, spec.ployId, params, spec.id);
+    case "guard":
+      return guard(spec.actorId, params, spec.id);
+    case "end_activation":
+      return endActivation(spec.actorId, spec.id);
+    case "counteract":
+      return counteract(spec.actorId, spec.id);
+    case "skip_guard":
+      return skipGuard(spec.actorId, spec.id);
+    case "skip_counteract":
+      return skipCounteract(spec.actorId, spec.id);
+    case "pass_gambit":
+      return passGambit(spec.actorId, spec.id);
+    case "start_deployment":
+      return startDeployment(spec.id);
+    case "roll_initiative":
+      return rollInitiative(spec.id);
+  }
+}
+
+/** 与步骤元数据比对，防止 action 载荷与步骤头（actionId/kind/actorId）被拆开篡改。 */
+export function specMatchesStepMeta(
+  spec: ActionSpec,
+  meta: { actionId: string; actionKind: ActionKind; actorId: string },
+): string | null {
+  if (spec.id !== meta.actionId) {
+    return `动作参数 id=${spec.id} 与步骤 actionId=${meta.actionId} 不符`;
+  }
+  if (spec.kind !== meta.actionKind) {
+    return `动作参数 kind=${spec.kind} 与步骤 actionKind=${meta.actionKind} 不符`;
+  }
+  if (spec.actorId !== meta.actorId) {
+    return `动作参数 actorId=${spec.actorId} 与步骤 actorId=${meta.actorId} 不符`;
+  }
+  return null;
+}

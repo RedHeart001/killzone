@@ -234,6 +234,9 @@ export const CP_REASONS = [
 ] as const;
 export type CpReason = (typeof CP_REASONS)[number];
 
+/** 可由动作扣 CP 的理由（发放类的 start / strategy_phase_gain 不走动作扣费）。 */
+export type SpendCpReason = Exclude<CpReason, "start" | "strategy_phase_gain">;
+
 export interface CpEvent {
   tp: number;
   team: TeamId;
@@ -432,6 +435,13 @@ export interface Action {
   readonly kind: ActionKind;
   readonly actorId: string;
   readonly cost: ActionCost;
+  /**
+   * 可序列化的动作参数（M7，v4 §4.7「重放动作序列能完全复原整局」）。
+   * 由各动作工厂填写；commit 把它随 ReplayStep 写入回放日志，
+   * 重放时用 actionSpec.ts 的 actionFromSpec 重建等价 Action。
+   * 手工拼的闭包动作没有 spec，因此不能进入可重放日志。
+   */
+  readonly spec?: ActionSpec;
   /** 仅在 cost.cp 存在时必填：扣 CP 的理由，进 cpLedger 用。 */
   readonly cpReason?: CpReason;
   /**
@@ -449,6 +459,91 @@ export interface Action {
   apply(state: GameState, ctx: Context): GameState | ActionAborted;
 }
 
+/**
+ * 可序列化的动作参数（M7）：重建动作所需的全部非状态输入。
+ * 与 ActionKind 一一对应；`"unique"`（数据卡专属动作）暂不提供工厂，故不在其中。
+ * 坐标用 Point 字面量，参数对象按 kind 区分，可无歧义 JSON 往返。
+ */
+export type ActionSpec =
+  | {
+      id: string;
+      kind: "reposition" | "dash" | "fall_back" | "charge";
+      actorId: string;
+      to: Point;
+      /** 仅移动动作可带：Teleport pad 传送（[TW] p.5）。 */
+      teleport?: true;
+      /** 仅 Reposition / Dash 可带：途中 Operate Hatch（[TW] p.3）。 */
+      hatch?: { accessPointId: string; waypoint: Point };
+    }
+  | { id: string; kind: "finish_move" | "deploy"; actorId: string; to: Point }
+  | {
+      id: string;
+      kind: "shoot";
+      actorId: string;
+      targetId: string;
+      weaponId?: string;
+      secondaryTargetIds?: string[];
+    }
+  | {
+      id: string;
+      kind: "fight";
+      actorId: string;
+      targetId: string;
+      weaponId?: string;
+      defenderWeaponId?: string;
+    }
+  | { id: string; kind: "operate_hatch" | "breach"; actorId: string; accessPointId: string }
+  | {
+      id: string;
+      kind: "hatchway_fight";
+      actorId: string;
+      accessPointId: string;
+      targetId: string;
+      weaponId?: string;
+      defenderWeaponId?: string;
+    }
+  | {
+      id: string;
+      kind: "on_guard_interrupt";
+      actorId: string;
+      variant: "shoot" | "fight" | "hatchway_fight";
+      targetId: string;
+      accessPointId?: string;
+      weaponId?: string;
+      secondaryTargetIds?: string[];
+      defenderWeaponId?: string;
+    }
+  | {
+      id: string;
+      kind: "spend_cp";
+      actorId: string;
+      cpCost: number;
+      diceCount: number;
+      reason: SpendCpReason;
+    }
+  | { id: string; kind: "activate"; actorId: string; order: Order }
+  | {
+      id: string;
+      kind: "choose_drop_zone";
+      actorId: string;
+      edge: "top" | "bottom" | "left" | "right";
+    }
+  | { id: string; kind: "choose_initiative"; actorId: string; chosenTeam: TeamId }
+  | { id: string; kind: "strategic_gambit"; actorId: string; ployId: string }
+  | {
+      id: string;
+      kind:
+        | "guard"
+        | "end_activation"
+        | "counteract"
+        | "skip_guard"
+        | "skip_counteract"
+        | "pass_gambit"
+        | "start_deployment"
+        | "roll_initiative";
+      actorId: string;
+    };
+
 export interface ReplayStep {
   seq: number;
   /** 部署与侦察阶段的动作也要记，不能只记 TP 内的（v4 §4.7）。 */
@@ -459,6 +554,11 @@ export interface ReplayStep {
   cost: ActionCost;
   /** 本次结算消耗了几个随机数。 */
   rngDraws: number;
+  /**
+   * 动作参数（M7）。由 commit 从 Action.spec 写入；缺了它该步无法重建（重放会被拒）。
+   * 兼容旧快照/手工测试步骤，故为可选；完整引擎对局产生的每一步都带它。
+   */
+  action?: ActionSpec;
 }
 
 /** 效用评分的分数项权重（v4 §4.5）。 */

@@ -465,7 +465,8 @@
 | 官方胜利条件、平局与全灭规则 | 本地可核实免费 PDF（[LR] p.1–3、[UL]、[LG]、[TW]）只写「一局 4 个 TP（除非任务包另有说明）」与「胜负由任务包决定」，**没有通用终局胜负/平局/全灭规则，也没有无任务模式的官方胜负条款**。Stage 10 的 `BattleResult` / `computeBattleResult` 只是显式标注 `basis: "vp_comparison"` 的工程表示（高 VP 胜、相等平局；开放对战 0–0 平局），不宣称是官方规则；任务包胜利条件接入时替换此口径（§14） |
 | 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13、§14） |
 | 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14） |
-| 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；但 `ReplayStep` 目前仍不含动作参数载荷，**从零重放动作序列并重算终局哈希**尚未实现（M7 的单步/重复回放验收待在后续阶段补全，§14） |
+| 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）。仍缺：`unique`（数据卡专属动作）无重建工厂；快照导入只校验载荷形状与步骤头，未在导入时重放全量动作 |
+| 战报尚未统计项 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。**双方伤害输出未统计**：`GameState` 不保存逐次攻击过程，无法从状态差区分己方伤害与 Hot 自伤等；`survivedTps` 只在重放覆盖到的 TP 边界计数，中途起步的 initial 会少算此前 TP |
 | Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
@@ -539,10 +540,45 @@
 - **格式**：`SNAPSHOT_FORMAT = "killzone-local/session"`、`SNAPSHOT_VERSION = 1`；顶层 JSON 为 `{ format, version, edition, stateHash, replayHash, state, replay }`，由 `canonicalize` 后 `JSON.stringify(..., null, 2)` 生成，**无时间戳等非确定字段**，同状态 + 同回放导出逐字符一致。`GameState` 的 `Set` 字段（`actionsUsed` / `repeatExceptions` / `statuses`）按 `{"#set": [...]}` 编码，导入时解码回真正的 `Set`。
 - **`exportSnapshot(state, replay, params = KT3_PARAMS)`**：校验回放版本 === 状态版本（N6）、结构（复用导入同一套 `validateState` / `validateReplay`）、回放与状态一致（版本、`seed === state.rng.seed`、Σ`ReplayStep.rngDraws === state.rng.drawn`）、`auditState` 通过；计算 `stateHash = stateHash(state)` 与 `replayHash = hashJson(replay)`。任一失败抛 `SnapshotError`。
 - **`importSnapshot(raw, expectedEdition, params = KT3_PARAMS)`**：拒绝非法 JSON、非对象、未知 `format`/`version`、跨 edition（快照外层/状态/回放任一与 `expectedEdition` 不符时给出明确 N6 提示）、`stateHash`/`replayHash` 非 64 位小写十六进制或与载荷不符（未重算指纹的篡改/损坏）、禁用键（`__proto__` / `constructor` / `prototype`）；解码后重新计算 `stateHash`/`hashJson(replay)` 核对，再做全套结构校验（阶段/阵营/干员/武器/规则/位置/objective/terrain/access point/teleport pad/result/台账/rng 类型与边界、干员 id 唯一与引用一致、阶段边界不变量）、回放步骤校验（`seq` 连续等于下标、`phase`/`actionKind`/`cost` 非负/`rngDraws`/`llmWeights` 键为 TP 序号）、回放-状态交叉一致性、最后 `auditState`；成功返回 `{ state, replay, stateHash }`。
-- **可恢复内容与交接**：保存并恢复 `GameState`（含进行中的激活、pending move、guard 窗口、抓取随机数进度 `rng.drawn`、CP/VP 流水、终局 result）与 `ReplayLog`（步骤 + `llmWeights`）。从中途快照导入后可继续提交动作，终局 `stateHash` 与不中断对局一致（`tests/m3.test.ts` 覆盖部署中与 TP2 火拼激活中两个切点）。`ReplayStep` 仍不含动作参数载荷，**完整动作重放/单步回放/战报聚合留待后续 M7 切片**（§12）。
+- **可恢复内容与交接**：保存并恢复 `GameState`（含进行中的激活、pending move、guard 窗口、抓取随机数进度 `rng.drawn`、CP/VP 流水、终局 result）与 `ReplayLog`（步骤 + `llmWeights`）。从中途快照导入后可继续提交动作，终局 `stateHash` 与不中断对局一致（`tests/m3.test.ts` 覆盖部署中与 TP2 火拼激活中两个切点）。`ReplayStep` 的动作参数载荷（`action: ActionSpec`，§15）已由 Stage 11 补上；完整动作重放/单步回放/战报聚合见 §15。
 
 ### 14.4 M3 验收对照与测试覆盖（`tests/m3.test.ts`）
 
 - 「一局 4 个 TP 从头打到尾并判胜负」：开放对战脚本完整跑完部署 + 4 TP（含每 TP 掷先手、TP2 strategic gambit、TP1–TP3 Command Re-roll / Firefight ploy 花费）进入 `game_end`，`result` 为 0–0 平局且 `basis: "vp_comparison"`；另测 `addVp` 后的任务式 VP（2–0、1–3）⇒ `computeBattleResult` 给出胜者与平局，且终局 `result` 与按终局 VP 的比较一致。
 - 「VP 与 CP 台账逐条可核对」：完整对局逐条 `CpEntryAudit`（含余额重放、累计与 `byTp` 消耗曲线原始数据）与对账通过；花费动作用 `spendCp` 按 `command_re_roll` / `firefight_ploy` / `mission_action` 入账，用尽 CP 时动作被拒且状态/台账/哈希不动；篡改余额、负数流水、中间余额为负、`strategy_phase_gain` 缺项/金额不符、`tp` 越界/倒退、未知阵营/reason、非零整数、`game_end` 缺发放等均能定位到具体条目或 TP；VP 侧测 `addVp` 非法入账拒绝、`vp` 与流水不符、负数流水、`auditBattleResult` 缺失/stale/篡改与 `auditState` 汇总。
 - 「中断重开能恢复」：部署中与 TP2 火拼激活中导出快照→导入→续打到终局，终局 `stateHash`、`state`、`replay.steps`、`llmWeights` 与不中断对局完全一致；同一快照再导出逐字符一致；`#set` 往返保持 `Set`；跨版本、未知 format/version、畸形 JSON、缺字段、未重算指纹的篡改、重算指纹后的语义/结构/回放篡改均抛出 `SnapshotError` 并给出对应提示。
+
+## 15. M7 切片：动作重建回放、单步重放与战报（Stage 11，已实现）
+
+依据：v4 §4.7「引擎是纯函数，重放动作序列能完全复原整局」「战报在此之上做统计：双方伤害输出、objective 控制时长（来自 `ObjectiveState.controlledTps`）、CP 消耗曲线（来自 `cpLedger`）、每枚干员的存活回合数」，以及表 6-1 M7 验收「同一种子回放两次终局哈希相同；可单步；战报输出 objective 控制时长与 CP 消耗曲线；跨 edition 回放被拒并给出明确提示（N6）」。这一层是工程回放与统计，不引入任何新规则取值；任务 objective 控制判定与任务的官方胜利规则仍缺官方数据（§12）。
+
+### 15.1 可序列化动作参数（`types.ts`、`actions.ts`、`src/engine/actionSpec.ts`）
+
+- **`ActionSpec`**：`Action` 的可序列化参数对象，`Action.spec` 由 `actions.ts` 的每个动作工厂填写（`reposition/dash/fall_back/charge` 带 `to` 与可选 `teleport` / `hatch`；`finish_move/deploy` 带 `to`；`shoot` 带 `targetId` 与可选 `weaponId` / `secondaryTargetIds`；`fight/hatchway_fight` 带目标与可选武器；`operate_hatch/breach` 带 `accessPointId`；`on_guard_interrupt` 带 `variant` 与对应可选字段；`spend_cp` 带 `cpCost / diceCount / reason`；`activate` 带 `order`；`choose_drop_zone` 带 `edge`；`choose_initiative` 带 `chosenTeam`；`strategic_gambit` 带 `ployId`；其余流程/Zero-arg 动作只需 `id/kind/actorId`）。`"unique"`（数据卡专属动作，无工厂）不在 `ActionSpec` 覆盖范围内。`SpendCpReason = Exclude<CpReason, "start" | "strategy_phase_gain">` 收紧 `spend_cp` 的 reason 取值。
+- **`ReplayStep.action?: ActionSpec`**：`commit` 把 `action.spec` 深拷贝写入步骤（`engine.ts`）；可选字段是为了兼容手工构造的测试步骤，但 `snapshot.ts` 的导出/导入与 `replayGame` 都要求真实对局/快照里的每一步都带 `action`（缺失即拒，N6 提示旧日志无法重放）。
+- **`checkActionSpec(raw)`**：运行时形状校验（字段路径报错），返回 `{ok, spec}` 或 `{ok:false, error}`；**`specMatchesStepMeta(spec, step)`** 核对 `id/kind/actorId` 与步骤头一致；**`actionFromSpec(spec, params)`** 调用同一套动作工厂重建 `Action`，保证重放与实战走同一入口；相关错误统一为 `ReplayError`。
+
+### 15.2 重放（`src/engine/replay.ts`）
+
+- **`replayGame(initial, log, params = KT3_PARAMS, { upTo?, onStep? })`**：从给定初始状态逐步重跑。拒绝条件（抛 `ReplayError`，不返回部分结果）：日志 edition 与 `params.edition` / `initial.edition` 不一致（N6 明确提示）、`log.seed !== initial.rng.seed`、`upTo` 越界、步骤 `seq` 不等于下标、步骤缺 `action`、`action` 与步骤头不符、重建的动作被引擎闸门拒绝、重放结果的 `phase` / `actionKind` / `actorId` / `actionId` / `cost`（AP 与 CP）/ `rngDraws` 与录制值任一不符、结束时累计 `rngDraws !== state.rng.drawn`。返回 `{ state, hashes, steps }`（每步重放后的 `stateHash` 与前后指纹）。
+- **`createReplaySession(initial, log, params)`**（可单步）：`advance()` 每次只重放并校验一步（到末尾返回 `null`），`runTo(n)` 前进到第 n 步（不能倒退、越界抛 `ReplayError`），暴露 `index / state / hashes / done`。
+- **`parse` / `serialize`** 不变（N6 跨版本仍抛普通 `Error` 拒绝重放）。**`snapshot.ts`** 的 `validateReplay` 会校验 `step.action` 形状并与步骤头比对；导出/导入还要求每步带 `action`（`checkReplayMetadata`）。
+- **不做的**：导入快照时不重跑全量动作（只校验载荷形状、步骤头、种子与累计 `rngDraws`，并由调用方用 `replayGame` 按需重放）；`unique` 动作无重建工厂。
+
+### 15.3 战报（`src/engine/report.ts`）
+
+- **`buildReport(state, { initial?, log?, params? })`** 返回 `BattleReport`：
+  - `cpCurve`（长度 = `params.turningPoints` = 4）：每个 TP 的 `gained / spent / closing`（直接来自 `auditCpLedger(state).byTp`，未进行的 TP 为 0）；`cpTotals` 给出 `opening / gained / spent / closing`；
+  - `objectives`：逐个 objective 的 `id / kind / controller / controlledTps / maxControlledTps`，`objectiveControlTotals` 为各阵营在所有 objective 上的控制时长合计（**只聚合 `ObjectiveState.controlledTps`，不判定任务控制，不臆造任务计分**）；
+  - `result`（`auditBattleResult`；非 `game_end` 为 `null`）、`vp`、`teams`、`phase`、`tp`、`mode`、`seed`、`edition`；
+  - `casualties`：按 `state.casualties` 顺序列出 `{ id, team }`（无初始名单可反查时 `team` 为 `null`）；
+  - `operatives`：每枚干员的 `alive` 与 `survivedTps`。提供 `initial + log` 时用 `replayGame` 逐步重放，在「TP 结束边界」（`prev.phase === "turning_point"` 且下一步进入下一 TP 或 `game_end`）统计仍在场的干员数，`survivalSource = "replay"`、`steps` 为实际重放步数；没有回放日志时退化为终局快照口径（当前在场干员按当前 `tp` 计），`survivalSource = "final_state"`、`steps = null`。
+- **未统计**：双方伤害输出（`GameState` 无逐次攻击记录，无法区分己方伤害与 Hot 自伤等）；`survivedTps` 只覆盖重放到的 TP 边界（`initial.tp > 0` 会少算此前 TP）。
+
+### 15.4 M7 验收对照与测试覆盖（`tests/m7.test.ts`；共用脚本 `tests/openPlayScript.ts`）
+
+- 「同一种子回放两次终局哈希相同」：完整对局（6+6 部署 → 4 TP → `game_end`）的 `ReplayLog` 经 `serialize`/`parse` JSON 往返后，`replayGame` 两次重放均得到与实战一致的终局 `stateHash`、`state` 与逐点 `hashes`；每步 `stateHashBefore` 衔接上一步 `stateHashAfter`；带骰子的 `shoot` 场景（含目标伤口与随机数进度）同样复现。
+- 「可单步」：`createReplaySession` 逐步 `advance` 的每步指纹与整段重放逐项一致、终局状态相等；`runTo` 不能倒退/越界。
+- 「战报输出 objective 控制时长与 CP 消耗曲线」：完整开放对战战报的 4 个 TP CP 曲线与 `auditCpLedger.byTp` 逐项一致、`cpTotals` 对账到 `state.cp`、12 枚干员 `alive && survivedTps === 4`；构造 objectives 验证 `controlledTps` 聚合与合计（含某方未出现的 controlTps 记 0）；失能场景验证 `casualties`、`alive=false` 与无 initial 的 `final_state` 退化口径；中途状态战报 `result = null`、未进行 TP 消耗为 0。
+- 「跨 edition 回放被拒并给出明确提示（N6）」：`replayGame` / `createReplaySession` / `parse` 对不匹配 edition（引擎参数、初始状态、日志三者任一）均抛 `ReplayError`/`Error` 且提示含「回放版本不符…拒绝重放（N6）」；缺动作载荷、步骤头被改、`seq` 断裂、种子/阶段/成本/随机数消耗不一致、动作参数损坏均被拒；改部署落点会被引擎闸门拒绝。
+- 快照与回放衔接：中途快照（TP2 火拼激活中）导出/导入后 `ReplayLog` 的动作载荷不丢，`createReplaySession` 从头重放到保存点与终局均与实战指纹一致。

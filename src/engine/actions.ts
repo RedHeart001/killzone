@@ -46,7 +46,16 @@ import {
   withTeleportApplied,
   type TeleportPlanSuccess,
 } from "./teleport";
-import type { Action, AccessPointFeature, GameState, Operative, Point, Weapon } from "./types";
+import type {
+  Action,
+  ActionSpec,
+  AccessPointFeature,
+  GameState,
+  Operative,
+  Point,
+  SpendCpReason,
+  Weapon,
+} from "./types";
 import {
   grantsBreachDiscount,
   hasRule,
@@ -203,11 +212,20 @@ export function reposition(
 ): Action {
   const hatch = opts.hatch;
   const ap = params.apCost.reposition + (hatch ? params.apCost.operateHatch : 0);
+  const spec: ActionSpec = {
+    id,
+    kind: "reposition",
+    actorId,
+    to: { ...to },
+    ...(opts.teleport ? { teleport: true as const } : {}),
+    ...(hatch ? { hatch: { accessPointId: hatch.accessPointId, waypoint: { ...hatch.waypoint } } } : {}),
+  };
   return {
     id,
     kind: "reposition",
     actorId,
     cost: { ap },
+    spec,
     ...(hatch ? { includesActions: ["operate_hatch"] as const } : {}),
     canExecute(state) {
       const op = activeOp(state, actorId);
@@ -274,11 +292,20 @@ export function dash(
 ): Action {
   const hatch = opts.hatch;
   const ap = params.apCost.dash + (hatch ? params.apCost.operateHatch : 0);
+  const spec: ActionSpec = {
+    id,
+    kind: "dash",
+    actorId,
+    to: { ...to },
+    ...(opts.teleport ? { teleport: true as const } : {}),
+    ...(hatch ? { hatch: { accessPointId: hatch.accessPointId, waypoint: { ...hatch.waypoint } } } : {}),
+  };
   return {
     id,
     kind: "dash",
     actorId,
     cost: { ap },
+    spec,
     ...(hatch ? { includesActions: ["operate_hatch"] as const } : {}),
     canExecute(state) {
       const op = activeOp(state, actorId);
@@ -334,11 +361,19 @@ export function fallBack(
   opts: MoveActionOptions = {},
 ): Action {
   const ap = params.apCost.fallBack;
+  const spec: ActionSpec = {
+    id,
+    kind: "fall_back",
+    actorId,
+    to: { ...to },
+    ...(opts.teleport ? { teleport: true as const } : {}),
+  };
   return {
     id,
     kind: "fall_back",
     actorId,
     cost: { ap },
+    spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -382,11 +417,19 @@ export function charge(
   opts: MoveActionOptions = {},
 ): Action {
   const ap = params.apCost.charge;
+  const spec: ActionSpec = {
+    id,
+    kind: "charge",
+    actorId,
+    to: { ...to },
+    ...(opts.teleport ? { teleport: true as const } : {}),
+  };
   return {
     id,
     kind: "charge",
     actorId,
     cost: { ap },
+    spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op || op.order === "conceal") return false;
@@ -556,11 +599,22 @@ export function shoot(
   opts: ShootActionOptions = {},
 ): Action {
   const ap = params.apCost.shoot;
+  const spec: ActionSpec = {
+    id,
+    kind: "shoot",
+    actorId,
+    targetId,
+    ...(opts.weaponId !== undefined ? { weaponId: opts.weaponId } : {}),
+    ...(opts.secondaryTargetIds && opts.secondaryTargetIds.length > 0
+      ? { secondaryTargetIds: [...opts.secondaryTargetIds] }
+      : {}),
+  };
   return {
     id,
     kind: "shoot",
     actorId,
     cost: { ap },
+    spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -614,11 +668,20 @@ export function fight(
   opts: FightActionOptions = {},
 ): Action {
   const ap = params.apCost.fight;
+  const spec: ActionSpec = {
+    id,
+    kind: "fight",
+    actorId,
+    targetId,
+    ...(opts.weaponId !== undefined ? { weaponId: opts.weaponId } : {}),
+    ...(opts.defenderWeaponId !== undefined ? { defenderWeaponId: opts.defenderWeaponId } : {}),
+  };
   return {
     id,
     kind: "fight",
     actorId,
     cost: { ap },
+    spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -662,11 +725,13 @@ export function operateHatch(
   id = `operateHatch:${actorId}`,
 ): Action {
   const apCost = params.apCost.operateHatch;
+  const spec: ActionSpec = { id, kind: "operate_hatch", actorId, accessPointId };
   return {
     id,
     kind: "operate_hatch",
     actorId,
     cost: { ap: apCost },
+    spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -690,11 +755,13 @@ export function operateHatch(
  * 额度在移动动作开始时锁定，中途受伤不重算（[UL] p.6 问答）。
  */
 export function finishMove(actorId: string, to: Point, id = `finishMove:${actorId}`): Action {
+  const spec: ActionSpec = { id, kind: "finish_move", actorId, to: { ...to } };
   return {
     id,
     kind: "finish_move",
     actorId,
     cost: { ap: 0 },
+    spec,
     canExecute(state, ctx) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -739,11 +806,13 @@ export function breach(
   id = `breach:${actorId}`,
 ): Action {
   const baseAp = params.apCost.breach;
+  const spec: ActionSpec = { id, kind: "breach", actorId, accessPointId };
   return {
     id,
     kind: "breach",
     actorId,
     cost: { ap: baseAp },
+    spec,
     effectiveCost(state, prm) {
       const op = findOperative(state, actorId);
       const base = prm.apCost.breach;
@@ -809,11 +878,21 @@ export function hatchwayFight(
   opts: FightActionOptions = {},
 ): Action {
   const apCost = params.apCost.hatchwayFight;
+  const spec: ActionSpec = {
+    id,
+    kind: "hatchway_fight",
+    actorId,
+    accessPointId,
+    targetId,
+    ...(opts.weaponId !== undefined ? { weaponId: opts.weaponId } : {}),
+    ...(opts.defenderWeaponId !== undefined ? { defenderWeaponId: opts.defenderWeaponId } : {}),
+  };
   return {
     id,
     kind: "hatchway_fight",
     actorId,
     cost: { ap: apCost },
+    spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -847,11 +926,13 @@ export function hatchwayFight(
  */
 export function guard(actorId: string, params: RuleParams, id = `guard:${actorId}`): Action {
   const ap = params.apCost.guard;
+  const spec: ActionSpec = { id, kind: "guard", actorId };
   return {
     id,
     kind: "guard",
     actorId,
     cost: { ap },
+    spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -873,11 +954,13 @@ export function guard(actorId: string, params: RuleParams, id = `guard:${actorId
  * 若敌方此刻在该阵营 on guard 干员的 control range 内结束了动作，则该干员的 on guard 结束（[TW] p.7）。
  */
 export function skipGuard(teamId: string, id = `skipGuard:${teamId}`): Action {
+  const spec: ActionSpec = { id, kind: "skip_guard", actorId: teamId };
   return {
     id,
     kind: "skip_guard",
     actorId: teamId,
     cost: { ap: 0 },
+    spec,
     canExecute: (state) => state.guardWindow === teamId,
     apply(state, ctx) {
       const next = cloneState(state);
@@ -929,11 +1012,25 @@ export function onGuardInterrupt(
   params: RuleParams,
   id = `onGuardInterrupt:${guardOperativeId}:${opts.kind}`,
 ): Action {
+  const spec: ActionSpec = {
+    id,
+    kind: "on_guard_interrupt",
+    actorId: guardOperativeId,
+    variant: opts.kind,
+    targetId: opts.targetId,
+    ...(opts.accessPointId !== undefined ? { accessPointId: opts.accessPointId } : {}),
+    ...(opts.weaponId !== undefined ? { weaponId: opts.weaponId } : {}),
+    ...(opts.secondaryTargetIds && opts.secondaryTargetIds.length > 0
+      ? { secondaryTargetIds: [...opts.secondaryTargetIds] }
+      : {}),
+    ...(opts.defenderWeaponId !== undefined ? { defenderWeaponId: opts.defenderWeaponId } : {}),
+  };
   return {
     id,
     kind: "on_guard_interrupt",
     actorId: guardOperativeId,
     cost: { ap: 0 },
+    spec,
     canExecute(state) {
       const op = findOperative(state, guardOperativeId);
       if (!op || !op.deployed || op.woundsCurrent <= 0 || !op.onGuard) return false;
@@ -1024,15 +1121,24 @@ export function spendCp(
   params: RuleParams,
   cpCost = params.ployCostCp,
   diceCount = 1,
-  reason: "command_re_roll" | "firefight_ploy" | "strategic_gambit" | "mission_action" = "firefight_ploy",
+  reason: SpendCpReason = "firefight_ploy",
   id = `spendCp:${actorId}`,
 ): Action {
+  const spec: ActionSpec = {
+    id,
+    kind: "spend_cp",
+    actorId,
+    cpCost,
+    diceCount,
+    reason,
+  };
   return {
     id,
     kind: "spend_cp",
     actorId,
     cost: { ap: 0, cp: cpCost },
     cpReason: reason,
+    spec,
     canExecute(state) {
       const op = findOperative(state, actorId);
       if (!op) return false;
@@ -1056,11 +1162,13 @@ export function spendCp(
  * 交替激活与 Counteract 窗口的交接由 advanceTurn 统一处理。
  */
 export function endActivation(actorId: string, id = `endAct:${actorId}`): Action {
+  const spec: ActionSpec = { id, kind: "end_activation", actorId };
   return {
     id,
     kind: "end_activation",
     actorId,
     cost: { ap: 0 },
+    spec,
     canExecute: () => true,
     apply(state, ctx) {
       const next = cloneState(state);
@@ -1083,11 +1191,13 @@ export function endActivation(actorId: string, id = `endAct:${actorId}`): Action
  * 免费做一次 1AP 动作（不含 Guard，最多移动 2"）。[LR] p.1；[UL] p.3
  */
 export function counteract(actorId: string, id = `counteract:${actorId}`): Action {
+  const spec: ActionSpec = { id, kind: "counteract", actorId };
   return {
     id,
     kind: "counteract",
     actorId,
     cost: { ap: 0 },
+    spec,
     canExecute: () => true,
     apply(state) {
       const next = cloneState(state);
@@ -1107,11 +1217,13 @@ export function counteract(actorId: string, id = `counteract:${actorId}`): Actio
 
 /** 放弃本次 counteract 窗口（或取消尚未做动作的反制）。 */
 export function skipCounteract(teamId: string, id = `skipCounteract:${teamId}`): Action {
+  const spec: ActionSpec = { id, kind: "skip_counteract", actorId: teamId };
   return {
     id,
     kind: "skip_counteract",
     actorId: teamId,
     cost: { ap: 0 },
+    spec,
     canExecute: (state) => state.activeTeam === teamId,
     apply(state, ctx) {
       const next = cloneState(state);
@@ -1126,11 +1238,13 @@ export function skipCounteract(teamId: string, id = `skipCounteract:${teamId}`):
  * 这一步同时重置本次激活的 AP 台账——APL 是「本次激活」的上限，不是全局余额。
  */
 export function setOrder(actorId: string, order: "engage" | "conceal", id = `order:${actorId}`): Action {
+  const spec: ActionSpec = { id, kind: "activate", actorId, order };
   return {
     id,
     kind: "activate",
     actorId,
     cost: { ap: 0 },
+    spec,
     canExecute: () => true,
     apply(state) {
       const next = cloneState(state);
@@ -1158,11 +1272,13 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
  * 全部部署完毕后自动进入 TP1 的 Strategy phase。
  */
 export function deploy(actorId: string, to: Point, id = `deploy:${actorId}`): Action {
+  const spec: ActionSpec = { id, kind: "deploy", actorId, to: { ...to } };
   return {
     id,
     kind: "deploy",
     actorId,
     cost: { ap: 0 },
+    spec,
     canExecute(state, ctx) {
       const op = findOperative(state, actorId);
       if (state.phase !== "deploy" || !op) return false;
@@ -1221,11 +1337,13 @@ function rollOffForInitiative(state: GameState): string {
  * - 无任务开放对战：`state.dropZones` 为空，须由 initiative 方用 `chooseDropZone` 选边生成（[LR] p.1）。
  */
 export function startDeployment(id = "flow:startDeployment"): Action {
+  const spec: ActionSpec = { id, kind: "start_deployment", actorId: "system" };
   return {
     id,
     kind: "start_deployment",
     actorId: "system",
     cost: { ap: 0 },
+    spec,
     canExecute: (state) => state.phase === "setup",
     apply(state) {
       const next = cloneState(state);
@@ -1253,11 +1371,13 @@ export function chooseDropZone(
   params: RuleParams,
   id = `flow:chooseDropZone:${teamId}`,
 ): Action {
+  const spec: ActionSpec = { id, kind: "choose_drop_zone", actorId: teamId, edge };
   return {
     id,
     kind: "choose_drop_zone",
     actorId: teamId,
     cost: { ap: 0 },
+    spec,
     canExecute(state) {
       if (state.mode !== "open_play" || state.phase !== "deploy") return false;
       if (state.initiative !== teamId) return false;
@@ -1285,11 +1405,13 @@ export function chooseDropZone(
  * 平局则由当前没有 initiative 的一方决定。[LR] p.1
  */
 export function rollInitiative(id = "flow:rollInitiative"): Action {
+  const spec: ActionSpec = { id, kind: "roll_initiative", actorId: "system" };
   return {
     id,
     kind: "roll_initiative",
     actorId: "system",
     cost: { ap: 0 },
+    spec,
     canExecute: (state) => state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "roll",
     apply(state) {
       const next = cloneState(state);
@@ -1319,11 +1441,13 @@ export function chooseInitiative(
   params: RuleParams,
   id = `flow:chooseInitiative:${teamId}`,
 ): Action {
+  const spec: ActionSpec = { id, kind: "choose_initiative", actorId: teamId, chosenTeam };
   return {
     id,
     kind: "choose_initiative",
     actorId: teamId,
     cost: { ap: 0 },
+    spec,
     canExecute(state) {
       return state.initiativeDecider === teamId && state.teams.includes(chosenTeam);
     },
@@ -1372,11 +1496,13 @@ export function chooseInitiative(
  * 直到双方连续 pass。连续两次 pass 后进入 Firefight phase，由 initiative 方先激活。
  */
 export function passGambit(teamId: string, id = `flow:passGambit:${teamId}`): Action {
+  const spec: ActionSpec = { id, kind: "pass_gambit", actorId: teamId };
   return {
     id,
     kind: "pass_gambit",
     actorId: teamId,
     cost: { ap: 0 },
+    spec,
     canExecute: (state) => state.activeTeam === teamId,
     apply(state) {
       const next = cloneState(state);
@@ -1404,12 +1530,14 @@ export function strategicGambit(
   params: RuleParams,
   id = `flow:gambit:${teamId}:${ployId}`,
 ): Action {
+  const spec: ActionSpec = { id, kind: "strategic_gambit", actorId: teamId, ployId };
   return {
     id,
     kind: "strategic_gambit",
     actorId: teamId,
     cpReason: "strategic_gambit",
     cost: { ap: 0, cp: params.ployCostCp },
+    spec,
     canExecute(state) {
       if (state.activeTeam !== teamId) return false;
       if ((state.gambitsUsed[teamId] ?? []).includes(ployId)) return false;

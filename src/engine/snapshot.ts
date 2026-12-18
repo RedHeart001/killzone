@@ -1,3 +1,4 @@
+import { checkActionSpec, specMatchesStepMeta } from "./actionSpec";
 import { auditState } from "./audit";
 import { canonicalize, hashJson, stateHash } from "./canonical";
 import { KT3_PARAMS, type RuleParams } from "./params";
@@ -6,6 +7,7 @@ import {
   CP_REASONS,
   VP_REASONS,
   type ActionKind,
+  type ActionSpec,
   type GameState,
   type ReplayLog,
   type ReplayStep,
@@ -616,7 +618,15 @@ function validateReplay(raw: unknown): ReplayLog {
       cost.cp = cp;
     }
     const rngDraws = integerAt(step.rngDraws, `${path}.rngDraws`, 0);
-    return { seq, phase, actorId, actionId, actionKind, cost, rngDraws };
+    let action: ActionSpec | undefined;
+    if ("action" in step && step.action !== undefined && step.action !== null) {
+      const checked = checkActionSpec(step.action);
+      if (!checked.ok) throw new SnapshotError(`快照字段 ${path}.action 非法：${checked.error}`);
+      const metaError = specMatchesStepMeta(checked.spec, { actionId, actionKind, actorId });
+      if (metaError !== null) throw new SnapshotError(`快照字段 ${path}.action 与步骤头不符：${metaError}`);
+      action = checked.spec;
+    }
+    return { seq, phase, actorId, actionId, actionKind, cost, rngDraws, ...(action ? { action } : {}) };
   });
 
   const rawWeights = recordAt(replay.llmWeights, "replay.llmWeights");
@@ -657,6 +667,20 @@ function checkReplayAgainstState(state: GameState, replay: ReplayLog, expectedEd
   }
 }
 
+function checkReplayMetadata(replay: ReplayLog, expectedEdition: string): void {
+  for (let index = 0; index < replay.steps.length; index++) {
+    const step = replay.steps[index]!;
+    if (step.action === undefined) {
+      throw new SnapshotError(
+        `快照字段 replay.steps[${index}].action 缺失：M7 起每一步都必须带可重建的动作参数`,
+      );
+    }
+  }
+  if (replay.edition !== expectedEdition) {
+    throw new SnapshotError(`快照版本不符：回放版本是 ${replay.edition}，当前引擎是 ${expectedEdition}。`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 导出 / 导入
 // ---------------------------------------------------------------------------
@@ -679,6 +703,7 @@ export function exportSnapshot(
   const checkedState = validateState(state, state.edition);
   const checkedReplay = validateReplay(replay);
   checkReplayAgainstState(checkedState, checkedReplay, state.edition);
+  checkReplayMetadata(checkedReplay, state.edition);
   const audit = auditState(checkedState, params);
   if (!audit.ok) {
     throw new SnapshotError(`对局状态台账/胜负校验失败，拒绝导出快照：${audit.errors.join("；")}`);
@@ -760,6 +785,7 @@ export function importSnapshot(
   }
 
   checkReplayAgainstState(state, replay, expectedEdition);
+  checkReplayMetadata(replay, expectedEdition);
   const audit = auditState(state, params);
   if (!audit.ok) {
     throw new SnapshotError(`快照内容校验失败：${audit.errors.join("；")}`);
