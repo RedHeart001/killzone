@@ -342,8 +342,8 @@
 - **Wall terrain**（Tomb World wall 是 Heavy + Wall）：不能越过/穿过 Wall；不能越过/穿过它判定可见；除到区域（棋盘中心、drop zone 等）外，距离必须绕墙最短路径量；cover/obscured 只有墙角与末端能 intervening，除非主动干员已越过它。斜向/离散网格下这些是几何引擎的硬约束 [TW] p.2
 - **Hatchway**：初始关闭；分 access point 与 hatch。关闭时 access point 与 hatch 都是 Heavy + Wall；打开时 hatch 移出棋盘，access point 是 Accessible + Insignificant 且 **Exposed**（两侧墙用于 cover/obscured）[TW] p.3
 - **OPERATE HATCH（通用动作，1AP）**：打开/关闭 access point 在 control range 内的 hatchway；可在 Dash/Reposition 中执行并用剩余移动；敌方 control range 内不能做；若 hatchway 打开且 access point 在敌方 control range 内也不能关闭 [TW] p.3
-- **Breach point**：初始关闭；关闭时 access point 与 breach wall 都是 Heavy + Wall；打开后 breach wall 移出，access point 为 Accessible + Insignificant + Exposed；只能打开不能关闭 [TW] p.4
-- **BREACH（任务动作，2AP）**：打开 access point 在 control range 内的关闭 breach point；数据卡含 'breach marker'/'grenadier'/'mine' 或带 Piercing 2 / Piercing Crits 2（不含带 Blast/Torrent 的武器）的干员少花 1AP（最低 1AP），但若同激活/反制做过 Charge 或 Shoot（或反之）则不能少于 2AP；对 breach point 另一侧且在 control range 内的每名干员各掷 1D6，4+ 则其下次激活结束前 APL −1 并受 ceil(骰点/2) 伤害；敌方 control range 内或已打开时不能做 [TW] p.4
+- **Breach point**：初始关闭；关闭时 access point 与 breach wall 都是 Heavy + Wall；打开后 breach wall 移出，access point 为 Accessible + Insignificant + Exposed；只能由 Breach 打开、不能关闭 [TW] p.4
+- **BREACH（任务动作，2AP，已实现见 §10.5）**：打开 access point 在 control range 内的关闭 breach point；数据卡含 'breach marker'/'grenadier'/'mine' 或带 Piercing 2 / Piercing Crits 2（不含带 Blast/Torrent 的武器）的干员少花 1AP（最低 1AP），但若同激活/反制做过 Charge 或 Shoot（或反之）则不能少于 2AP；对 breach point 另一侧且在 control range 内的每名干员各掷 1D6，4+ 则其下次激活结束前 APL −1 并受 ceil(骰点/2) 伤害；敌方 control range 内或已打开时不能做 [TW] p.4
 - **Teleport pad**：Exposed + Insignificant + Vantage；同时只能一名干员在上面；在 pad 上者不能同时触地；2" 内不能放 equipment terrain；一名干员基座贴 pad 时若另一名在 pad 上则双方视为互在 control range。从第 2 个 TP 开始，在 pad 上的友方做 Charge/Fall Back/Reposition 时可传送（移到另一 pad；若另一 pad 有人则交换），仍须满足动作全部要求，每激活限一次 [TW] p.5
 - **Close Quarters — Room**：由 Tomb World wall 与棋盘边完全围成的区域 [TW] p.6
 - **Condensed Environment**：带 Blast、Torrent 和/或 x" Devastating 的武器同时获得 Lethal 5+ [TW] p.7
@@ -378,6 +378,22 @@
 - **Hatchway Fight**（`hatchwayFight`，1AP，视为 Fight，[TW] p.7）：`kind: "hatchway_fight"`；不限制 order（Conceal 可用）；自身不在任何敌方 control range 内；自身基座须贴着某个 `status === "open"` 的 hatchway 或 breach point 的 access point；目标须为存活已部署敌方、基座距该 access point ≤ `hatchwayFightRangeIn`（2"）、且与自身位于 access point 直线异侧。成功后 `actionsUsed` 同时记 `hatchway_fight` 与 `fight`（与普通 Fight 共用「每次激活限一次」），`weaponsUsed` / `weaponUses` 与普通 Fight 相同；防守方 `cannotRetaliate` 时按 §10.3 不掷骰、不参与 Strike/Block、不计 `weaponUses`。「动作期间视为互在 control range 内」在引擎中无需额外站位改写（Fight 结算不依赖站位）。On Guard 免费动作支持 `kind: "hatchway_fight"`（需 `accessPointId`），约束同上；不扣 AP、不写 `actionsUsed` / `weaponsUsed`，Limited 次数照计，忽略 Heavy（§10.3）。
 - **Condensed Environment**（[TW] p.7）：`RuleParams.condensedEnvironment`，默认 `false`；预置 `KT3_TOMB_WORLD_PARAMS` 将其打开。触发条件为武器带 Blast、Torrent 或带距离要求的 Devastating（`devastating.distanceIn !== undefined`）之一；生效 Lethal 阈值取「武器自身 Lethal 阈值」与 5 的较小值，无自带 Lethal 时为 5；不带距离要求的 Devastating 不触发。`rollAttackDice` 统一通过 `effectiveLethalThreshold` 取阈值，因此 Shoot 与 Fight（含 On Guard 免费动作）的攻击骰都生效。
 
+### 10.5 Close Quarters · Breach 实现口径（Stage 6，已实现）
+
+状态与参数（`src/engine/types.ts`、`src/engine/params.ts`）：`Operative.keywords: string[]`（数据卡词/关键词原文）、`breachAtReducedCost`（本次激活/反制是否以减费 AP 做过 Breach）、`AplPenalty { amount, activationsRemaining }[]`（`aplPenalties`）；动作 `breach(actorId, accessPointId, params, id)`，`ActionKind` 为 `breach`（在 `OPERATIVE_ACTIONS` 内，受每激活同一动作限一次约束）；参数 `RuleParams.breach { discountAp, minAp, effectOn, aplPenalty }`（默认 1 / 1 / 4 / 1，[TW] p.4）。`Action` 增加可选 `effectiveCost(state, params)`，`engine.actionCost` 统一解析；闸门（正常激活的 APL 判定与反制的 1AP 判定）、`commit` 扣费与回放步 `cost` 全部使用解析后的成本。
+
+- **合法性**（`breach.canExecute`）：自身已部署且存活；`accessPointId` 存在、`kind === "breach"`、`status === "closed"`（hatchway 不能由 Breach 打开；已打开的 breach point 不能再执行，之后也不能关闭）；access point 在自身 control range 内（§10.4 几何口径）；不在任何敌方 control range 内（`enemiesInControlRange`，含可见性）。不限制 order（Conceal 也可执行），也没有「必须有目标」的要求。成功后 `accessPoints` 该点 `status = "open"`，不掷骰部分之外的额外随机数。
+- **减费**（[TW] p.4，`weapons.ts` 的 `grantsBreachDiscount` / `hasBreachDiscountKeyword` / `weaponGrantsBreachDiscount`）：
+  - 数据卡词：`keywords` 合并、转大写、非字母数字折成空格后，按整词/整短语匹配 `BREACH MARKER`、`GRENADIER`、`MINE`（`MINEFIELD`、`MINES` 不命中；`BREACH` 与 `MARKER` 相邻词可命中短语）。
+  - 武器：该干员数据卡上任一武器带 `piercing` 且 `x === 2`，或带 `piercing_crits` 且 `x === 2`；但**该武器**同时带 `blast` 或 `torrent` 时被排除。多件武器逐一判断（一件被排除不影响另一件）；只看数据卡是否拥有规则，不因 Limited 耗尽而失效。
+  - 符合条件且未受下述互斥限制时，实际费用为 `min(base, max(minAp, base - discountAp))`（默认 2 → 1，最低 1）；否则为原价（默认 2）。
+- **与 Charge / Shoot 的互斥**：判断「同一次激活/反制中做过 Charge 或 Shoot」时，正常激活看 `actionsUsed` 是否含 `charge` 或 `shoot`（Guard 在 `payCost` 同时记 `guard` 与 `shoot`，故做过 Guard 也按做过 Shoot 处理）；反制中 `actionsUsed` 可能保留上一段激活的旧台账，因反制只允许一个动作，`effectiveCost` 在 `state.counteracting` 时忽略旧台账。反之，若本次以减费 AP 完成 Breach（`payCost` 在解析成本小于静态成本时置 `breachAtReducedCost = true`），则 `charge` / `shoot` / `guard` 的 `canExecute` 返回 false，直到 `endActivation`、新的 `setOrder`（新激活）、`counteract`（新反制）或下一 TP Ready step（`chooseInitiative`）重置该标记。反制中若解析成本为 1AP 可执行 Breach（反制闸门要求解析后 `cost.ap === 1`）：不扣 AP、不写 `actionsUsed`、不掷骰以外改变免费口径，并按 §10.3 清除 `onGuard`、置 `counteractedThisTp`、自动结束反制；解析成本为 2AP 时被反制闸门拒绝。
+- **效果**（[TW] p.4）：
+  - 受影响名单在开门前按当前状态确定：除执行者外、已部署且存活、圆心严格位于 access point 所在直线异侧（`isOnOtherSideOfAccessPoint`；恰在线上不算任一侧）、且 access point 在其 control range 内（`isAccessPointInControlRange`，§10.4 几何口径，不另判「到地形的 visible」）。按 [TW] p.4 原文「each operative」包含**友方**干员（并非仅敌方）。
+  - 名单按干员 `id` 升序排序（确定性口径，规则未指定顺序），每名各掷恰好 1D6（`stateDiceRoller`，`rngDraws` = 受影响人数，即使掷点未达阈值也消耗）。
+  - 骰点 ≥ `effectOn`（4+）：对该干员施加 `aplPenalty`（1）点 APL 减少（`applyAplPenalty`）并造成 `ceil(骰点 / 2)` 伤害（`applyDamage`：4→2、5→3、6→3）；< 4 无效果。全部结算后统一 `removeIncapacitated`，因伤害失能者移出 `operatives` 并记入 `casualties`。
+- **临时 APL 减少与期限**：`AplPenalty` 的 `activationsRemaining` 与 Stun 同口径——在目标自己的激活中施加记 2（本次与下次激活都生效，[UL] p.8），否则记 1（到其下一次激活结束）；由 `expireAplPenaltiesOnActivationEnd` 只在 `endActivation` 时递减，反制结束、`advanceTurn`、TP 切换均不递减。`effectiveApl = max(0, aplBase - (Stun 时 1) - ΣaplPenalties)`：Stun 与 Breach 减益叠加，多次 Breach 减益也相加（免费件未给不叠加说明，采用此叠加口径）；`aplRemaining` 下限 0，APL 被中途调低后若已超支则保留已花费数且不能再花 AP（[UL] p.8）。Breach 的目标不可能正处于自己的激活中（同一时刻仅执行者在激活/反制），因此实际由 Breach 施加时恒记 1。
+
 ## 11. Universal Equipment（[UE] 7 页）
 
 - **1x Comms Device**：战前设在己方 territory；友方控制它时，其 SUPPORT 规则里对友方的距离要求 +3"；不能享用对方 Comms Device [UE] p.1
@@ -405,8 +421,10 @@
 | 完整 Legionaries 点数 | 本批 [LG] 未印点数，`.ros` 若需要点数需另找官方来源 |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
-| Close Quarters 已实现部分 | Guard / On Guard / point-blank（§10.3）；Hatchway/Breach point 开闭地形状态、Operate Hatch 单动作、Hatchway Fight、Condensed Environment（§10.4） |
-| Close Quarters 其余规则尚未建模 | Operate Hatch 嵌入 Dash/Reposition（使用剩余移动距离）、Breach 动作（含 AP 减费、爆炸易伤、breach point 只能由 Breach 打开）、Teleport pad、Wall 最短路径距离与斜向网格、Room 判定、Anointed「Unleash Daemon」对 Breach/Operate Hatch 的任务动作例外均未接入 |
+| Close Quarters 已实现部分 | Guard / On Guard / point-blank（§10.3）；Hatchway/Breach point 开闭地形状态、Operate Hatch 单动作、Hatchway Fight、Condensed Environment（§10.4）；Breach 动作、减费条件与 APL 减益（§10.5） |
+| Close Quarters 其余规则尚未建模 | Operate Hatch 嵌入 Dash/Reposition（使用剩余移动距离）、Teleport pad、Wall 最短路径距离与斜向网格、Room 判定、Anointed「Unleash Daemon」对 Breach/Operate Hatch 的任务动作例外均未接入 |
+| Breach 相关装备与例外尚未建模 | Breaching Charge（[UE] p.3, p.6：每场一次，友方做 Breach 少花 1AP 最低 1AP，如同有 'breach marker'）未接入装备系统；Breach 减费只读数据卡 `keywords` 与武器自带规则 |
+| Breach 效果与减益口径 | 目标筛选含友方、按 `id` 升序各掷 1D6；APL 减益与 Stun 叠加、多次 Breach 相加；细节见 §10.5（免费 PDF 未给出更细的顺序或叠加说明） |
 | Access point 几何近似 | 「access point 在 control range 内」只按基座边缘到线段距离判定，未另判「到地形的 visible」；关闭的 hatchway/breach point 合并为单条 access point 墙段建模，未单独建模 hatch/breach wall 高度与 sideWalls 的必填地图数据（§10.4） |
 | Killzone: Armageddon 尚未建模 | Bunker / Garrisoning / Searchlight / Bunker Fight、Large/Small ruin 的 Barred / Accessible 等特殊地形规则未接入；仅记录于 §10.1 |
 | Point-blank 后「cannot retaliate」的引擎口径 | [TW] p.7 只写不能 retaliate；当前实现为：作为 Fight 防守方时不掷攻击骰、不参与 Strike/Block、不计 `weaponUses`（§10.3） |

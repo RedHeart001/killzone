@@ -48,6 +48,7 @@ export type ActionKind =
   | "guard"
   | "operate_hatch" // Close Quarters 通用动作，1AP（[TW] p.3）
   | "hatchway_fight" // Close Quarters 通用动作，1AP，视为 Fight（[TW] p.7）
+  | "breach" // Close Quarters 任务动作，2AP，可减至 1AP（[TW] p.4）
   | "unique"
   | "on_guard_interrupt" // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
   | "skip_guard" // 放弃 on guard 打断窗口
@@ -114,6 +115,16 @@ export interface Weapon {
   rules: WeaponRule[];
 }
 
+/**
+ * 临时 APL 减少（例如 Breach「subtract 1 from that operative's APL stat
+ * until the end of its next activation」，[TW] p.4）。
+ * activationsRemaining 按「该干员自己的激活结束」递减（同 Stun 的时长口径，[UL] p.8）。
+ */
+export interface AplPenalty {
+  amount: number;
+  activationsRemaining: number;
+}
+
 export interface Operative {
   id: string;
   team: TeamId;
@@ -174,6 +185,12 @@ export interface Operative {
   counteractedThisTp: boolean;
   /** 阵营规则可允许无视 order 进行 counteract（如 Legionaries Astartes，[LG] p.6）。 */
   counteractAnyOrder: boolean;
+  /** 数据卡上出现的词/关键词原文（大写）；Breach 减费「has the word(s) on its datacard」用（[TW] p.4）。 */
+  keywords: string[];
+  /** 本次激活/反制是否以减费 AP 做过 Breach；用于「(or vice versa)」限制（[TW] p.4）。 */
+  breachAtReducedCost: boolean;
+  /** 临时 APL 减少列表；有效 APL 计算与激活结束递减见 engine.ts。 */
+  aplPenalties: AplPenalty[];
   /** Guard 动作后进入 on guard（[TW] p.7）；执行任何动作/被设置上场/order 改变/下 TP 开始/未打断 control range 内敌方动作时结束。 */
   onGuard: boolean;
   /** 本 TP 以 on guard 打断过：本 TP 不能 counteract（[UL] p.8 FAQ）。 */
@@ -241,7 +258,7 @@ export type AccessPointKind = "hatchway" | "breach";
 
 /**
  * Hatchway / Breach point（[TW] p.3–4）。两者都有 access point 与 closed/open 状态；
- * 区别是 hatchway 可由 Operate Hatch 开关，breach point 只能由 Breach 打开且不能关闭（Breach 动作待实现）。
+ * 区别是 hatchway 可由 Operate Hatch 开关，breach point 只能由 Breach 打开且不能关闭（[TW] p.4）。
  * 关闭时 access point（+ hatch/breach wall）为 Heavy + Wall；打开后为 Accessible + Insignificant + Exposed。
  */
 export interface AccessPointFeature {
@@ -333,6 +350,12 @@ export interface Action {
   readonly cost: ActionCost;
   /** 仅在 cost.cp 存在时必填：扣 CP 的理由，进 cpLedger 用。 */
   readonly cpReason?: CpReason;
+  /**
+   * 动态成本（可选）：按当前状态计算实际成本，优先于静态 cost。
+   * 用于「符合条件则少花 AP」类规则（如 Breach 减费，[TW] p.4）；
+   * 引擎在闸门、扣费与回放步中统一使用解析后的成本。
+   */
+  effectiveCost?: (state: GameState, params: RuleParams) => ActionCost;
   canExecute(state: GameState, ctx: Context): boolean;
   apply(state: GameState, ctx: Context): GameState | ActionAborted;
 }

@@ -52,6 +52,19 @@ export interface RuleParams {
     operateHatch: number;
     /** Hatchway Fight（Close Quarters 通用动作，1AP，视为 Fight；[TW] p.7）。 */
     hatchwayFight: number;
+    /** Breach（Close Quarters 任务动作，基础 2AP；[TW] p.4）。 */
+    breach: number;
+  };
+  /**
+   * Breach 减费与效果取值（[TW] p.4）：
+   * 符合条件少花 discountAp（最低 minAp）；另一侧每名干员各掷 1D6，≥ effectOn 时
+   * APL −aplPenalty 直到其下次激活结束，并受 ceil(骰点 / 2) 伤害。
+   */
+  breach: {
+    discountAp: number;
+    minAp: number;
+    effectOn: number;
+    aplPenalty: number;
   };
   /** Hatchway Fight 选敌距离：access point 另一侧 2" 内（[TW] p.7）。 */
   hatchwayFightRangeIn: number;
@@ -105,6 +118,13 @@ export const KT3_PARAMS: RuleParams = {
     guard: 1,
     operateHatch: 1,
     hatchwayFight: 1,
+    breach: 2,
+  },
+  breach: {
+    discountAp: 1,
+    minAp: 1,
+    effectOn: 4,
+    aplPenalty: 1,
   },
   hatchwayFightRangeIn: 2,
   condensedEnvironment: false,
@@ -139,6 +159,7 @@ export function assertComplete(p: Partial<RuleParams> & { cover?: Partial<RulePa
     "laterStrategyPhaseCp",
     "ployCostCp",
     "apCost",
+    "breach",
     "hatchwayFightRangeIn",
     "condensedEnvironment",
     "dashCapIn",

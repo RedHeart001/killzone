@@ -7,8 +7,10 @@ import {
   isWithinDistanceOfAccessPoint,
 } from "./access";
 import {
+  applyDamage,
   isValidShootTarget,
   isValidTorrentSecondary,
+  removeIncapacitated,
   resolveFight,
   resolveShoot,
   stateDiceRoller,
@@ -16,10 +18,12 @@ import {
 import {
   addCp,
   advanceTurn,
+  applyAplPenalty,
   cloneState,
   emptyTeamRecord,
   enemiesInControlRange,
   enterTurningPoint,
+  expireAplPenaltiesOnActivationEnd,
   expireStunOnActivationEnd,
   findOperative,
   inControlRange,
@@ -31,6 +35,7 @@ import type { RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
 import type { Action, AccessPointFeature, GameState, Operative, Point, Weapon } from "./types";
 import {
+  grantsBreachDiscount,
   hasRule,
   heavyAllowsUse,
   heavyBlocksMove,
@@ -174,6 +179,7 @@ export function charge(actorId: string, to: Point, params: RuleParams, id = `cha
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op || op.order === "conceal") return false;
+      if (op.breachAtReducedCost) return false; // 减费 Breach 后不能 Charge（[TW] p.4「or vice versa」）
       if (heavyBlocksMove(op, "charge")) return false;
       if (
         !state.counteracting &&
@@ -334,6 +340,7 @@ export function shoot(
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
+      if (op.breachAtReducedCost) return false; // 减费 Breach 后不能 Shoot（[TW] p.4「or vice versa」）
       const weapon = chooseShootWeapon(op, opts, state.counteracting);
       if (!weapon) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
@@ -457,6 +464,81 @@ export function operateHatch(
 }
 
 /**
+ * BREACH，2AP（Close Quarters 任务动作，[TW] p.4）：
+ * 打开 access point 在自身 control range 内的关闭 breach point（此后不能关闭）。
+ * - 敌方 control range 内、已打开或非 breach 点不能做；
+ * - 数据卡含 'breach marker'/'grenadier'/'mine' 或武器带 Piercing 2 / Piercing Crits 2
+ *   （该武器不含 Blast/Torrent）可少花 1AP（最低 minAp），但同次激活/反制中已做过
+ *   Charge/Shoot（含视为 Shoot 的 Guard）时仍按原价；减费完成后本次激活/反制也不能再做
+ *   Charge/Shoot/Guard（「or vice versa」）；
+ * - 对 breach point 另一侧且 access point 在其 control range 内的每名已部署干员
+ *   （含友方，按 id 升序结算）各掷 1D6：≥ effectOn 则其 APL −aplPenalty（到其下次激活结束），
+ *   并受 ceil(骰点/2) 伤害。
+ */
+export function breach(
+  actorId: string,
+  accessPointId: string,
+  params: RuleParams,
+  id = `breach:${actorId}`,
+): Action {
+  const baseAp = params.apCost.breach;
+  return {
+    id,
+    kind: "breach",
+    actorId,
+    cost: { ap: baseAp },
+    effectiveCost(state, prm) {
+      const op = findOperative(state, actorId);
+      const base = prm.apCost.breach;
+      if (!op) return { ap: base };
+      const hadChargeOrShoot =
+        !state.counteracting && (op.actionsUsed.has("charge") || op.actionsUsed.has("shoot"));
+      if (!grantsBreachDiscount(op) || hadChargeOrShoot) return { ap: base };
+      return { ap: Math.min(base, Math.max(prm.breach.minAp, base - prm.breach.discountAp)) };
+    },
+    canExecute(state) {
+      const op = activeOp(state, actorId);
+      if (!op || !op.deployed || op.woundsCurrent <= 0) return false;
+      const ap = findAccessPoint(state, accessPointId);
+      if (!ap || ap.kind !== "breach" || ap.status !== "closed") return false;
+      if (!isAccessPointInControlRange(op, ap, params.controlRangeIn)) return false;
+      if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
+      return true;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      const actor = findOperative(next, actorId);
+      const ap = findAccessPoint(next, accessPointId);
+      if (!actor || !ap || ap.kind !== "breach" || ap.status !== "closed") {
+        return { aborted: true, reason: "breach point 不存在或已打开" };
+      }
+      const targets = next.operatives
+        .filter(
+          (o) =>
+            o.id !== actorId &&
+            o.deployed &&
+            o.woundsCurrent > 0 &&
+            isOnOtherSideOfAccessPoint(ap, actor.position, o.position) &&
+            isAccessPointInControlRange(o, ap, params.controlRangeIn),
+        )
+        .map((o) => o.id)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      ap.status = "open";
+      const roller = stateDiceRoller(next);
+      for (const targetId of targets) {
+        const [roll] = roller(1);
+        if (roll! >= params.breach.effectOn) {
+          applyAplPenalty(next, targetId, params.breach.aplPenalty);
+          applyDamage(next, targetId, Math.ceil(roll! / 2));
+        }
+      }
+      removeIncapacitated(next);
+      return next;
+    },
+  };
+}
+
+/**
  * HATCHWAY FIGHT，1AP（[TW] p.7 Close Quarters）：视为 Fight 动作。
  * 选敌改为：选取自身基座正贴着的开放 hatchway/breach point 之 access point 另一侧 2" 内的一名敌方；
  * 本动作期间视为互在 control range 内。处于敌方 control range 内或基座未贴着开放 access point 时不能做。
@@ -516,6 +598,7 @@ export function guard(actorId: string, params: RuleParams, id = `guard:${actorId
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
+      if (op.breachAtReducedCost) return false; // Guard 视为 Shoot，受减费 Breach 的「or vice versa」限制
       if (op.order !== "engage") return false; // 不能有 Conceal order（[TW] p.7）
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
       return true;
@@ -727,7 +810,9 @@ export function endActivation(actorId: string, id = `endAct:${actorId}`): Action
       const op = findOperative(next, actorId)!;
       op.activationState = "expended";
       op.activationStarted = false;
+      op.breachAtReducedCost = false; // 激活结束，减费 Breach 互斥只限本次激活
       expireStunOnActivationEnd(op); // Stun 持续到「下次激活结束」（[LR] p.3）
+      expireAplPenaltiesOnActivationEnd(op); // 临时 APL 减少（如 Breach，[TW] p.4）
       advanceTurn(next, ctx.params, op.team);
       return next;
     },
@@ -750,7 +835,10 @@ export function counteract(actorId: string, id = `counteract:${actorId}`): Actio
       next.activeOperativeId = actorId;
       next.counteracting = true;
       const op = findOperative(next, actorId);
-      if (op) op.weaponsUsed = []; // 新的 counteraction 重新开始 Heavy 台账
+      if (op) {
+        op.weaponsUsed = []; // 新的 counteraction 重新开始 Heavy 台账
+        op.breachAtReducedCost = false; // 新的 counteraction 重置减费 Breach 互斥
+      }
       return next;
     },
   };
@@ -792,6 +880,7 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
       op.aplSpent = 0;
       op.actionsUsed = new Set();
       op.weaponsUsed = [];
+      op.breachAtReducedCost = false; // 新激活重置减费 Breach 互斥
       next.activeOperativeId = op.id;
       next.guardWindow = null;
       next.guardInterruptUsed = false; // 新激活：每个敌方激活可被打断一次（[TW] p.7）
@@ -956,6 +1045,7 @@ export function chooseInitiative(
         op.aplSpent = 0;
         op.actionsUsed = new Set();
         op.weaponsUsed = [];
+        op.breachAtReducedCost = false;
         op.counteractedThisTp = false;
         op.onGuard = false;
         op.cannotCounteractThisTp = false;

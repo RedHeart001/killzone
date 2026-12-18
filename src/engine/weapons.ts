@@ -72,6 +72,38 @@ export function effectiveLethalThreshold(weapon: Weapon, params: RuleParams): nu
 }
 
 /**
+ * Breach 减费用的数据卡词（[TW] p.4）：
+ * 「has the word(s) 'breach marker', 'grenadier' or 'mine' on its datacard」。
+ * `keywords` 按词/短语归一化后整词匹配；'mine' 不会命中 'minefield'。
+ */
+export function hasBreachDiscountKeyword(op: Operative): boolean {
+  const text = op.keywords
+    .join(" ")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim();
+  return /\bBREACH MARKER\b/.test(text) || /\bGRENADIER\b/.test(text) || /\bMINE\b/.test(text);
+}
+
+/**
+ * 武器是否赋予 Breach 减费（[TW] p.4）：
+ * 带 Piercing 2 或 Piercing Crits 2，且该武器不带 Blast / Torrent（任一即排除）。
+ * 只看数据卡上是否拥有该规则，不因 Limited 耗尽而失效。
+ */
+export function weaponGrantsBreachDiscount(weapon: Weapon): boolean {
+  if (hasRule(weapon, "blast") || hasRule(weapon, "torrent")) return false;
+  return (
+    weapon.rules.some((r) => r.type === "piercing" && r.x === 2) ||
+    weapon.rules.some((r) => r.type === "piercing_crits" && r.x === 2)
+  );
+}
+
+/** 干员能否以减费 AP 执行 Breach（数据卡词或任一武器满足条件）。[TW] p.4 */
+export function grantsBreachDiscount(op: Operative): boolean {
+  return hasBreachDiscountKeyword(op) || op.weapons.some(weaponGrantsBreachDiscount);
+}
+
+/**
  * 生效的 Hit 值：Injured（剩余伤口 < 起始一半）时 Hit 变差 1（[LR] p.2）。
  * extraWorsen 留给阵营/ploy 修正。
  */

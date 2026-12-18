@@ -3,7 +3,17 @@ import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
 import { stateHash } from "./canonical";
 import type { RuleParams } from "./params";
-import type { Action, ActionKind, Context, CpReason, GameState, Operative, ReplayStep, TeamId } from "./types";
+import type {
+  Action,
+  ActionCost,
+  ActionKind,
+  Context,
+  CpReason,
+  GameState,
+  Operative,
+  ReplayStep,
+  TeamId,
+} from "./types";
 
 /**
  * 引擎核心：纯函数状态机（v4 §3.1）。
@@ -27,9 +37,13 @@ export function isInjured(op: Operative): boolean {
   return op.woundsCurrent < op.woundsMax / 2;
 }
 
-/** 生效 APL：Stun 期间 −1（[LR] p.3）。名字类规则后续可叠加其他修正。 */
+/**
+ * 生效 APL：Stun 期间 −1（[LR] p.3），并叠加临时 APL 减少（如 Breach，[TW] p.4）。
+ * 名字类规则后续可再叠加其他修正；下限 0。
+ */
 export function effectiveApl(op: Operative): number {
-  return Math.max(0, op.aplBase - (op.statuses.has("stunned") ? 1 : 0));
+  const penalty = op.aplPenalties.reduce((sum, p) => sum + p.amount, 0);
+  return Math.max(0, op.aplBase - (op.statuses.has("stunned") ? 1 : 0) - penalty);
 }
 
 export function aplRemaining(op: Operative): number {
@@ -61,6 +75,30 @@ export function expireStunOnActivationEnd(op: Operative): void {
     op.stunTurns = 0;
     op.statuses.delete("stunned");
   }
+}
+
+/**
+ * 施加「APL −amount 直到其下次激活结束」（如 Breach，[TW] p.4）。
+ * 时长口径与 Stun 相同（[UL] p.8）：若在自身激活中被施加，则本次与下次激活都受影响。
+ */
+export function applyAplPenalty(state: GameState, targetId: string, amount = 1): boolean {
+  const target = findOperative(state, targetId);
+  if (!target || target.woundsCurrent <= 0) return false;
+  const inOwnActivation =
+    !state.counteracting &&
+    state.activeOperativeId === target.id &&
+    target.activationStarted &&
+    target.activationState === "ready";
+  target.aplPenalties = [...target.aplPenalties, { amount, activationsRemaining: inOwnActivation ? 2 : 1 }];
+  return true;
+}
+
+/** 一次激活结束时推进临时 APL 减少的持续时间；到点后移除。Counteraction 不算激活。 */
+export function expireAplPenaltiesOnActivationEnd(op: Operative): void {
+  if (op.aplPenalties.length === 0) return;
+  op.aplPenalties = op.aplPenalties
+    .map((p) => ({ ...p, activationsRemaining: p.activationsRemaining - 1 }))
+    .filter((p) => p.activationsRemaining > 0);
 }
 
 /** 基座互不重叠：任何两枚模型的圆心距必须不小于半径之和。 */
@@ -305,11 +343,20 @@ const OPERATIVE_ACTIONS: readonly ActionKind[] = [
   "guard",
   "operate_hatch",
   "hatchway_fight",
+  "breach",
   "unique",
 ];
 
 export function isOperativeAction(kind: ActionKind): boolean {
   return OPERATIVE_ACTIONS.includes(kind);
+}
+
+/**
+ * 动作的实际成本：动作提供 effectiveCost 时按其结果解析，否则用静态 cost。
+ * 闸门、扣费与回放步必须共用这一入口（如 Breach 的减费，[TW] p.4）。
+ */
+export function actionCost(action: Action, state: GameState, params: RuleParams): ActionCost {
+  return action.effectiveCost ? { ...action.cost, ...action.effectiveCost(state, params) } : action.cost;
 }
 
 /**
@@ -428,11 +475,12 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (!isOperativeAction(action.kind)) return `未知或当前不可用的动作 ${action.kind}`;
 
   if (!op.deployed) return `${op.id} 尚未部署`;
+  const cost = actionCost(action, state, params);
   if (state.counteracting) {
     if (state.activeOperativeId !== op.id) return `${op.id} 不是当前反制中的干员`;
     if (action.kind === "guard") return `${op.id} 反制时不能做 Guard（[UL] p.3）`;
-    if (action.cost.ap !== 1) {
-      return `${op.id} 反制只能做 1AP 动作（${action.kind} 需 ${action.cost.ap}AP，[UL] p.3）`;
+    if (cost.ap !== 1) {
+      return `${op.id} 反制只能做 1AP 动作（${action.kind} 需 ${cost.ap}AP，[UL] p.3）`;
     }
     return null;
   }
@@ -440,8 +488,8 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (!op.activationStarted) return `${op.id} 尚未开始激活（先选定 order）`;
   if (op.activationState !== "ready") return `${op.id} 已 expended`;
   if (op.order === null) return `${op.id} 尚未选定 order`;
-  if (action.cost.ap > 0 && aplRemaining(op) < action.cost.ap) {
-    return `${op.id} 的 APL 已用尽（剩 ${aplRemaining(op)}，需 ${action.cost.ap}）`;
+  if (cost.ap > 0 && aplRemaining(op) < cost.ap) {
+    return `${op.id} 的 APL 已用尽（剩 ${aplRemaining(op)}，需 ${cost.ap}）`;
   }
   if (!canRepeat(op, action.kind)) {
     return `${op.id} 本次激活已做过 ${action.kind}`;
@@ -487,13 +535,14 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
     return { ok: false, reason: "illegal", detail: `动作 ${action.id} 在当前状态下不合法`, hash: before };
   }
 
+  const cost = actionCost(action, state, ctx.params);
   const result = action.apply(state, ctx);
   if ("aborted" in result) {
     // 关键：这里返回的是原 state，不是 result。回滚就是「什么都不做」。
     return { ok: false, reason: "aborted", detail: result.reason, hash: before };
   }
 
-  const next = payCost(result, action, state);
+  const next = payCost(result, action, state, cost);
   if (isOperativeAction(action.kind) && actorBefore) {
     const actorAfter = findOperative(next, action.actorId);
     // 执行任何动作即离开 on guard（[TW] p.7；[UL] p.4 增补「moves or is set up」；
@@ -520,7 +569,7 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
     actorId: action.actorId,
     actionId: action.id,
     actionKind: action.kind,
-    cost: { ...action.cost },
+    cost: { ...cost },
     rngDraws,
   };
 
@@ -531,27 +580,33 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
  * 成本在 apply 之后才扣，且扣在 apply 的结果上。
  * 顺序反了就会出现「移动失败但 AP 已扣」——那是 v4 §3.1 明确禁止的写法。
  */
-function payCost(next: GameState, action: Action, before: GameState): GameState {
+function payCost(next: GameState, action: Action, before: GameState, cost: ActionCost): GameState {
   const out = next;
   const actor = findOperative(out, action.actorId);
 
   // 只有正常激活中的干员动作进入 AP/动作限次台账；流程图动作、ploy、反制（免费）都不算
-  if (actor && isOperativeAction(action.kind) && !before.counteracting) {
-    actor.aplSpent += action.cost.ap;
-    actor.actionsUsed.add(action.kind);
-    // Guard 视为 Shoot、Hatchway Fight 视为 Fight（[TW] p.7）：计入「同一动作每次激活一次」
-    if (action.kind === "guard") actor.actionsUsed.add("shoot");
-    if (action.kind === "hatchway_fight") actor.actionsUsed.add("fight");
+  if (actor && isOperativeAction(action.kind)) {
+    if (!before.counteracting) {
+      actor.aplSpent += cost.ap;
+      actor.actionsUsed.add(action.kind);
+      // Guard 视为 Shoot、Hatchway Fight 视为 Fight（[TW] p.7）：计入「同一动作每次激活一次」
+      if (action.kind === "guard") actor.actionsUsed.add("shoot");
+      if (action.kind === "hatchway_fight") actor.actionsUsed.add("fight");
+    }
+    // 是否以减费 AP 做过 Breach（[TW] p.4「or vice versa」互斥用）
+    if (action.kind === "breach" && cost.ap < action.cost.ap) {
+      actor.breachAtReducedCost = true;
+    }
   }
 
-  if (action.cost.cp && action.cost.cp > 0) {
+  if (cost.cp && cost.cp > 0) {
     const team = actor?.team ?? (out.teams.includes(action.actorId) ? action.actorId : undefined);
     if (!team) throw new Error(`动作 ${action.id} 要扣 CP，但找不到行动者 ${action.actorId} 的阵营`);
     const have = before.cp[team] ?? 0;
-    out.cp = { ...out.cp, [team]: have - action.cost.cp };
+    out.cp = { ...out.cp, [team]: have - cost.cp };
     out.cpLedger = [
       ...out.cpLedger,
-      { tp: before.tp, team, delta: -action.cost.cp, reason: action.cpReason ?? "mission_action" },
+      { tp: before.tp, team, delta: -cost.cp, reason: action.cpReason ?? "mission_action" },
     ];
   }
 
