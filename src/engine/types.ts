@@ -189,6 +189,8 @@ export interface Operative {
   keywords: string[];
   /** 本次激活/反制是否以减费 AP 做过 Breach；用于「(or vice versa)」限制（[TW] p.4）。 */
   breachAtReducedCost: boolean;
+  /** 本次激活/反制是否已经传送过（teleport pad，每激活限一次，[TW] p.5）。 */
+  teleportedThisActivation: boolean;
   /** 临时 APL 减少列表；有效 APL 计算与激活结束递减见 engine.ts。 */
   aplPenalties: AplPenalty[];
   /** Guard 动作后进入 on guard（[TW] p.7）；执行任何动作/被设置上场/order 改变/下 TP 开始/未打断 control range 内敌方动作时结束。 */
@@ -257,6 +259,19 @@ export interface TerrainFeature {
 export type AccessPointKind = "hatchway" | "breach";
 
 /**
+ * Teleport pad（[TW] p.5，Killzone: Tomb World）：Exposed + Insignificant + Vantage 地形。
+ * 免费 PDF 没给 pad 的精确尺寸/轮廓，这里用圆形占地「中心 + 半径」建模（口径见 rules-notes §10.6）：
+ * - 「on the pad」= 基座圆心落在 pad 圆内；
+ * - 「base touching pad」= 基座圆与 pad 圆相交/相切（圆心距 ≤ pad 半径 + baseRadius）。
+ */
+export interface TeleportPadFeature {
+  id: string;
+  /** pad 圆心（英寸坐标）；目标 pad 无人时传送者在此 set up。 */
+  position: Point;
+  radiusIn: number;
+}
+
+/**
  * Hatchway / Breach point（[TW] p.3–4）。两者都有 access point 与 closed/open 状态；
  * 区别是 hatchway 可由 Operate Hatch 开关，breach point 只能由 Breach 打开且不能关闭（[TW] p.4）。
  * 关闭时 access point（+ hatch/breach wall）为 Heavy + Wall；打开后为 Accessible + Insignificant + Exposed。
@@ -311,6 +326,8 @@ export interface GameState {
   terrain: TerrainFeature[];
   /** Hatchway / breach point；没有 Close Quarters 地形的对局为空数组。 */
   accessPoints: AccessPointFeature[];
+  /** Teleport pad；没有 Tomb World 地形的对局为空数组。传送需要恰好两个（[TW] p.5）。 */
+  teleportPads: TeleportPadFeature[];
   vp: Record<TeamId, number>;
   cp: Record<TeamId, number>;
   cpLedger: CpEvent[];

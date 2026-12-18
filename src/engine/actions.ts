@@ -33,6 +33,12 @@ import {
 } from "./engine";
 import type { RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
+import {
+  planTeleport,
+  teleportPadSpaceAvailable,
+  withTeleportApplied,
+  type TeleportPlanSuccess,
+} from "./teleport";
 import type { Action, AccessPointFeature, GameState, Operative, Point, Weapon } from "./types";
 import {
   grantsBreachDiscount,
@@ -74,8 +80,39 @@ function moveCap(state: GameState, params: RuleParams, allowanceIn: number): num
   return state.counteracting ? Math.min(allowanceIn, params.counteract.moveCapIn) : allowanceIn;
 }
 
-/** Reposition，1AP。[LR] p.1 */
-export function reposition(actorId: string, to: Point, params: RuleParams, id = `reposition:${actorId}`): Action {
+/** 移动动作（Charge / Fall Back / Reposition）的可选变体。[TW] p.5 */
+export interface MoveActionOptions {
+  /**
+   * teleport = true：执行 Teleport pad 传送而非普通移动。
+   * 此时忽略落点 to、不按移动距离判定；须在第 fromTp 个 TP 起、干员 on pad、
+   * 本次激活/反制未传送过、恰好两个 pad，并仍满足该动作除移动距离外的全部条件。
+   * 若条件不满足则整个动作非法（不会退化成普通移动）。详见 rules-notes §10.6。
+   */
+  teleport?: boolean;
+}
+
+/** 传送计划 + 传送后的预览状态；不合法时返回 null。 */
+function teleportResult(
+  state: GameState,
+  actorId: string,
+  params: RuleParams,
+): { plan: TeleportPlanSuccess; finalState: GameState; finalActor: Operative } | null {
+  const plan = planTeleport(state, actorId, params);
+  if (!plan.ok) return null;
+  const finalState = withTeleportApplied(state, actorId, plan);
+  const finalActor = findOperative(finalState, actorId);
+  if (!finalActor) return null;
+  return { plan, finalState, finalActor };
+}
+
+/** Reposition，1AP。[LR] p.1；可带 { teleport: true } 传送（[TW] p.5）。 */
+export function reposition(
+  actorId: string,
+  to: Point,
+  params: RuleParams,
+  id = `reposition:${actorId}`,
+  opts: MoveActionOptions = {},
+): Action {
   const ap = params.apCost.reposition;
   return {
     id,
@@ -87,17 +124,30 @@ export function reposition(actorId: string, to: Point, params: RuleParams, id = 
       if (!op) return false;
       if (heavyBlocksMove(op, "reposition")) return false;
       if (!state.counteracting && (op.actionsUsed.has("charge") || op.actionsUsed.has("fall_back"))) return false;
-      if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
-      if (!placeable(state, op, to)) return false;
       // 不能从敌方 control range 内开始，也不能停进去
       const here = enemiesInControlRange(state, op, params.controlRangeIn);
       if (here.length > 0) return false;
+      if (opts.teleport) {
+        const t = teleportResult(state, actorId, params);
+        if (!t) return false;
+        // 传送后最终站位仍不能处于敌方 control range 内（[TW] p.5「still fulfil all other requirements」）
+        return enemiesInControlRange(t.finalState, t.finalActor, params.controlRangeIn).length === 0;
+      }
+      if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
+      if (!placeable(state, op, to)) return false;
+      if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
         .filter((o) => o.team !== op.team)
         .every((o) => !inControlRange({ ...state, operatives: [moved, o] }, moved, o, params.controlRangeIn));
     },
     apply(state) {
+      if (opts.teleport) {
+        const next = cloneState(state);
+        const plan = planTeleport(next, actorId, params);
+        if (!plan.ok) return { aborted: true, reason: plan.reason };
+        return withTeleportApplied(next, actorId, plan);
+      }
       const next = cloneState(state);
       findOperative(next, actorId)!.position = to;
       return next;
@@ -125,6 +175,7 @@ export function dash(actorId: string, to: Point, params: RuleParams, id = `dash:
         return false;
       }
       if (!placeable(state, op, to)) return false;
+      if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
       const moved = { ...op, position: to };
       return state.operatives
@@ -139,8 +190,14 @@ export function dash(actorId: string, to: Point, params: RuleParams, id = `dash:
   };
 }
 
-/** Fall Back，2AP：可以进敌方 control range，但不能停在那里。[LR] p.1 */
-export function fallBack(actorId: string, to: Point, params: RuleParams, id = `fallBack:${actorId}`): Action {
+/** Fall Back，2AP：可以进敌方 control range，但不能停在那里。[LR] p.1；可带 { teleport: true } 传送（[TW] p.5）。 */
+export function fallBack(
+  actorId: string,
+  to: Point,
+  params: RuleParams,
+  id = `fallBack:${actorId}`,
+  opts: MoveActionOptions = {},
+): Action {
   const ap = params.apCost.fallBack;
   return {
     id,
@@ -153,14 +210,27 @@ export function fallBack(actorId: string, to: Point, params: RuleParams, id = `f
       if (heavyBlocksMove(op, "fall_back")) return false;
       if (!state.counteracting && (op.actionsUsed.has("reposition") || op.actionsUsed.has("charge"))) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length === 0) return false;
+      if (opts.teleport) {
+        const t = teleportResult(state, actorId, params);
+        if (!t) return false;
+        // 传送后仍不能停在敌方 control range 内（[TW] p.5）
+        return enemiesInControlRange(t.finalState, t.finalActor, params.controlRangeIn).length === 0;
+      }
       if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
       if (!placeable(state, op, to)) return false;
+      if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
         .filter((o) => o.team !== op.team)
         .every((o) => !inControlRange({ ...state, operatives: [moved, o] }, moved, o, params.controlRangeIn));
     },
     apply(state) {
+      if (opts.teleport) {
+        const next = cloneState(state);
+        const plan = planTeleport(next, actorId, params);
+        if (!plan.ok) return { aborted: true, reason: plan.reason };
+        return withTeleportApplied(next, actorId, plan);
+      }
       const next = cloneState(state);
       findOperative(next, actorId)!.position = to;
       return next;
@@ -168,8 +238,14 @@ export function fallBack(actorId: string, to: Point, params: RuleParams, id = `f
   };
 }
 
-/** Charge，1AP：Move + 2"，且必须停进敌方 control range。Conceal 时不能做。[LR] p.1 */
-export function charge(actorId: string, to: Point, params: RuleParams, id = `charge:${actorId}`): Action {
+/** Charge，1AP：Move + 2"，且必须停进敌方 control range。Conceal 时不能做。[LR] p.1；可带 { teleport: true } 传送（[TW] p.5）。 */
+export function charge(
+  actorId: string,
+  to: Point,
+  params: RuleParams,
+  id = `charge:${actorId}`,
+  opts: MoveActionOptions = {},
+): Action {
   const ap = params.apCost.charge;
   return {
     id,
@@ -188,6 +264,12 @@ export function charge(actorId: string, to: Point, params: RuleParams, id = `cha
         return false;
       }
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
+      if (opts.teleport) {
+        const t = teleportResult(state, actorId, params);
+        if (!t) return false;
+        // Charge 必须结束在敌方 control range 内（[TW] p.5 明文例子）；在传送后的最终站位判定
+        return enemiesInControlRange(t.finalState, t.finalActor, params.controlRangeIn).length > 0;
+      }
       if (
         distance(op.position, to) >
         moveCap(state, params, effectiveMoveIn(op, params) + params.chargeBonusIn)
@@ -195,6 +277,7 @@ export function charge(actorId: string, to: Point, params: RuleParams, id = `cha
         return false;
       }
       if (!placeable(state, op, to)) return false;
+      if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       // 必须停进至少一枚敌方的 control range 内
       return state.operatives.some(
@@ -202,6 +285,12 @@ export function charge(actorId: string, to: Point, params: RuleParams, id = `cha
       );
     },
     apply(state) {
+      if (opts.teleport) {
+        const next = cloneState(state);
+        const plan = planTeleport(next, actorId, params);
+        if (!plan.ok) return { aborted: true, reason: plan.reason };
+        return withTeleportApplied(next, actorId, plan);
+      }
       const next = cloneState(state);
       findOperative(next, actorId)!.position = to;
       return next;
@@ -811,6 +900,7 @@ export function endActivation(actorId: string, id = `endAct:${actorId}`): Action
       op.activationState = "expended";
       op.activationStarted = false;
       op.breachAtReducedCost = false; // 激活结束，减费 Breach 互斥只限本次激活
+      op.teleportedThisActivation = false; // 激活结束，传送每激活限一次只限本次激活
       expireStunOnActivationEnd(op); // Stun 持续到「下次激活结束」（[LR] p.3）
       expireAplPenaltiesOnActivationEnd(op); // 临时 APL 减少（如 Breach，[TW] p.4）
       advanceTurn(next, ctx.params, op.team);
@@ -838,6 +928,7 @@ export function counteract(actorId: string, id = `counteract:${actorId}`): Actio
       if (op) {
         op.weaponsUsed = []; // 新的 counteraction 重新开始 Heavy 台账
         op.breachAtReducedCost = false; // 新的 counteraction 重置减费 Breach 互斥
+        op.teleportedThisActivation = false; // 反制不是上一次激活：重置传送限次（反制只允许一个动作，故至多传送一次）
       }
       return next;
     },
@@ -881,6 +972,7 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
       op.actionsUsed = new Set();
       op.weaponsUsed = [];
       op.breachAtReducedCost = false; // 新激活重置减费 Breach 互斥
+      op.teleportedThisActivation = false; // 新激活重置传送限次
       next.activeOperativeId = op.id;
       next.guardWindow = null;
       next.guardInterruptUsed = false; // 新激活：每个敌方激活可被打断一次（[TW] p.7）
@@ -906,6 +998,7 @@ export function deploy(actorId: string, to: Point, id = `deploy:${actorId}`): Ac
       const zone = state.dropZones[op.team];
       if (!zone) return false;
       if (!placeable(state, op, to)) return false;
+      if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       return circleFitsInZone({ position: to, baseRadius: op.baseRadius }, zone, ctx.params.deployEdgeBufferIn);
     },
     apply(state, ctx) {
@@ -1046,6 +1139,7 @@ export function chooseInitiative(
         op.actionsUsed = new Set();
         op.weaponsUsed = [];
         op.breachAtReducedCost = false;
+        op.teleportedThisActivation = false;
         op.counteractedThisTp = false;
         op.onGuard = false;
         op.cannotCounteractThisTp = false;

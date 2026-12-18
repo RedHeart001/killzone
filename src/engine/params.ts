@@ -66,6 +66,15 @@ export interface RuleParams {
     effectOn: number;
     aplPenalty: number;
   };
+  /**
+   * Teleport pad（[TW] p.5，Killzone: Tomb World）：
+   * - fromTp：从第几个 TP 的「开始」起可传送（原文 from the start of the second turning point）；
+   * - clearanceIn：equipment terrain 不能设在其多少英寸内（装备布置系统尚未实现，仅存参数）。
+   */
+  teleportPad: {
+    fromTp: number;
+    clearanceIn: number;
+  };
   /** Hatchway Fight 选敌距离：access point 另一侧 2" 内（[TW] p.7）。 */
   hatchwayFightRangeIn: number;
   /**
@@ -126,6 +135,10 @@ export const KT3_PARAMS: RuleParams = {
     effectOn: 4,
     aplPenalty: 1,
   },
+  teleportPad: {
+    fromTp: 2,
+    clearanceIn: 2,
+  },
   hatchwayFightRangeIn: 2,
   condensedEnvironment: false,
   dashCapIn: 3,
@@ -160,6 +173,7 @@ export function assertComplete(p: Partial<RuleParams> & { cover?: Partial<RulePa
     "ployCostCp",
     "apCost",
     "breach",
+    "teleportPad",
     "hatchwayFightRangeIn",
     "condensedEnvironment",
     "dashCapIn",

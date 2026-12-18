@@ -3,6 +3,7 @@ import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
 import { stateHash } from "./canonical";
 import type { RuleParams } from "./params";
+import { teleportPadControlRangeLink } from "./teleport";
 import type {
   Action,
   ActionCost,
@@ -141,9 +142,12 @@ export function isVisible(state: GameState, from: Operative, to: Operative): boo
 /**
  * Control range：可见 且 该距离以内；**相互成立**——单侧满足即双方互在 control range 内。
  * [LR] p.2
+ * Teleport pad 例外（[TW] p.5）：一名干员基座贴住 pad、另一名在该 pad 上时，
+ * 双方视为互在 control range 内（不看距离与可见性，见 teleport.ts）。
  */
 export function inControlRange(state: GameState, a: Operative, b: Operative, controlRangeIn: number): boolean {
   if (a.id === b.id) return false;
+  if (teleportPadControlRangeLink(state, a, b)) return true;
   if (baseGap(a, b) > controlRangeIn) return false;
   return isVisible(state, a, b) || isVisible(state, b, a);
 }
@@ -222,6 +226,7 @@ export function enterTurningPoint(state: GameState, tp: number): void {
     op.onGuard = false;
     op.cannotCounteractThisTp = false;
     op.cannotRetaliate = false;
+    op.teleportedThisActivation = false;
   }
 }
 
@@ -244,6 +249,7 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
       op.onGuard = false;
       op.cannotCounteractThisTp = false;
       op.cannotRetaliate = false;
+      op.teleportedThisActivation = false;
     }
     return;
   }
