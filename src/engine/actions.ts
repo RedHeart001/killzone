@@ -28,6 +28,7 @@ import {
   findOperative,
   inControlRange,
   isInjured,
+  openGuardWindowAfterAction,
   otherTeam,
   overlapsAt,
 } from "./engine";
@@ -80,7 +81,7 @@ function moveCap(state: GameState, params: RuleParams, allowanceIn: number): num
   return state.counteracting ? Math.min(allowanceIn, params.counteract.moveCapIn) : allowanceIn;
 }
 
-/** 移动动作（Charge / Fall Back / Reposition）的可选变体。[TW] p.5 */
+/** Charge / Fall Back 的可选变体。[TW] p.5 */
 export interface MoveActionOptions {
   /**
    * teleport = true：执行 Teleport pad 传送而非普通移动。
@@ -89,6 +90,87 @@ export interface MoveActionOptions {
    * 若条件不满足则整个动作非法（不会退化成普通移动）。详见 rules-notes §10.6。
    */
   teleport?: boolean;
+}
+
+/** 在 Dash / Reposition 动作途中执行 Operate Hatch（[TW] p.3）。 */
+export interface HatchMoveOperation {
+  accessPointId: string;
+  /** 暂停并执行 Operate Hatch 的位置；此后用 finishMove 消耗剩余移动距离。 */
+  waypoint: Point;
+}
+
+/** Reposition / Dash 的可选变体：Teleport pad 传送（[TW] p.5）或途中 Operate Hatch（[TW] p.3）。 */
+export interface RepositionActionOptions extends MoveActionOptions {
+  /**
+   * hatch：移动到 waypoint 并执行 Operate Hatch（1AP，与移动动作合计 2AP）；
+   * 成功后状态留下 pendingMove，须先解决 on guard 窗口，再用 finishMove 用剩余移动距离。
+   * 与 teleport 互斥。
+   */
+  hatch?: HatchMoveOperation;
+}
+
+/** 嵌入 Operate Hatch 的 Dash/Reposition 的总移动额度（与普通移动一致；开始时锁定）。 */
+function moveAllowanceFor(
+  state: GameState,
+  op: Operative,
+  kind: "dash" | "reposition",
+  params: RuleParams,
+): number {
+  const base =
+    kind === "dash" ? Math.min(effectiveMoveIn(op, params), params.dashCapIn) : effectiveMoveIn(op, params);
+  return moveCap(state, params, base);
+}
+
+/** 预览「站在 to」时是否处于任一敌方的 control range 内（Dash/Reposition 全程限制）。 */
+function inAnyEnemyControlRangeAt(
+  state: GameState,
+  op: Operative,
+  to: Point,
+  controlRangeIn: number,
+): boolean {
+  const moved = { ...op, position: to };
+  return state.operatives.some(
+    (o) => o.team !== op.team && inControlRange({ ...state, operatives: [moved, o] }, moved, o, controlRangeIn),
+  );
+}
+
+/** 移动/剩余移动的落点是否合法：不重叠基座、不侵占已占用的 teleport pad、不在敌方 control range 内。 */
+function canStopAt(state: GameState, op: Operative, to: Point, params: RuleParams): boolean {
+  if (!placeable(state, op, to)) return false;
+  if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
+  return !inAnyEnemyControlRangeAt(state, op, to, params.controlRangeIn);
+}
+
+/** 该处（position）是否可对 ap 执行 Operate Hatch（不含反制/次数/AP 闸门，[TW] p.3）。 */
+function canOperateHatchAt(
+  state: GameState,
+  op: Operative,
+  position: Point,
+  ap: AccessPointFeature | undefined,
+  params: RuleParams,
+): boolean {
+  if (!ap || ap.kind !== "hatchway") return false;
+  const at = { ...op, position };
+  if (enemiesInControlRange(state, at, params.controlRangeIn).length > 0) return false;
+  if (!isAccessPointInControlRange(at, ap, params.controlRangeIn)) return false;
+  if (ap.status === "open" && enemyInAccessPointControlRange(state, op.team, ap, params)) return false;
+  return true;
+}
+
+/** 第一段（移动到 waypoint 并 Operate Hatch）是否合法。 */
+function canStartHatchMove(
+  state: GameState,
+  op: Operative,
+  kind: "dash" | "reposition",
+  hatch: HatchMoveOperation,
+  params: RuleParams,
+): boolean {
+  if (state.pendingMove !== null) return false;
+  const waypoint = hatch.waypoint;
+  if (distance(op.position, waypoint) > moveAllowanceFor(state, op, kind, params)) return false;
+  if (!canStopAt(state, op, waypoint, params)) return false;
+  const ap = findAccessPoint(state, hatch.accessPointId);
+  return canOperateHatchAt(state, op, waypoint, ap, params);
 }
 
 /** 传送计划 + 传送后的预览状态；不合法时返回 null。 */
@@ -111,14 +193,16 @@ export function reposition(
   to: Point,
   params: RuleParams,
   id = `reposition:${actorId}`,
-  opts: MoveActionOptions = {},
+  opts: RepositionActionOptions = {},
 ): Action {
-  const ap = params.apCost.reposition;
+  const hatch = opts.hatch;
+  const ap = params.apCost.reposition + (hatch ? params.apCost.operateHatch : 0);
   return {
     id,
     kind: "reposition",
     actorId,
     cost: { ap },
+    ...(hatch ? { includesActions: ["operate_hatch"] as const } : {}),
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -127,6 +211,11 @@ export function reposition(
       // 不能从敌方 control range 内开始，也不能停进去
       const here = enemiesInControlRange(state, op, params.controlRangeIn);
       if (here.length > 0) return false;
+      if (hatch) {
+        if (opts.teleport) return false;
+        if (state.counteracting) return false; // 2AP 复合动作不满足反制 1AP 上限
+        return canStartHatchMove(state, op, "reposition", hatch, params);
+      }
       if (opts.teleport) {
         const t = teleportResult(state, actorId, params);
         if (!t) return false;
@@ -142,6 +231,20 @@ export function reposition(
         .every((o) => !inControlRange({ ...state, operatives: [moved, o] }, moved, o, params.controlRangeIn));
     },
     apply(state) {
+      if (hatch) {
+        if (opts.teleport) return { aborted: true, reason: "teleport 与 hatch 不能同时使用" };
+        const next = cloneState(state);
+        const actor = findOperative(next, actorId);
+        const ap = findAccessPoint(next, hatch.accessPointId);
+        if (!actor || !ap || ap.kind !== "hatchway") return { aborted: true, reason: "找不到 hatchway" };
+        // 额度在移动动作开始时锁定；剩余移动由 finishMove 用 pendingMove 结算（[UL] p.6）
+        const allowanceIn = moveAllowanceFor(state, actor, "reposition", params);
+        const movedIn = distance(actor.position, hatch.waypoint);
+        actor.position = { ...hatch.waypoint };
+        ap.status = ap.status === "open" ? "closed" : "open";
+        next.pendingMove = { actorId, kind: "reposition", allowanceIn, movedIn };
+        return next;
+      }
       if (opts.teleport) {
         const next = cloneState(state);
         const plan = planTeleport(next, actorId, params);
@@ -156,18 +259,32 @@ export function reposition(
 }
 
 /** Dash，1AP，最多 3"。[LR] p.1 */
-export function dash(actorId: string, to: Point, params: RuleParams, id = `dash:${actorId}`): Action {
-  const ap = params.apCost.dash;
+export function dash(
+  actorId: string,
+  to: Point,
+  params: RuleParams,
+  id = `dash:${actorId}`,
+  opts: RepositionActionOptions = {},
+): Action {
+  const hatch = opts.hatch;
+  const ap = params.apCost.dash + (hatch ? params.apCost.operateHatch : 0);
   return {
     id,
     kind: "dash",
     actorId,
     cost: { ap },
+    ...(hatch ? { includesActions: ["operate_hatch"] as const } : {}),
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
       if (heavyBlocksMove(op, "dash")) return false;
       if (!state.counteracting && op.actionsUsed.has("charge")) return false;
+      if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
+      if (hatch) {
+        if (opts.teleport) return false;
+        if (state.counteracting) return false;
+        return canStartHatchMove(state, op, "dash", hatch, params);
+      }
       if (
         distance(op.position, to) >
         moveCap(state, params, Math.min(effectiveMoveIn(op, params), params.dashCapIn))
@@ -176,13 +293,25 @@ export function dash(actorId: string, to: Point, params: RuleParams, id = `dash:
       }
       if (!placeable(state, op, to)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
-      if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
       const moved = { ...op, position: to };
       return state.operatives
         .filter((o) => o.team !== op.team)
         .every((o) => !inControlRange({ ...state, operatives: [moved, o] }, moved, o, params.controlRangeIn));
     },
     apply(state) {
+      if (hatch) {
+        if (opts.teleport) return { aborted: true, reason: "teleport 与 hatch 不能同时使用" };
+        const next = cloneState(state);
+        const actor = findOperative(next, actorId);
+        const ap = findAccessPoint(next, hatch.accessPointId);
+        if (!actor || !ap || ap.kind !== "hatchway") return { aborted: true, reason: "找不到 hatchway" };
+        const allowanceIn = moveAllowanceFor(state, actor, "dash", params);
+        const movedIn = distance(actor.position, hatch.waypoint);
+        actor.position = { ...hatch.waypoint };
+        ap.status = ap.status === "open" ? "closed" : "open";
+        next.pendingMove = { actorId, kind: "dash", allowanceIn, movedIn };
+        return next;
+      }
       const next = cloneState(state);
       findOperative(next, actorId)!.position = to;
       return next;
@@ -518,7 +647,7 @@ export function fight(
  * - 处于敌方 control range 内不能做；
  * - 若 hatchway 已打开且其 access point 处于敌方 control range 内，不能关闭；
  * - 只能操作 hatchway，不能操作 breach point（后者只能由 Breach 打开，[TW] p.4）。
- * 「可在 Dash / Reposition 中执行并用剩余移动距离」的嵌合移动暂未建模（§12）。
+ * 嵌入 Dash / Reposition 的变体见这两动作的 opts.hatch 与 finishMove（rules-notes §10.7）。
  */
 export function operateHatch(
   actorId: string,
@@ -536,17 +665,50 @@ export function operateHatch(
       const op = activeOp(state, actorId);
       if (!op) return false;
       const ap = findAccessPoint(state, accessPointId);
-      if (!ap || ap.kind !== "hatchway") return false;
-      if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
-      if (!isAccessPointInControlRange(op, ap, params.controlRangeIn)) return false;
-      if (ap.status === "open" && enemyInAccessPointControlRange(state, op.team, ap, params)) return false;
-      return true;
+      return canOperateHatchAt(state, op, op.position, ap, params);
     },
     apply(state) {
       const next = cloneState(state);
       const ap = findAccessPoint(next, accessPointId);
       if (!ap) return { aborted: true, reason: "找不到 hatchway" };
       ap.status = ap.status === "open" ? "closed" : "open";
+      return next;
+    },
+  };
+}
+
+/**
+ * 完成嵌入 Operate Hatch 的 Dash/Reposition（[TW] p.3「any remaining move distance can be used after it does so」）。
+ * 0AP、不记入 actionsUsed；只能在 pendingMove 属于当前激活干员时使用，消耗剩余移动距离（可为 0）。
+ * 必须先用 skip_guard / on_guard_interrupt 解决 Operate Hatch 后打开的 on guard 窗口（[UL] p.9 问答）。
+ * 额度在移动动作开始时锁定，中途受伤不重算（[UL] p.6 问答）。
+ */
+export function finishMove(actorId: string, to: Point, id = `finishMove:${actorId}`): Action {
+  return {
+    id,
+    kind: "finish_move",
+    actorId,
+    cost: { ap: 0 },
+    canExecute(state, ctx) {
+      const op = activeOp(state, actorId);
+      if (!op) return false;
+      const pending = state.pendingMove;
+      if (!pending || pending.actorId !== actorId) return false;
+      if (state.counteracting) return false;
+      const remaining = Math.max(0, pending.allowanceIn - pending.movedIn);
+      if (distance(op.position, to) > remaining + 1e-9) return false;
+      return canStopAt(state, op, to, ctx.params);
+    },
+    apply(state, ctx) {
+      const next = cloneState(state);
+      const actor = findOperative(next, actorId);
+      if (!actor || !next.pendingMove || next.pendingMove.actorId !== actorId) {
+        return { aborted: true, reason: "没有待完成的剩余移动" };
+      }
+      actor.position = { ...to };
+      next.pendingMove = null;
+      // 剩余移动用完，这次 Dash/Reposition 动作才结束：照常给敌方 on guard 机会（[TW] p.7）
+      openGuardWindowAfterAction(next, actorId, ctx.params);
       return next;
     },
   };
@@ -901,6 +1063,7 @@ export function endActivation(actorId: string, id = `endAct:${actorId}`): Action
       op.activationStarted = false;
       op.breachAtReducedCost = false; // 激活结束，减费 Breach 互斥只限本次激活
       op.teleportedThisActivation = false; // 激活结束，传送每激活限一次只限本次激活
+      next.pendingMove = null;
       expireStunOnActivationEnd(op); // Stun 持续到「下次激活结束」（[LR] p.3）
       expireAplPenaltiesOnActivationEnd(op); // 临时 APL 减少（如 Breach，[TW] p.4）
       advanceTurn(next, ctx.params, op.team);
@@ -924,6 +1087,7 @@ export function counteract(actorId: string, id = `counteract:${actorId}`): Actio
       const next = cloneState(state);
       next.activeOperativeId = actorId;
       next.counteracting = true;
+      next.pendingMove = null;
       const op = findOperative(next, actorId);
       if (op) {
         op.weaponsUsed = []; // 新的 counteraction 重新开始 Heavy 台账
@@ -965,6 +1129,7 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
     apply(state) {
       const next = cloneState(state);
       const op = findOperative(next, actorId)!;
+      next.pendingMove = null;
       op.order = order;
       op.onGuard = false; // order 被改变 → on guard 结束（[TW] p.7）
       op.activationStarted = true;
@@ -1131,6 +1296,7 @@ export function chooseInitiative(
       }
 
       // Ready step：所有友方干员翻回 ready 面
+      next.pendingMove = null;
       for (const op of next.operatives) {
         if (!op.deployed) continue;
         op.activationState = "ready";

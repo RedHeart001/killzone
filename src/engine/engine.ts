@@ -216,6 +216,7 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   state.activeTeam = null;
   state.activeOperativeId = null;
   state.counteracting = false;
+  state.pendingMove = null;
   state.guardWindow = null;
   state.guardInterruptUsed = false;
   state.initiativeDecider = null;
@@ -242,6 +243,7 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
     state.activeTeam = null;
     state.activeOperativeId = null;
     state.counteracting = false;
+    state.pendingMove = null;
     state.guardWindow = null;
     state.guardInterruptUsed = false;
     state.initiativeDecider = null;
@@ -265,6 +267,7 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
 export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam: TeamId): void {
   state.counteracting = false;
   state.activeOperativeId = null;
+  state.pendingMove = null;
   state.guardWindow = null;
   state.guardInterruptUsed = false;
   // cannotRetaliate 只持续到被打断敌方激活结束（[TW] p.7）；反制结束时不存在进行中的敌方激活
@@ -391,6 +394,11 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     return `${action.kind} 只在 on guard 打断窗口合法`;
   }
 
+  // ---- 嵌入 Operate Hatch 的 Dash/Reposition：未走完剩余移动前只能 finish_move ----
+  if (state.pendingMove !== null && action.kind !== "finish_move") {
+    return `必须先完成 ${state.pendingMove.actorId} 的剩余移动（finish_move）`;
+  }
+
   // ---- 流程动作（不属于某枚干员） ----
   if (action.kind === "start_deployment") {
     return state.phase === "setup" ? null : "start_deployment 只在 setup 阶段合法";
@@ -449,6 +457,22 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   const op = findOperative(state, action.actorId);
   if (!op) return `找不到干员 ${action.actorId}`;
 
+  if (action.kind === "finish_move") {
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "finish_move 只在 turning_point 的 Firefight 子阶段合法";
+    }
+    if (state.counteracting) return "反制中不能完成剩余移动";
+    if (!op.deployed) return `${op.id} 尚未部署`;
+    if (state.activeOperativeId !== op.id || !op.activationStarted) {
+      return `${op.id} 不是当前激活中的干员`;
+    }
+    if (op.activationState !== "ready") return `${op.id} 已 expended`;
+    if (!state.pendingMove || state.pendingMove.actorId !== op.id) {
+      return `${op.id} 没有待完成的剩余移动`;
+    }
+    return null;
+  }
+
   if (action.kind === "deploy") {
     if (state.phase !== "deploy") return "部署动作只在 deploy 阶段合法";
     if (op.deployed) return `${op.id} 已经部署`;
@@ -499,6 +523,10 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   }
   if (!canRepeat(op, action.kind)) {
     return `${op.id} 本次激活已做过 ${action.kind}`;
+  }
+  // 一个动作同时包含的其他动作（如嵌入 Operate Hatch 的 Dash/Reposition）同样受每次激活限一次约束
+  for (const extra of action.includesActions ?? []) {
+    if (!canRepeat(op, extra)) return `${op.id} 本次激活已做过 ${extra}`;
   }
   if (action.kind === "guard" && !canRepeat(op, "shoot")) {
     return `${op.id} 本次激活已做过 Shoot（Guard 视为 Shoot 动作，[TW] p.7）`;
@@ -598,6 +626,8 @@ function payCost(next: GameState, action: Action, before: GameState, cost: Actio
       // Guard 视为 Shoot、Hatchway Fight 视为 Fight（[TW] p.7）：计入「同一动作每次激活一次」
       if (action.kind === "guard") actor.actionsUsed.add("shoot");
       if (action.kind === "hatchway_fight") actor.actionsUsed.add("fight");
+      // 复合动作包含的其他动作（如移动中嵌入的 Operate Hatch，[TW] p.3）
+      for (const extra of action.includesActions ?? []) actor.actionsUsed.add(extra);
     }
     // 是否以减费 AP 做过 Breach（[TW] p.4「or vice versa」互斥用）
     if (action.kind === "breach" && cost.ap < action.cost.ap) {

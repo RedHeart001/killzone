@@ -128,6 +128,7 @@ export function makeState(over: Partial<GameState> = {}): GameState {
     initiativeDecider: null,
     activeOperativeId: null,
     counteracting: false,
+    pendingMove: null,
     guardWindow: null,
     guardInterruptUsed: false,
     gambitPassed: { alpha: false, beta: false },

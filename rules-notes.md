@@ -374,7 +374,7 @@
 - 「距 access point x" 内」= 基座边缘到线段的最短距离 ≤ x；
 - 「另一侧」= 双方基座圆心严格位于 access point 所在直线的异侧（恰在线上不算任何一侧）。
 
-- **Operate Hatch**（`operateHatch`，1AP，`actionsUsed` 记 `operate_hatch`）：仅能操作 `kind === "hatchway"`；自身不在任何敌方 control range 内；access point 在自身 control range 内；若已打开且 access point 在任一敌方 control range 内则不能关闭（[TW] p.3）；成功后切换 `closed`/`open`，确定、不掷骰。反制中允许做（1AP，不记 AP/动作台账、清除 `onGuard` 并结束反制）；正常激活后照常打开敌方 on guard 窗口。**未实现**：在 Dash/Reposition 动作中执行并用剩余移动距离（§12）。
+- **Operate Hatch**（`operateHatch`，1AP，`actionsUsed` 记 `operate_hatch`）：仅能操作 `kind === "hatchway"`；自身不在任何敌方 control range 内；access point 在自身 control range 内；若已打开且 access point 在任一敌方 control range 内则不能关闭（[TW] p.3）；成功后切换 `closed`/`open`，确定、不掷骰。反制中允许做（1AP，不记 AP/动作台账、清除 `onGuard` 并结束反制）；正常激活后照常打开敌方 on guard 窗口。嵌入 Dash/Reposition 并用剩余移动距离的变体见 §10.7。
 - **Hatchway Fight**（`hatchwayFight`，1AP，视为 Fight，[TW] p.7）：`kind: "hatchway_fight"`；不限制 order（Conceal 可用）；自身不在任何敌方 control range 内；自身基座须贴着某个 `status === "open"` 的 hatchway 或 breach point 的 access point；目标须为存活已部署敌方、基座距该 access point ≤ `hatchwayFightRangeIn`（2"）、且与自身位于 access point 直线异侧。成功后 `actionsUsed` 同时记 `hatchway_fight` 与 `fight`（与普通 Fight 共用「每次激活限一次」），`weaponsUsed` / `weaponUses` 与普通 Fight 相同；防守方 `cannotRetaliate` 时按 §10.3 不掷骰、不参与 Strike/Block、不计 `weaponUses`。「动作期间视为互在 control range 内」在引擎中无需额外站位改写（Fight 结算不依赖站位）。On Guard 免费动作支持 `kind: "hatchway_fight"`（需 `accessPointId`），约束同上；不扣 AP、不写 `actionsUsed` / `weaponsUsed`，Limited 次数照计，忽略 Heavy（§10.3）。
 - **Condensed Environment**（[TW] p.7）：`RuleParams.condensedEnvironment`，默认 `false`；预置 `KT3_TOMB_WORLD_PARAMS` 将其打开。触发条件为武器带 Blast、Torrent 或带距离要求的 Devastating（`devastating.distanceIn !== undefined`）之一；生效 Lethal 阈值取「武器自身 Lethal 阈值」与 5 的较小值，无自带 Lethal 时为 5；不带距离要求的 Devastating 不触发。`rollAttackDice` 统一通过 `effectiveLethalThreshold` 取阈值，因此 Shoot 与 Fight（含 On Guard 免费动作）的攻击骰都生效。
 
@@ -420,6 +420,20 @@
   - 三个动作之间的「同一次激活内互斥」、`actionsUsed` 记录、反制中免费且不写激活台账、`commit` 结算后清除执行者 on guard 与正常 on guard 打断窗口流程均沿用原有路径；传送不掷骰（`rngDraws = 0`）。反制中做 1AP Reposition/Charge 传送同样不扣 AP、不写 `actionsUsed`。
 - **不宣称规则事实的近似**：见 §12「Teleport pad 尚未接入的系统」。
 
+### 10.7 Close Quarters · Operate Hatch 嵌入 Dash/Reposition 实现口径（Stage 8，已实现）
+
+依据 [TW] p.3：「An operative can perform this action during the Dash or Reposition action, and any remaining move distance can be used after it does so.」；[UL] p.6 / p.9 问答：打断导致移动中受伤不缩短本动作的移动额度；「after an action」可在复合的双动作中触发；规则变化 Move 不改变剩余移动距离（推广为额度在移动动作开始时锁定）。
+
+状态与 API（`src/engine/types.ts`、`src/engine/actions.ts`、`src/engine/engine.ts`）：`ActionKind` 增加 `finish_move`（**不属于** `OPERATIVE_ACTIONS`，0AP、不写 `actionsUsed`、不触发 Heavy 移动台账）；`GameState.pendingMove: PendingMoveState | null`，形如 `{ actorId, kind: "dash" | "reposition", allowanceIn, movedIn }`；`Action.includesActions?: readonly ActionKind[]`（本阶段仅 `["operate_hatch"]`）；`RepositionActionOptions` 增加 `hatch?: { accessPointId, waypoint }`，`reposition` / `dash` 接受 `opts.hatch`；`finishMove(actorId, to)` 结算剩余移动。`opts.teleport` 与 `opts.hatch` 互斥，同时给出时整个动作非法。
+
+规则实现：
+
+- **成本与台账**：嵌入变体合计 2AP（Dash/Reposition 自身 AP + Operate Hatch 1AP），`apply` 移到 `waypoint` 并切换 hatchway 状态后置 `pendingMove`；`payCost` 照常扣 2AP，`actionsUsed` 同时记移动动作与 `operate_hatch`，因此「同一动作每次激活限一次」及 `repeatExceptions` 均作用于两者；`to` 在嵌入变体中被忽略。反制中拒绝（2AP 超出反制 1AP 上限，且 `canExecute` 也显式返回 false）。
+- **第一段合法性**：起点满足原 Dash/Reposition 全部条件（不在敌方 control range 内、Heavy、与 Charge / Fall Back 互斥、order 等）；`waypoint` 距起点不超过本动作总移动额度（Dash 取 `min(生效 Move, dashCapIn)`，Reposition 取生效 Move）；`waypoint` 落点合法（不与任何基座重叠、不侵占已占用 teleport pad、不在敌方 control range 内）；且站在 `waypoint` 上满足 Operate Hatch 全部条件（`kind === "hatchway"`、access point 在自身 control range 内、自身不在敌方 control range 内、已打开的 hatchway 其 access point 不在敌方 control range 内）。
+- **剩余移动与 `finishMove`**：总移动额度在移动动作开始时锁定；`finishMove` 仅在 `pendingMove.actorId === actorId`、该干员是正常激活中的当前干员、非反制、Firefight 子阶段时合法；终点距 `waypoint` ≤ `allowanceIn - movedIn`（容差 `1e-9`，可为 0，即放弃剩余移动），并按当前状态重新检查落点合法（基座、pad 占用、敌方 control range）；成功后清除 `pendingMove`。总距离按「起点 → waypoint → 终点」分段累计，不是起点到终点的直线距离。
+- **流程与打断**：存在 `pendingMove` 时 `activationGate` 仅放行 `finish_move`，以及 on guard 窗口内该窗口允许的 `on_guard_interrupt` / `skip_guard`；其余动作（含 `end_activation`、Shoot、再次移动、花 CP）全部被拒且状态不变。第一段结算后按普通激活动作打开敌方 on guard 窗口；`finishMove` 完成后再调用 `openGuardWindowAfterAction`（放弃窗口不消耗限次，沿用 §10.3 口径）。打断中受伤不改写已锁定的 `allowanceIn` / `movedIn`；打断使执行者失能则 `advanceTurn` 清除 `pendingMove` 并交接。`endActivation`、`counteract`、`setOrder`、`chooseInitiative` Ready step、`enterTurningPoint` / `endTurningPoint` / `advanceTurn` 均防御性清空 `pendingMove`。
+- **口径与近似**：规则未定义移动途中路点的路径距离模型，沿用引擎现有的全图直线距离口径；一次嵌入对应「1 次 Dash/Reposition + 1 次 Operate Hatch + 用 `finishMove` 走完剩余移动」，不细分途中多次暂停（同一次激活也不能重复 Operate Hatch）。相关近似见 §12。
+
 ## 11. Universal Equipment（[UE] 7 页）
 
 - **1x Comms Device**：战前设在己方 territory；友方控制它时，其 SUPPORT 规则里对友方的距离要求 +3"；不能享用对方 Comms Device [UE] p.1
@@ -447,8 +461,9 @@
 | 完整 Legionaries 点数 | 本批 [LG] 未印点数，`.ros` 若需要点数需另找官方来源 |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
-| Close Quarters 已实现部分 | Guard / On Guard / point-blank（§10.3）；Hatchway/Breach point 开闭地形状态、Operate Hatch 单动作、Hatchway Fight、Condensed Environment（§10.4）；Breach 动作、减费条件与 APL 减益（§10.5）；Teleport pad 独占、control range 联动、传送/互换与限次（§10.6） |
-| Close Quarters 其余规则尚未建模 | Operate Hatch 嵌入 Dash/Reposition（使用剩余移动距离）、Wall 最短路径距离与斜向网格、Room 判定、Anointed「Unleash Daemon」对 Breach/Operate Hatch 的任务动作例外均未接入 |
+| Close Quarters 已实现部分 | Guard / On Guard / point-blank（§10.3）；Hatchway/Breach point 开闭地形状态、Operate Hatch 单动作与嵌入 Dash/Reposition、Hatchway Fight、Condensed Environment（§10.4、§10.7）；Breach 动作、减费条件与 APL 减益（§10.5）；Teleport pad 独占、control range 联动、传送/互换与限次（§10.6） |
+| Close Quarters 其余规则尚未建模 | Wall 最短路径距离与斜向网格、Room 判定、Anointed「Unleash Daemon」对 Breach/Operate Hatch 的任务动作例外均未接入 |
+| Operate Hatch 嵌入移动口径 | 规则允许在 Dash/Reposition 中执行并继续用剩余移动距离；当前实现：合计 2AP、`pendingMove` 锁定总移动额度、沿全图直线按「起点→waypoint→终点」累计（无墙路径/斜向网格）、`finish_move` 0AP 且不在 `actionsUsed` 中、反制中拒绝（§10.7） |
 | Teleport pad 尚未接入的系统 | 免费 PDF 只给行为、未给 pad 精确尺寸/形状，采用圆形 `{position, radiusIn}` 与「基座圆心 on pad / 基座圆与 pad 圆相交或相切」口径（§10.6）；Exposed + Insignificant + Vantage 标签未接入 visibility/cover/vantage；「在 pad 上时不能触碰 killzone floor」无地面/区域划分可建模；equipment terrain 距 pad 2" 的限制仅存 `teleportPad.clearanceIn` 参数，待装备布置系统接入；传送落点圆心与「敌方换位由控制方决定」均为确定性引擎口径 |
 | Breach 相关装备与例外尚未建模 | Breaching Charge（[UE] p.3, p.6：每场一次，友方做 Breach 少花 1AP 最低 1AP，如同有 'breach marker'）未接入装备系统；Breach 减费只读数据卡 `keywords` 与武器自带规则 |
 | Breach 效果与减益口径 | 目标筛选含友方、按 `id` 升序各掷 1D6；APL 减益与 Stun 叠加、多次 Breach 相加；细节见 §10.5（免费 PDF 未给出更细的顺序或叠加说明） |

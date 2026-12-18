@@ -50,6 +50,7 @@ export type ActionKind =
   | "hatchway_fight" // Close Quarters 通用动作，1AP，视为 Fight（[TW] p.7）
   | "breach" // Close Quarters 任务动作，2AP，可减至 1AP（[TW] p.4）
   | "unique"
+  | "finish_move" // 嵌入 Operate Hatch 的 Dash/Reposition 剩余移动（0AP，不算新动作；[TW] p.3）
   | "on_guard_interrupt" // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
   | "skip_guard" // 放弃 on guard 打断窗口
   | "spend_cp"
@@ -287,6 +288,21 @@ export interface AccessPointFeature {
   sideWalls?: { a: Point; b: Point }[];
 }
 
+/**
+ * 进行中的 Dash/Reposition：该动作在途中执行了 Operate Hatch（[TW] p.3），
+ * 站在 waypoint 上、hatchway 已切换；还可用 `allowanceIn - movedIn` 的剩余距离。
+ * 期间只能先解决 on guard 窗口，再用 finish_move 走完/放弃剩余移动（[UL] p.9）。
+ */
+export interface PendingMoveState {
+  actorId: string;
+  /** 进行中的移动动作种类（Dash / Reposition）。 */
+  kind: "dash" | "reposition";
+  /** 移动动作开始时锁定的总移动额度（中途受伤不改剩余距离，[UL] p.6）。 */
+  allowanceIn: number;
+  /** 已消耗的移动距离（起点到 waypoint）。 */
+  movedIn: number;
+}
+
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
   edition: string;
@@ -309,6 +325,8 @@ export interface GameState {
   activeOperativeId: string | null;
   /** true = activeOperativeId 正在执行 counteract（expended 干员的一次免费 1AP 动作）。 */
   counteracting: boolean;
+  /** 非 null = 一次嵌入 Operate Hatch 的 Dash/Reposition 尚未用 finish_move 走完剩余移动。 */
+  pendingMove: PendingMoveState | null;
   /** 非 null 时：该阵营拥有 on guard 打断窗口（敌方刚做完一个动作，[TW] p.7）。 */
   guardWindow: TeamId | null;
   /** 当前敌方激活是否已经用过 on guard 打断（每次敌方激活限一次，[TW] p.7）。 */
@@ -367,6 +385,11 @@ export interface Action {
   readonly cost: ActionCost;
   /** 仅在 cost.cp 存在时必填：扣 CP 的理由，进 cpLedger 用。 */
   readonly cpReason?: CpReason;
+  /**
+   * 该动作同时包含/视为的其他动作种类（如移动动作中嵌入 Operate Hatch，[TW] p.3）。
+   * 引擎闸门会逐一检查「同一动作一次激活只能做一次」，payCost 会一并记入 actionsUsed。
+   */
+  readonly includesActions?: readonly ActionKind[];
   /**
    * 动态成本（可选）：按当前状态计算实际成本，优先于静态 cost。
    * 用于「符合条件则少花 AP」类规则（如 Breach 减费，[TW] p.4）；
