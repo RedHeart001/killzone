@@ -345,15 +345,19 @@ describe("Firefight phase：交替激活、TP 循环与终局", () => {
     expect(commit(s, deploy("a1", { x: 4, y: 2 }), ctx).ok).toBe(false);
   });
 
-  it("对方先耗尽时己方连续激活剩余干员", () => {
+  it("对方先耗尽且无可用反制干员时，己方连续激活剩余干员", () => {
     const base = makeDeployedState({ activeTeam: "alpha", activeOperativeId: null });
     const state = {
       ...base,
-      operatives: resetOps(base).map((o) => (o.team === "beta" ? { ...o, activationState: "expended" as const } : o)),
+      operatives: resetOps(base).map((o) =>
+        o.team === "beta"
+          ? { ...o, activationState: "expended" as const, counteractedThisTp: true }
+          : o,
+      ),
     };
     let s = mustRun(state, setOrder("a1", "engage"));
     s = mustRun(s, endActivation("a1"));
-    expect(s.activeTeam).toBe("alpha"); // beta 已无 ready
+    expect(s.activeTeam).toBe("alpha"); // beta 已无 ready 且无人可反制
     s = mustRun(s, setOrder("a2", "engage"));
     s = mustRun(s, endActivation("a2"));
     expect(s.phase).toBe("turning_point");

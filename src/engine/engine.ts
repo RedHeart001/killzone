@@ -2,7 +2,7 @@ import { baseGap, visibilityRatio } from "../geometry";
 import type { Obstacle } from "../geometry";
 import { stateHash } from "./canonical";
 import type { RuleParams } from "./params";
-import type { Action, ActionKind, Context, GameState, Operative, ReplayStep, TeamId } from "./types";
+import type { Action, ActionKind, Context, CpReason, GameState, Operative, ReplayStep, TeamId } from "./types";
 
 /**
  * 引擎核心：纯函数状态机（v4 §3.1）。
@@ -78,6 +78,98 @@ export function otherTeam(state: GameState, team: TeamId | null): TeamId | null 
 /** 某方是否还有 ready 的干员（用于交替激活与 TP 结束判定）。 */
 export function hasReadyOperative(state: GameState, team: TeamId): boolean {
   return state.operatives.some((o) => o.team === team && o.deployed && o.activationState === "ready");
+}
+
+/** 某方是否还有可执行 counteract 的干员（[LR] p.1；[LG] p.6 Astartes 无视 order）。 */
+export function hasEligibleCounteract(state: GameState, team: TeamId): boolean {
+  return state.operatives.some(
+    (o) =>
+      o.team === team &&
+      o.deployed &&
+      o.activationState === "expended" &&
+      !o.counteractedThisTp &&
+      (o.order === "engage" || o.counteractAnyOrder),
+  );
+}
+
+/**
+ * 当前是否处于 counteraction 窗口：火拼阶段轮到的一方没有任何 ready 干员，
+ * 而对方仍有 ready 干员（[LR] p.1「If all your operatives are expended but your
+ * opponent's aren't, when you would activate a ready friendly operative...」）。
+ */
+export function isCounteractWindow(state: GameState, team: TeamId): boolean {
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
+  if (state.counteracting || state.activeOperativeId !== null) return false;
+  if (state.activeTeam !== team) return false;
+  if (hasReadyOperative(state, team)) return false;
+  const other = otherTeam(state, team);
+  return other !== null && hasReadyOperative(state, other);
+}
+
+// ---------------------------------------------------------------------------
+// 回合流程助手（actions.ts 与 commit 共用，避免循环依赖）
+// ---------------------------------------------------------------------------
+
+export function emptyTeamRecord<T>(teams: TeamId[], value: () => T): Record<string, T> {
+  return Object.fromEntries(teams.map((t) => [t, value()]));
+}
+
+export function addCp(state: GameState, team: TeamId, delta: number, reason: CpReason): void {
+  state.cp = { ...state.cp, [team]: (state.cp[team] ?? 0) + delta };
+  state.cpLedger = [...state.cpLedger, { tp: state.tp, team, delta, reason }];
+}
+
+/** 进入某个 TP 的 Strategy phase（掷 initiative 步骤），重置本 TP 的策略记录。 */
+export function enterTurningPoint(state: GameState, tp: number): void {
+  state.phase = "turning_point";
+  state.tp = tp;
+  state.subPhase = "strategy";
+  state.strategyStep = "roll";
+  state.activeTeam = null;
+  state.activeOperativeId = null;
+  state.counteracting = false;
+  state.initiativeDecider = null;
+  state.gambitPassed = emptyTeamRecord(state.teams, () => false);
+  state.gambitsUsed = emptyTeamRecord(state.teams, () => []);
+}
+
+/**
+ * TP 结束：第 4 TP 结束进入 game_end，否则进入下一 TP 的 Strategy phase。
+ * NOTE: 任务包 VP 结算待任务包数据（本地 PDF 只有地形规则）后接入；此处只做流程迁移。
+ */
+export function endTurningPoint(state: GameState, params: RuleParams): void {
+  if (state.tp >= params.turningPoints) {
+    state.phase = "game_end";
+    state.subPhase = null;
+    state.strategyStep = null;
+    state.activeTeam = null;
+    state.activeOperativeId = null;
+    state.counteracting = false;
+    state.initiativeDecider = null;
+    return;
+  }
+  enterTurningPoint(state, state.tp + 1);
+}
+
+/**
+ * 一次激活或反制结束后的回合交接：
+ * - 对方还有 ready → 轮到对方；
+ * - 对方无 ready、己方还有 ready：对方有可反制干员则进入 counteract 窗口，否则己方继续激活；
+ * - 双方都无 ready → 所有干员 expended，TP 结束（[LR] p.1）。
+ */
+export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam: TeamId): void {
+  state.counteracting = false;
+  state.activeOperativeId = null;
+  const other = otherTeam(state, lastActorTeam);
+  if (other !== null && hasReadyOperative(state, other)) {
+    state.activeTeam = other;
+    return;
+  }
+  if (hasReadyOperative(state, lastActorTeam)) {
+    state.activeTeam = other !== null && hasEligibleCounteract(state, other) ? other : lastActorTeam;
+    return;
+  }
+  endTurningPoint(state, params);
 }
 
 /** 同一动作一次激活只能做一次，除非规则给了例外。[LR] p.1；例外如 [LG] p.6 的 Astartes */
@@ -156,6 +248,30 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     if (action.actorId !== state.activeTeam) return `现在轮到 ${state.activeTeam} 行动`;
     return null;
   }
+  if (action.kind === "counteract") {
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "counteract 只在 Firefight 子阶段合法";
+    }
+    const op = findOperative(state, action.actorId);
+    if (!op) return `找不到干员 ${action.actorId}`;
+    if (!op.deployed) return `${op.id} 尚未部署`;
+    if (!isCounteractWindow(state, op.team)) return "当前不是该方的 counteract 窗口";
+    if (op.activationState !== "expended") return `${op.id} 尚未 expended，不能 counteract`;
+    if (op.counteractedThisTp) return `${op.id} 本 TP 已 counteract 过`;
+    if (op.order !== "engage" && !op.counteractAnyOrder) {
+      return `${op.id} 不是 Engage order，不能 counteract（[LR] p.1）`;
+    }
+    return null;
+  }
+  if (action.kind === "skip_counteract") {
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "skip_counteract 只在 Firefight 子阶段合法";
+    }
+    if (state.counteracting) {
+      return state.activeTeam === action.actorId ? null : `现在轮到 ${state.activeTeam} 反制`;
+    }
+    return isCounteractWindow(state, action.actorId) ? null : "当前不是该方的 counteract 窗口";
+  }
 
   // ---- 以下动作 actorId 都是干员 id ----
   const op = findOperative(state, action.actorId);
@@ -176,6 +292,7 @@ export function activationGate(state: GameState, action: Action, params: RulePar
 
   if (action.kind === "activate") {
     if (!op.deployed) return `${op.id} 尚未部署`;
+    if (state.counteracting) return "反制进行中，不能开始新的激活";
     if (op.team !== state.activeTeam) return `现在轮到 ${state.activeTeam} 激活`;
     if (op.activationState !== "ready") return `${op.id} 已 expended`;
     if (state.activeOperativeId !== null) return `当前已有激活中的干员 ${state.activeOperativeId}`;
@@ -183,6 +300,7 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     return null;
   }
   if (action.kind === "end_activation") {
+    if (state.counteracting) return `${op.id} 正在反制，做完 1AP 动作后会自动结束`;
     if (state.activeOperativeId !== op.id || !op.activationStarted) {
       return `${op.id} 不是当前激活中的干员`;
     }
@@ -191,6 +309,14 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (!isOperativeAction(action.kind)) return `未知或当前不可用的动作 ${action.kind}`;
 
   if (!op.deployed) return `${op.id} 尚未部署`;
+  if (state.counteracting) {
+    if (state.activeOperativeId !== op.id) return `${op.id} 不是当前反制中的干员`;
+    if (action.kind === "guard") return `${op.id} 反制时不能做 Guard（[UL] p.3）`;
+    if (action.cost.ap !== 1) {
+      return `${op.id} 反制只能做 1AP 动作（${action.kind} 需 ${action.cost.ap}AP，[UL] p.3）`;
+    }
+    return null;
+  }
   if (state.activeOperativeId !== op.id) return `${op.id} 不是当前激活中的干员`;
   if (!op.activationStarted) return `${op.id} 尚未开始激活（先选定 order）`;
   if (op.activationState !== "ready") return `${op.id} 已 expended`;
@@ -242,6 +368,14 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   }
 
   const next = payCost(result, action, state);
+  // 反制只做一次 1AP 动作：动作成功后自动结束反制并交接回合（不扣 AP、不记入激活动作台账）
+  if (state.counteracting && isOperativeAction(action.kind)) {
+    const op = findOperative(next, action.actorId);
+    if (op) {
+      op.counteractedThisTp = true;
+      advanceTurn(next, ctx.params, op.team);
+    }
+  }
   const rngDraws = next.rng.drawn - state.rng.drawn;
 
   const step: ReplayStep = {
@@ -265,8 +399,8 @@ function payCost(next: GameState, action: Action, before: GameState): GameState 
   const out = next;
   const actor = findOperative(out, action.actorId);
 
-  // 只有干员动作进入 AP/动作限次台账；流程动作、选 order、部署、结束激活、ploy 都不算
-  if (actor && isOperativeAction(action.kind)) {
+  // 只有正常激活中的干员动作进入 AP/动作限次台账；流程图动作、ploy、反制（免费）都不算
+  if (actor && isOperativeAction(action.kind) && !before.counteracting) {
     actor.aplSpent += action.cost.ap;
     actor.actionsUsed.add(action.kind);
   }

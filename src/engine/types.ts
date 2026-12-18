@@ -54,7 +54,9 @@ export type ActionKind =
   | "roll_initiative" // 每个 Strategy phase 掷骰决定谁有 initiative 决定权
   | "choose_initiative" // 决定权持有者指定 initiative 归属，并执行 CP 发放与 ready
   | "pass_gambit" // Strategic gambit 轮次里 pass
-  | "strategic_gambit"; // 使用一个 strategy ploy
+  | "strategic_gambit" // 使用一个 strategy ploy
+  | "counteract" // 对方无 ready 干员时，选一名 expended 且 Engage（或有例外）的友方开始反制
+  | "skip_counteract"; // 放弃本次 counteract 机会（或取消尚未做动作的反制）
 
 export type ObjectiveKind = "primary" | "secondary";
 
@@ -102,6 +104,8 @@ export interface Operative {
   statuses: Set<string>;
   /** Counteract 每人每 TP 只能一次（[LR] p.1）。 */
   counteractedThisTp: boolean;
+  /** 阵营规则可允许无视 order 进行 counteract（如 Legionaries Astartes，[LG] p.6）。 */
+  counteractAnyOrder: boolean;
 }
 
 export interface ObjectiveState {
@@ -177,8 +181,10 @@ export interface GameState {
   activeTeam: TeamId | null;
   /** 掷骰后等待决定 initiative 归属的一方；无待决为 null。 */
   initiativeDecider: TeamId | null;
-  /** 正在进行中的激活所属干员；火拼阶段同一时刻只能有一枚。 */
+  /** 正在进行中的激活/反制所属干员；火拼阶段同一时刻只能有一枚。 */
   activeOperativeId: string | null;
+  /** true = activeOperativeId 正在执行 counteract（expended 干员的一次免费 1AP 动作）。 */
+  counteracting: boolean;
   /** 策略阶段每个玩家最近一次选择是否为 pass（连续两次 pass 结束 strategy phase）。 */
   gambitPassed: Record<TeamId, boolean>;
   /** 本 TP 每个玩家已用过的 strategic gambit id（每个 STRATEGIC GAMBIT 每 TP 限一次）。 */

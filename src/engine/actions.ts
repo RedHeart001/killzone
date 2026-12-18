@@ -1,9 +1,12 @@
 import { circleFitsInZone, distance } from "../geometry";
 import {
+  addCp,
+  advanceTurn,
   cloneState,
+  emptyTeamRecord,
   enemiesInControlRange,
+  enterTurningPoint,
   findOperative,
-  hasReadyOperative,
   inControlRange,
   inCover,
   isVisible,
@@ -12,7 +15,7 @@ import {
 } from "./engine";
 import type { RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
-import type { Action, Context, CpReason, GameState, Operative, Point } from "./types";
+import type { Action, GameState, Operative, Point } from "./types";
 
 /**
  * 第 3 版的动作集合。AP 费用与约束全部来自 rules-notes.md，出处标在各函数上。
@@ -40,6 +43,11 @@ function placeable(state: GameState, op: Operative, to: Point): boolean {
   return !overlapsAt(state, op.id, to, op.baseRadius);
 }
 
+/** 反制时移动/重摆距离最多 2"（[LR] p.1；[UL] p.3）。 */
+function moveCap(state: GameState, params: RuleParams, allowanceIn: number): number {
+  return state.counteracting ? Math.min(allowanceIn, params.counteract.moveCapIn) : allowanceIn;
+}
+
 /** Reposition，1AP。[LR] p.1 */
 export function reposition(actorId: string, to: Point, params: RuleParams, id = `reposition:${actorId}`): Action {
   const ap = params.apCost.reposition;
@@ -51,8 +59,8 @@ export function reposition(actorId: string, to: Point, params: RuleParams, id = 
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
-      if (op.actionsUsed.has("charge") || op.actionsUsed.has("fall_back")) return false;
-      if (distance(op.position, to) > effectiveMoveIn(op, params)) return false;
+      if (!state.counteracting && (op.actionsUsed.has("charge") || op.actionsUsed.has("fall_back"))) return false;
+      if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
       if (!placeable(state, op, to)) return false;
       // 不能从敌方 control range 内开始，也不能停进去
       const here = enemiesInControlRange(state, op, params.controlRangeIn);
@@ -81,8 +89,13 @@ export function dash(actorId: string, to: Point, params: RuleParams, id = `dash:
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
-      if (op.actionsUsed.has("charge")) return false;
-      if (distance(op.position, to) > Math.min(effectiveMoveIn(op, params), params.dashCapIn)) return false;
+      if (!state.counteracting && op.actionsUsed.has("charge")) return false;
+      if (
+        distance(op.position, to) >
+        moveCap(state, params, Math.min(effectiveMoveIn(op, params), params.dashCapIn))
+      ) {
+        return false;
+      }
       if (!placeable(state, op, to)) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
       const moved = { ...op, position: to };
@@ -109,9 +122,9 @@ export function fallBack(actorId: string, to: Point, params: RuleParams, id = `f
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
-      if (op.actionsUsed.has("reposition") || op.actionsUsed.has("charge")) return false;
+      if (!state.counteracting && (op.actionsUsed.has("reposition") || op.actionsUsed.has("charge"))) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length === 0) return false;
-      if (distance(op.position, to) > effectiveMoveIn(op, params)) return false;
+      if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
       if (!placeable(state, op, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
@@ -137,9 +150,19 @@ export function charge(actorId: string, to: Point, params: RuleParams, id = `cha
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op || op.order === "conceal") return false;
-      if (op.actionsUsed.has("reposition") || op.actionsUsed.has("dash") || op.actionsUsed.has("fall_back")) return false;
+      if (
+        !state.counteracting &&
+        (op.actionsUsed.has("reposition") || op.actionsUsed.has("dash") || op.actionsUsed.has("fall_back"))
+      ) {
+        return false;
+      }
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
-      if (distance(op.position, to) > effectiveMoveIn(op, params) + params.chargeBonusIn) return false;
+      if (
+        distance(op.position, to) >
+        moveCap(state, params, effectiveMoveIn(op, params) + params.chargeBonusIn)
+      ) {
+        return false;
+      }
       if (!placeable(state, op, to)) return false;
       const moved = { ...op, position: to };
       // 必须停进至少一枚敌方的 control range 内
@@ -240,7 +263,10 @@ export function spendCp(
   };
 }
 
-/** 结束本次激活。[LR] p.1：干员变 expended；全部 expended 则 TP 结束。 */
+/**
+ * 结束本次激活。[LR] p.1：干员变 expended；全部 expended 则 TP 结束。
+ * 交替激活与 Counteract 窗口的交接由 advanceTurn 统一处理。
+ */
 export function endActivation(actorId: string, id = `endAct:${actorId}`): Action {
   return {
     id,
@@ -253,19 +279,43 @@ export function endActivation(actorId: string, id = `endAct:${actorId}`): Action
       const op = findOperative(next, actorId)!;
       op.activationState = "expended";
       op.activationStarted = false;
-      next.activeOperativeId = null;
+      advanceTurn(next, ctx.params, op.team);
+      return next;
+    },
+  };
+}
 
-      const actingTeam = op.team;
-      const other = otherTeam(next, actingTeam);
-      if (other && hasReadyOperative(next, other)) {
-        // 交替激活：轮到对方
-        next.activeTeam = other;
-      } else if (hasReadyOperative(next, actingTeam)) {
-        // 对方已无 ready，己方继续激活剩余（Counteract 尚未建模）
-        next.activeTeam = actingTeam;
-      } else {
-        endTurningPoint(next, ctx);
-      }
+/**
+ * 开始一次 counteract：选一名 expended 且符合 order 条件的友方干员，
+ * 免费做一次 1AP 动作（不含 Guard，最多移动 2"）。[LR] p.1；[UL] p.3
+ */
+export function counteract(actorId: string, id = `counteract:${actorId}`): Action {
+  return {
+    id,
+    kind: "counteract",
+    actorId,
+    cost: { ap: 0 },
+    canExecute: () => true,
+    apply(state) {
+      const next = cloneState(state);
+      next.activeOperativeId = actorId;
+      next.counteracting = true;
+      return next;
+    },
+  };
+}
+
+/** 放弃本次 counteract 窗口（或取消尚未做动作的反制）。 */
+export function skipCounteract(teamId: string, id = `skipCounteract:${teamId}`): Action {
+  return {
+    id,
+    kind: "skip_counteract",
+    actorId: teamId,
+    cost: { ap: 0 },
+    canExecute: (state) => state.activeTeam === teamId,
+    apply(state, ctx) {
+      const next = cloneState(state);
+      advanceTurn(next, ctx.params, teamId);
       return next;
     },
   };
@@ -328,7 +378,7 @@ export function deploy(actorId: string, to: Point, id = `deploy:${actorId}`): Ac
       const teamHasUndeployed = next.operatives.some((o) => o.team === moved.team && !o.deployed);
 
       if (!next.operatives.some((o) => !o.deployed)) {
-        enterFirstTurningPoint(next);
+        enterTurningPoint(next, 1);
         return next;
       }
       const other = otherTeam(next, moved.team);
@@ -344,15 +394,6 @@ export function deploy(actorId: string, to: Point, id = `deploy:${actorId}`): Ac
 // 流程动作：setup → deploy → (strategy → firefight) × TP → game_end
 // ---------------------------------------------------------------------------
 
-function addCp(state: GameState, team: string, delta: number, reason: CpReason): void {
-  state.cp = { ...state.cp, [team]: (state.cp[team] ?? 0) + delta };
-  state.cpLedger = [...state.cpLedger, { tp: state.tp, team, delta, reason }];
-}
-
-function emptyTeamRecord<T>(teams: string[], value: () => T): Record<string, T> {
-  return Object.fromEntries(teams.map((t) => [t, value()]));
-}
-
 /** 用 (seed, index) 掷骰：每方 1D6，平局重掷直到分出胜负。 */
 function rollOffForInitiative(state: GameState): string {
   const [a, b] = state.teams;
@@ -364,41 +405,6 @@ function rollOffForInitiative(state: GameState): string {
     if (da! > db!) return a;
     if (db! > da!) return b;
   }
-}
-
-function enterFirstTurningPoint(state: GameState): void {
-  state.phase = "turning_point";
-  state.tp = 1;
-  state.subPhase = "strategy";
-  state.strategyStep = "roll";
-  state.activeTeam = null;
-  state.activeOperativeId = null;
-  state.initiativeDecider = null;
-  state.gambitPassed = emptyTeamRecord(state.teams, () => false);
-  state.gambitsUsed = emptyTeamRecord(state.teams, () => []);
-}
-
-/** TP 结束：第 4 TP 结束进入 game_end，否则进入下一 TP 的 Strategy phase。
- *  NOTE: 任务包 VP 结算待任务包数据（本地 PDF 只有地形规则）后接入；此处只做流程迁移。 */
-function endTurningPoint(state: GameState, ctx: Context): void {
-  if (state.tp >= ctx.params.turningPoints) {
-    state.phase = "game_end";
-    state.subPhase = null;
-    state.strategyStep = null;
-    state.activeTeam = null;
-    state.activeOperativeId = null;
-    state.initiativeDecider = null;
-    return;
-  }
-  state.tp += 1;
-  state.phase = "turning_point";
-  state.subPhase = "strategy";
-  state.strategyStep = "roll";
-  state.activeTeam = null;
-  state.activeOperativeId = null;
-  state.initiativeDecider = null;
-  state.gambitPassed = emptyTeamRecord(state.teams, () => false);
-  state.gambitsUsed = emptyTeamRecord(state.teams, () => []);
 }
 
 /** setup → deploy：随机决定部署 initiative，由其在任务地图上选部署区（区数据已在 state.dropZones）。 */

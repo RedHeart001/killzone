@@ -64,6 +64,7 @@ function op(
     order: null,
     statuses: new Set<string>(),
     counteractedThisTp: false,
+    counteractAnyOrder: false,
     ...over,
   };
 }
@@ -81,6 +82,7 @@ export function makeState(over: Partial<GameState> = {}): GameState {
     activeTeam: "alpha",
     initiativeDecider: null,
     activeOperativeId: null,
+    counteracting: false,
     gambitPassed: { alpha: false, beta: false },
     gambitsUsed: { alpha: [], beta: [] },
     dropZones: { alpha: ALPHA_DROP, beta: BETA_DROP },
