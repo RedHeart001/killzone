@@ -43,6 +43,8 @@
 | 谁先部署 | 随机决定谁有 initiative，由其选棋盘一条边；对面即对方一侧 | [LR] p.1 |
 | 部署区 | 每方的 **drop zone 是距自己那条 killzone 边 3" 以内** | [LR] p.1「Each player's drop zone is within 3" of their killzone edge」 |
 | 部署顺序 | 有 initiative 者先，双方**轮流各放三分之一**（向上取整） | [LR] p.1 |
+| 无任务开放对战的部署区 | initiative 方在 4 条 killzone 边中选一条，对边归对方；各自部署区为距该边 3" 的带状区（`choose_drop_zone` 流程动作，仅 `open_play`，§13） | [LR] p.1 |
+| 任务对局的部署区 | 由任务包数据给定（`state.dropZones` 预置）；本地免费 PDF 无任务坐标，暂缺（§12） | [LR] p.1；§12 |
 | 落点约束 | 必须**完全位于** drop zone 内，且放置时给 **Conceal order** | [LR] p.1 |
 | 有没有独立的侦察阶段 | **没有**。第 3 版是「部署即 Conceal」，v4 §3.2 里的 scout 阶段应删 | [LR] p.1 |
 | 先后手怎么决定 | 每个 Strategy phase 双方各掷 1D6，点数高者决定谁有 initiative；平局则由**当前没有** initiative 的一方决定 | [LR] p.1 |
@@ -458,7 +460,11 @@
 | 完整核心规则书的地形/Visible/Cover 细则 | 免费件只有零散定义；现有引擎的 `cover.lightRatio/heavyRatio` 是工程近似阈值，待用真实地形校准 |
 | 基座直径 / baseRadius | 官方套件尺寸表未读，测试夹具用 1" 占位 |
 | Hivestorm 任务包 | 官方资源返回 **403**，未纳入 |
-| 完整 Legionaries 点数 | 本批 [LG] 未印点数，`.ros` 若需要点数需另找官方来源 |
+| 完整 Legionaries 点数与点数上限 | 本批 [LG] 未印点数，官方点数与点数上限需另找官方来源；军表模型只原样保留 `.ros` 声明的非负 `points`（可空），不推算点数、不校验点数上限（§13） |
+| `.rosz` 与 `.ros` 支持子集 | Stage 9 只支持未压缩 `.ros` XML、Legionaries 单 force 子集；`.rosz`（ZIP）直接报错；只识别干员 selection、数据卡装备选项与 Mark of Chaos，未知干员/装备/Mark、重复选项与畸形 XML 一律拒绝（不静默忽略），BattleScribe 其它元数据忽略；导出为本项目确定性规范 XML，往返保留编成与声明点数（§13） |
+| 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13） |
+| 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，但含 objectives 时当前也不改 VP；任务计分规则待官方任务包接入（§12、§13） |
+| Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
 | Close Quarters 已实现部分 | Guard / On Guard / point-blank（§10.3）；Hatchway/Breach point 开闭地形状态、Operate Hatch 单动作与嵌入 Dash/Reposition、Hatchway Fight、Condensed Environment（§10.4、§10.7）；Breach 动作、减费条件与 APL 减益（§10.5）；Teleport pad 独占、control range 联动、传送/互换与限次（§10.6） |
@@ -473,3 +479,34 @@
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
+
+## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
+
+依据：[LR] p.1「A game is normally played with a mission from a mission pack, but you can play without one to learn the basic mechanics of the game」以及部署区/部署顺序/TP 流程；[LG] p.1–4、p.14 的数据卡、Marks of Chaos 与军表编成列表；`.ros` / `.rosz` 为 BattleScribe 军表格式（v4 §8.2 只规定「XML 与建表层交叉校验」，未给本仓库离线数据）。因本地免费 [KA]/[TW] 只有地形规则、没有任务 objective / VP 计分 / 部署区坐标 / 任务地图（§12），本阶段按 [LR] p.1 实现**无任务开放对战**作为 M2 的首个可玩切片；任务模式仅保留 `mode: "mission"` 字段与 VP 结算钩子，不编造任何任务数据。
+
+### 13.1 数据卡与军表模型（`src/data/legionaries.ts`、`src/data/roster.ts`）
+
+- **数据卡**：`LEGIONARY_DATASHEETS` 收录 [LG] p.1–3 全部 10 种干员（ASPIRING CHAMPION、CHOSEN、ANOINTED、BALEFIRE ACOLYTE、BUTCHER、GUNNER、HEAVY GUNNER、ICON BEARER、SHRIVETALON、WARRIOR）。属性原样取自数据卡：全员 APL 3、MOVE 6"、SAVE 3+；Leader（ASPIRING CHAMPION / CHOSEN）WOUNDS 15，其余 14；关键词与专属能力名按卡面记录（`abilities` 只是标识，未接入引擎）。
+- **武器档案**：`LEGIONARY_WEAPONS` 共 28 条档案，逐条匹配 [LG] p.1–3 的 NAME / ATK / HIT / DMG / WR；多档案武器拆成单档案 `Weapon`（Plasma pistol → standard / supercharge；Plasma gun → standard / supercharge；Heavy bolter → focused / sweeping；Missile launcher → frag / krak；Reaper chaincannon → focused / sweeping）。`LEGIONARY_WEAPON_OPTIONS` 是编成列表里的装备选项（23 项），每项带入其全部档案；例如 `plasma_gun` 同时带入 standard 与 supercharge 两件武器。武器规则形状沿用 `WeaponRule`，未新增规则类型。
+- **军表编成校验**（`validateRoster` / `assertValidRoster`）：恰好 6 名干员 = 1 名 Leader（ASPIRING CHAMPION 或 CHOSEN）+ 5 名；除 WARRIOR 外每种角色最多 1 名（[LG] p.14）；每名干员必须选 1 个合法 Mark of Chaos（KHORNE / NURGLE / SLAANESH / TZEENTCH / UNDIVIDED），BALEFIRE ACOLYTE 不能选 KHORNE（[LG] p.4）；装备组合必须是该角色 `allowedLoadouts` 之一（忽略顺序、按数据卡顺序规范化，缺项/多项/重复均拒绝）；军表内干员 `id` 不得重复且非空；`team` 仅支持 `"legionaries"`。`points` 为 `number | null`：官方点数不在 [LG] 免费件中，模型只携带 `.ros` 声明的非负有限点数，**不做点数上限校验**，也不以点数为编成依据。
+- **转换到引擎**（`rosterToOperatives` / `rosterOperativeToEngine`）：属性映射为 `aplBase/moveIn/save/woundsMax/woundsCurrent`；武器全部档案克隆带入（互不共享对象）；Mark 追加到 `keywords`（`[...数据卡关键词, mark]`）；未部署干员初始 `deployed=false`、`position={-100,-100}`（棋盘外占位，不参与几何判定）、`order=null`、`activationState="ready"`；`repeatExceptions` 为空集、`counteractAnyOrder=false`——Legionaries 的 Astartes 与各 Mark 被动效果**本阶段不启用**（Astartes 的「每次激活至少一次 Shoot 必须用 bolt pistol / boltgun / tainted bolt pistol」限制尚未在引擎校验，避免先给出错误的重复/无视 order 能力；§12）。`baseRadiusIn` 默认 1" 占位（官方套件基座尺寸未读，§12）。
+
+### 13.2 `.ros` 导入导出口径（`src/data/ros.ts`）
+
+- **范围**：仅支持未压缩的 BattleScribe `.ros`（XML）与 Legionaries 单 force 子集；`.rosz`（ZIP 头 `PK`）以及含 NUL 的二进制内容直接抛 `RosImportError`（提示先解压），本阶段不实现 ZIP。XML 解析器为本项目无依赖实现：支持 XML 声明、注释、处理指令、DOCTYPE 跳过、CDATA、自闭合标签、单/双引号属性、命名实体与十进制/十六进制数字实体；拒绝未闭合/不匹配标签、重复属性、非法实体、根后多余内容、空文档等畸形 XML。
+- **识别口径**：根必须为 `<roster>`，必须恰好有 1 个 `<force>`，其 `<selections>` 下每个 `<selection>` 是一名干员。干员名按 [LG] 数据卡名映射，大小写、空白与标点不敏感，接受 `Legionary <名>` 或去掉 `Legionary` 前缀的 `<名>`（如 `Legionary Aspiring Champion` / `ASPIRING CHAMPION`）；每名干员的直接子 selection 必须是该角色的数据卡装备选项名（大小写/空白/连字符等不敏感，如 `Plasma pistol` / `plasma_pistol`）与恰好一个 Mark of Chaos（接受 `KHORNE`、`Mark of Chaos: KHORNE` 等，名称中只能出现 1 个 Mark 词与 `MARK/OF/CHAOS` 其余词）。未知干员、未知/不属于该角色的装备选项、未知 Mark、重复装备、多个 Mark、缺少 Mark、缺 `name` 属性、重复干员 `id` 一律拒绝（不静默丢弃）。干员 selection 缺省 `id` 时生成 `op-<序号>`（从 1 起并避让已有 id）；其余 BattleScribe 元数据（`entryId`、`categoryLinks`、`profiles`、`rules`、`costs` 以外的属性等）忽略。
+- **点数**：优先读取 roster 层 `<costs>` 中 `name` 为 `pts` / `pt` / `points`（不区分大小写）的 `<cost value>` 之和；roster 层无有效点数（含只有空 `<costs/>`）时回退读取 force 层 `<costs>`；均无则 `points=null`。出现同名点数但 `value` 缺失/非数字/负数时抛 `RosImportError`；其它 `cost` 名称忽略。导出 `points=null` 写空 `<costs/>`，否则写 `<cost name="pts" typeId="points" value="..."/>`。
+- **导出与往返**：`exportRos(roster)` 先调用 `assertValidRoster`，输出确定性 UTF-8 XML（2 空格缩进、`battleScribeVersion="2.03"`、`<roster> → <costs> → <forces> → <force> → <selections> → <selection type="model"> → 子 <selection>`），字符串做 XML 实体转义；loadout 按数据卡顺序写出，每个选项一个子 selection，Mark 写成 `Mark of Chaos: <MARK>`。`importRos(exportRos(r))` 保留干员顺序、军表名、编成（角色/装备规范化顺序/Mark）与声明点数（含实体转义名称往返）；导入结果最后再通过 `validateRoster`，编成不合法同样抛 `RosImportError`。
+
+### 13.3 无任务开放对战流程（`src/data/openPlay.ts`、`src/engine/dropZone.ts`、`types.ts`、`actions.ts`、`engine.ts`）
+
+- **开局**：`createOpenPlayGame({ seed, alpha, beta, params?, baseRadiusIn? })`。`seed` 必须为非空字符串（N2 可复现）；两张军表先通过校验，`alpha`/`beta` 转成引擎干员后**跨队 id 必须唯一**；`mode: "open_play"`；`phase: "setup"`、`tp: 0`、`initiative/activeTeam` 为 `null`、`dropZones: {}`、`objectives/terrain/accessPoints/teleportPads: []`、`vp: 0–0`、`cp` 为 `params.startCp`（默认 2）、`cpLedger: []`、`rng: { seed, drawn: 0 }`。每方 6 名干员全部未部署；`params` 默认 `KT3_PARAMS`。
+- **部署区几何**（`dropZone.ts`）：`BoardEdge = "top" | "bottom" | "left" | "right"`，`dropZonePolygon(edge, params)` 返回距该 killzone 边 `params.dropZoneDepthIn`（3"）以内的矩形带（30"×22" 棋盘：top=`y∈[0,3]`、bottom=`y∈[19,22]`、left=`x∈[0,3]`、right=`x∈[27,30]`）；`oppositeEdge` 取对边；`dropZoneDepthIn` 超过棋盘短边一半时抛 `RangeError`。
+- **选边流程动作**：`ActionKind` 增加 `choose_drop_zone`，`chooseDropZone(teamId, edge, params)`。`activationGate` 与 `canExecute` 要求：`mode === "open_play"`、`phase === "deploy"`、`actorId` 是本局部署 `initiative` 方、尚无任何已部署干员、`dropZones` 为空、`edge` 合法且存在对手；`apply` 给 `teamId` 写入所选边部署区、对手写入对边部署区，`activeTeam` 保持 `teamId`（部署仍由 initiative 方先手）。选边只能做一次；选边前任何 `deploy` 会因没有己方 `dropZones` 而失败。任务模式（`mode: "mission"`）禁止 `choose_drop_zone`，部署区仍由任务包预置在 `state.dropZones`。
+- **部署**：沿用既有 `deploy` 动作与参数：落点必须使基座圆**完全位于**己方部署区（`circleFitsInZone`，`deployEdgeBufferIn` 默认 0，允许相切）、不与任何基座重叠、不侵占 pad 等；部署成功即 `order="conceal"`、`deployed=true`；按全队人数 1/3 向上取整为批次（6 人队 = 2 人/批），从 initiative 方开始双方轮流；全部干员部署完毕自动 `enterTurningPoint(1)` 进入 TP1 Strategy 的 `roll`。第 3 版没有独立 scout 阶段（部署即 Conceal，§2）。
+- **TP 循环与 VP 结算**：现有 `roll_initiative → choose_initiative`（发 CP + Ready）→ `pass_gambit`/`strategic_gambit` → Firefight 交替激活/结束激活 → `advanceTurn → endTurningPoint` 不变。`GameState.mode: "open_play" | "mission"`；`endTurningPoint` 开头调用 `settleTurningPointVp(state)`：开放对战（或 `objectives` 为空）直接返回，不结算 VP，4 个 TP 结束进入 `game_end` 时 `vp` 保持 `{alpha:0,beta:0}`；任务模式含 objectives 时当前也只保留钩子、不改 VP（不臆造任务计分规则）。`choose_drop_zone` 与其它流程动作一样不耗 AP/CP、不记入干员 `actionsUsed`，由 `commit` 记录为 `ReplayStep`（`phase:"deploy"`、`actionKind:"choose_drop_zone"`、`rngDraws:0`）。
+- **测试覆盖**（`tests/legionaries.test.ts`、`tests/ros.test.ts`、`tests/openPlay.test.ts`）：数据卡 10 人/28 武器档案/编成选项与校验；`.ros` 规范化导出导入往返（编成、装备、Mark、点数、转义名）、容错导入、`.rosz`/畸形 XML/未知项/非法编成拒绝；开放对战开局拒绝非法输入、4 条边与对边、选边守卫、部署区包含/重叠/批次轮换、6+6 全部署入区、TP1 与 4 TP 全流程 VP 0–0、CP 账目与同种子逐步 hash 可复现。
+
+### 13.4 明确未实现（与 §12 对应）
+
+- `.rosz` ZIP、官方点数/点数上限、BattleScribe 完整数据卡集合与多 force/多队、任务包 objective/VP 计分/部署区坐标/任务地图、Legionaries 的 Marks of Chaos 被动、Astartes 重复 Shoot/Fight 与无视 order 反制、数据卡专属能力/动作、所有 ploys 与装备均未在本阶段接入；`baseRadius` 仍为 1" 占位；任务模式 VP 结算钩子为空实现。替换/补充时按 §12 更新本表与测试。

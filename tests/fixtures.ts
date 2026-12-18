@@ -118,6 +118,7 @@ function op(
 export function makeState(over: Partial<GameState> = {}): GameState {
   return {
     edition: KT3_PARAMS.edition,
+    mode: "mission",
     teams: ["alpha", "beta"],
     phase: "deploy",
     tp: 0,

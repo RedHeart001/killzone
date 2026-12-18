@@ -16,6 +16,12 @@ import {
   stateDiceRoller,
 } from "./combat";
 import {
+  dropZonePolygon,
+  isBoardEdge,
+  oppositeEdge,
+  type BoardEdge,
+} from "./dropZone";
+import {
   addCp,
   advanceTurn,
   applyAplPenalty,
@@ -1209,7 +1215,11 @@ function rollOffForInitiative(state: GameState): string {
   }
 }
 
-/** setup → deploy：随机决定部署 initiative，由其在任务地图上选部署区（区数据已在 state.dropZones）。 */
+/**
+ * setup → deploy：随机决定部署 initiative。
+ * - 任务模式：部署区已由任务包预置在 `state.dropZones`；
+ * - 无任务开放对战：`state.dropZones` 为空，须由 initiative 方用 `chooseDropZone` 选边生成（[LR] p.1）。
+ */
 export function startDeployment(id = "flow:startDeployment"): Action {
   return {
     id,
@@ -1227,6 +1237,44 @@ export function startDeployment(id = "flow:startDeployment"): Action {
       next.activeTeam = winner;
       next.activeOperativeId = null;
       next.initiativeDecider = null;
+      return next;
+    },
+  };
+}
+
+/**
+ * 无任务开放对战：部署 initiative 方选择自己那条 killzone 边，对边归对方；
+ * 每方部署区为距各自边 3" 以内的带状区（[LR] p.1）。
+ * 只在 open_play、deploy 阶段、尚未部署任何干员、尚未选边时合法。
+ */
+export function chooseDropZone(
+  teamId: string,
+  edge: BoardEdge,
+  params: RuleParams,
+  id = `flow:chooseDropZone:${teamId}`,
+): Action {
+  return {
+    id,
+    kind: "choose_drop_zone",
+    actorId: teamId,
+    cost: { ap: 0 },
+    canExecute(state) {
+      if (state.mode !== "open_play" || state.phase !== "deploy") return false;
+      if (state.initiative !== teamId) return false;
+      if (state.operatives.some((o) => o.deployed)) return false;
+      if (Object.keys(state.dropZones).length > 0) return false;
+      if (!isBoardEdge(edge)) return false;
+      return otherTeam(state, teamId) !== null;
+    },
+    apply(state, ctx) {
+      const next = cloneState(state);
+      const other = otherTeam(next, teamId);
+      if (other === null) throw new Error("开放对战需要两方阵营");
+      next.dropZones = {
+        [teamId]: dropZonePolygon(edge, ctx.params),
+        [other]: dropZonePolygon(oppositeEdge(edge), ctx.params),
+      };
+      next.activeTeam = teamId;
       return next;
     },
   };

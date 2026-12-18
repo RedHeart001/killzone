@@ -19,6 +19,14 @@ export interface Point {
  */
 export type Phase = "setup" | "deploy" | "turning_point" | "game_end";
 
+/**
+ * 对局模式：
+ * - mission：任务包对局（任务定义/VP 规则待官方任务包，§12）；
+ * - open_play：无任务开放对战（[LR] p.1 明确允许），没有 objectives、不结算任务 VP，
+ *   部署区由 initiative 方在 4 条 killzone 边中选一条（§13）。
+ */
+export type GameMode = "open_play" | "mission";
+
 /** TP 内的两个子阶段（[LR] p.1「Each turning point includes a Strategy and Firefight phase」）。 */
 export type TurningPointPhase = "strategy" | "firefight";
 
@@ -57,6 +65,7 @@ export type ActionKind =
   | "end_activation"
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
   | "start_deployment" // setup → deploy，随机决定部署 initiative
+  | "choose_drop_zone" // 无任务开放对战：由部署 initiative 方选 killzone 边（[LR] p.1）
   | "roll_initiative" // 每个 Strategy phase 掷骰决定谁有 initiative 决定权
   | "choose_initiative" // 决定权持有者指定 initiative 归属，并执行 CP 发放与 ready
   | "pass_gambit" // Strategic gambit 轮次里 pass
@@ -306,6 +315,8 @@ export interface PendingMoveState {
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
   edition: string;
+  /** 对局模式（开放对战 / 任务包）；决定部署区来源与 VP 结算（§13）。 */
+  mode: GameMode;
   /** 双方阵营 id（顺序只用于掷骰归属，不表示先后）。 */
   teams: TeamId[];
   phase: Phase;

@@ -1,0 +1,77 @@
+import { KT3_PARAMS, assertComplete, type RuleParams } from "../engine/params";
+import type { GameState } from "../engine/types";
+import { assertValidRoster, rosterToOperatives, type Roster } from "./roster";
+
+/**
+ * 无任务开放对战开局（[LR] p.1）：
+ * 「A game is normally played with a mission from a mission pack, but you can play
+ * without one to learn the basic mechanics of the game.」
+ *
+ * 由于本地免费 PDF（[KA]/[TW]）没有任务地图、objective 或 VP 计分规则（§13），
+ * 当前 M2 只能开无任务对局：
+ * - 双方各导入一张 Legionaries 军表，转成 6 + 6 名干员（未部署，棋盘外占位）；
+ * - `mode = "open_play"`，没有 objectives / terrain / 任务 VP；
+ * - 流程：setup → start_deployment 掷 initiative → 有 initiative 方 choose_drop_zone 选边
+ *   （对边归对方，部署区为距各自边 3" 的带状区）→ 双方轮流每批 1/3（向上取整）部署
+ *   → 自动进入 TP1 Strategy → … → TP4 结束进入 game_end（VP 结算见 settleTurningPointVp）。
+ * - KT3 没有独立 scout 阶段：部署即给 Conceal order（[LR] p.1）。
+ */
+export interface OpenPlaySetup {
+  seed: string;
+  alpha: Roster;
+  beta: Roster;
+  /** 默认 KT3_PARAMS。 */
+  params?: RuleParams;
+  /** 基座半径占位（英寸，默认 1；官方套件基座尺寸未读，§13）。 */
+  baseRadiusIn?: number;
+}
+
+export function createOpenPlayGame(setup: OpenPlaySetup): GameState {
+  const params = setup.params ?? KT3_PARAMS;
+  assertComplete(params);
+  if (typeof setup.seed !== "string" || setup.seed.trim() === "") {
+    throw new Error("开放对战需要非空随机种子（N2：同种子可复现）");
+  }
+  assertValidRoster(setup.alpha);
+  assertValidRoster(setup.beta);
+
+  const alphaOps = rosterToOperatives(setup.alpha, "alpha", { baseRadiusIn: setup.baseRadiusIn });
+  const betaOps = rosterToOperatives(setup.beta, "beta", { baseRadiusIn: setup.baseRadiusIn });
+  const seen = new Set<string>();
+  for (const op of [...alphaOps, ...betaOps]) {
+    if (seen.has(op.id)) throw new Error(`双方干员 id 重复：${op.id}（跨队 id 必须唯一）`);
+    seen.add(op.id);
+  }
+
+  return {
+    edition: params.edition,
+    mode: "open_play",
+    teams: ["alpha", "beta"],
+    phase: "setup",
+    tp: 0,
+    subPhase: null,
+    strategyStep: null,
+    initiative: null,
+    activeTeam: null,
+    initiativeDecider: null,
+    activeOperativeId: null,
+    counteracting: false,
+    pendingMove: null,
+    guardWindow: null,
+    guardInterruptUsed: false,
+    gambitPassed: { alpha: false, beta: false },
+    gambitsUsed: { alpha: [], beta: [] },
+    // 开放对战的部署区要等 start_deployment 掷出 initiative 后由 choose_drop_zone 选定（[LR] p.1）
+    dropZones: {},
+    operatives: [...alphaOps, ...betaOps],
+    casualties: [],
+    objectives: [],
+    terrain: [],
+    accessPoints: [],
+    teleportPads: [],
+    vp: { alpha: 0, beta: 0 },
+    cp: { alpha: params.startCp, beta: params.startCp },
+    cpLedger: [],
+    rng: { seed: setup.seed, drawn: 0 },
+  };
+}

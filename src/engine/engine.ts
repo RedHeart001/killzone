@@ -232,10 +232,23 @@ export function enterTurningPoint(state: GameState, tp: number): void {
 }
 
 /**
+ * TP 结束时的 VP 结算钩子。
+ * - 无任务开放对战（mode === "open_play"）没有 objectives，也没有任务计分规则：
+ *   不结算任何 VP（保持 0–0；[LR] p.1 只允许无任务开局，未给任务 VP 规则）；
+ * - 任务包 objective 控制与 VP 计分规则不在本地免费 PDF 中（§12），
+ *   这里预留钩子但不臆造规则；待官方任务包数据接入。
+ */
+export function settleTurningPointVp(state: GameState): void {
+  if (state.mode === "open_play" || state.objectives.length === 0) return;
+  // 任务模式 VP 结算待任务包规则接入（§12 / §13）。
+}
+
+/**
  * TP 结束：第 4 TP 结束进入 game_end，否则进入下一 TP 的 Strategy phase。
- * NOTE: 任务包 VP 结算待任务包数据（本地 PDF 只有地形规则）后接入；此处只做流程迁移。
+ * VP 结算走 settleTurningPointVp 钩子；开放对战恒为 0–0。
  */
 export function endTurningPoint(state: GameState, params: RuleParams): void {
+  settleTurningPointVp(state);
   if (state.tp >= params.turningPoints) {
     state.phase = "game_end";
     state.subPhase = null;
@@ -402,6 +415,18 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   // ---- 流程动作（不属于某枚干员） ----
   if (action.kind === "start_deployment") {
     return state.phase === "setup" ? null : "start_deployment 只在 setup 阶段合法";
+  }
+  if (action.kind === "choose_drop_zone") {
+    if (state.mode !== "open_play") {
+      return "choose_drop_zone 只在无任务开放对战合法（任务对局部署区由任务包给定）";
+    }
+    if (state.phase !== "deploy") return "choose_drop_zone 只在 deploy 阶段合法";
+    if (state.operatives.some((o) => o.deployed)) return "已有干员部署，不能再选部署区";
+    if (Object.keys(state.dropZones).length > 0) return "部署区已经选定";
+    if (action.actorId !== state.initiative) {
+      return `只有部署 initiative 方（${state.initiative ?? "无"}）可以选择部署区`;
+    }
+    return null;
   }
   if (action.kind === "roll_initiative") {
     if (state.phase !== "turning_point" || state.subPhase !== "strategy") {
