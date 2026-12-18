@@ -1,5 +1,6 @@
 import { baseGap, visibilityRatio } from "../geometry";
 import type { Obstacle } from "../geometry";
+import { accessPointWalls } from "./access";
 import { stateHash } from "./canonical";
 import type { RuleParams } from "./params";
 import type { Action, ActionKind, Context, CpReason, GameState, Operative, ReplayStep, TeamId } from "./types";
@@ -82,6 +83,13 @@ export function blockingWalls(state: GameState): Obstacle[] {
     if (t.kind !== "blocking") continue;
     for (let i = 0; i < t.outline.length; i++) {
       segs.push({ kind: "wall", a: t.outline[i]!, b: t.outline[(i + 1) % t.outline.length]! });
+    }
+  }
+  // 关闭的 hatchway/breach point 是 Heavy + Wall（[TW] p.3–4）：access point 线段阻挡视线；
+  // 打开后 access point 为 Accessible + Insignificant + Exposed，只有两侧墙仍是 Wall。
+  for (const ap of state.accessPoints) {
+    for (const seg of accessPointWalls(ap)) {
+      segs.push({ kind: "wall", a: seg.a, b: seg.b });
     }
   }
   return segs;
@@ -274,6 +282,12 @@ export function inCover(state: GameState, from: Operative, target: Operative, pa
     .flatMap((t) =>
       t.outline.map((p, i) => ({ kind: "wall" as const, a: p, b: t.outline[(i + 1) % t.outline.length]! })),
     );
+  // 关闭的 access point 是 Heavy + Wall；打开时仅两侧墙参与 cover（Exposed，[TW] p.3–4）
+  for (const ap of state.accessPoints) {
+    for (const seg of accessPointWalls(ap)) {
+      walls.push({ kind: "wall", a: seg.a, b: seg.b });
+    }
+  }
   return visibilityRatio(from.position, { position: target.position, baseRadius: target.baseRadius }, walls) < 1;
 }
 
@@ -289,6 +303,8 @@ const OPERATIVE_ACTIONS: readonly ActionKind[] = [
   "shoot",
   "fight",
   "guard",
+  "operate_hatch",
+  "hatchway_fight",
   "unique",
 ];
 
@@ -433,6 +449,9 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (action.kind === "guard" && !canRepeat(op, "shoot")) {
     return `${op.id} 本次激活已做过 Shoot（Guard 视为 Shoot 动作，[TW] p.7）`;
   }
+  if (action.kind === "hatchway_fight" && !canRepeat(op, "fight")) {
+    return `${op.id} 本次激活已做过 Fight（Hatchway Fight 视为 Fight 动作，[TW] p.7）`;
+  }
   return null;
 }
 
@@ -520,8 +539,9 @@ function payCost(next: GameState, action: Action, before: GameState): GameState 
   if (actor && isOperativeAction(action.kind) && !before.counteracting) {
     actor.aplSpent += action.cost.ap;
     actor.actionsUsed.add(action.kind);
-    // Guard 视为 Shoot 动作（[TW] p.7）：按 Shoot 计入「同一动作每次激活一次」
+    // Guard 视为 Shoot、Hatchway Fight 视为 Fight（[TW] p.7）：计入「同一动作每次激活一次」
     if (action.kind === "guard") actor.actionsUsed.add("shoot");
+    if (action.kind === "hatchway_fight") actor.actionsUsed.add("fight");
   }
 
   if (action.cost.cp && action.cost.cp > 0) {

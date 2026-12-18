@@ -46,6 +46,8 @@ export type ActionKind =
   | "shoot"
   | "fight"
   | "guard"
+  | "operate_hatch" // Close Quarters 通用动作，1AP（[TW] p.3）
+  | "hatchway_fight" // Close Quarters 通用动作，1AP，视为 Fight（[TW] p.7）
   | "unique"
   | "on_guard_interrupt" // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
   | "skip_guard" // 放弃 on guard 打断窗口
@@ -235,6 +237,24 @@ export interface TerrainFeature {
   outline: Point[];
 }
 
+export type AccessPointKind = "hatchway" | "breach";
+
+/**
+ * Hatchway / Breach point（[TW] p.3–4）。两者都有 access point 与 closed/open 状态；
+ * 区别是 hatchway 可由 Operate Hatch 开关，breach point 只能由 Breach 打开且不能关闭（Breach 动作待实现）。
+ * 关闭时 access point（+ hatch/breach wall）为 Heavy + Wall；打开后为 Accessible + Insignificant + Exposed。
+ */
+export interface AccessPointFeature {
+  id: string;
+  kind: AccessPointKind;
+  /** access point 线段（俯视，英寸坐标）；关门时该线段阻挡视线并作为 Heavy 掩体。 */
+  accessPoint: { a: Point; b: Point };
+  /** 战斗开始时均为 closed（[TW] p.3–4）。 */
+  status: "closed" | "open";
+  /** 门洞两侧的墙线：打开时规则要求用两侧墙判定 cover/obscured（Exposed，[TW] p.3–4）。 */
+  sideWalls?: { a: Point; b: Point }[];
+}
+
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
   edition: string;
@@ -272,6 +292,8 @@ export interface GameState {
   casualties: string[];
   objectives: ObjectiveState[];
   terrain: TerrainFeature[];
+  /** Hatchway / breach point；没有 Close Quarters 地形的对局为空数组。 */
+  accessPoints: AccessPointFeature[];
   vp: Record<TeamId, number>;
   cp: Record<TeamId, number>;
   cpLedger: CpEvent[];

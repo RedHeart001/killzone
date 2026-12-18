@@ -52,6 +52,26 @@ export function lethalThreshold(weapon: Weapon): number | null {
 }
 
 /**
+ * Condensed Environment（[TW] p.7）的触发条件：
+ * 带 Blast、Torrent 和/或 x" Devastating（必须有距离要求的 Devastating）。
+ * 注意不带距离的 Devastating（如 Meltagun 的 Devastating 4）不触发。
+ */
+export function hasCondensedTrigger(weapon: Weapon): boolean {
+  return (
+    hasRule(weapon, "blast") ||
+    hasRule(weapon, "torrent") ||
+    weapon.rules.some((r) => r.type === "devastating" && r.distanceIn !== undefined && r.distanceIn !== null)
+  );
+}
+
+/** 生效的 Lethal 阈值：合并武器自带 Lethal 与 Condensed Environment 赋予的 Lethal 5+（取最低）。 */
+export function effectiveLethalThreshold(weapon: Weapon, params: RuleParams): number | null {
+  const own = lethalThreshold(weapon);
+  if (!params.condensedEnvironment || !hasCondensedTrigger(weapon)) return own;
+  return own === null ? 5 : Math.min(own, 5);
+}
+
+/**
  * 生效的 Hit 值：Injured（剩余伤口 < 起始一半）时 Hit 变差 1（[LR] p.2）。
  * extraWorsen 留给阵营/ploy 修正。
  */

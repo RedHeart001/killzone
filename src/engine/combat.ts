@@ -6,8 +6,8 @@ import type { GameState, Operative, Weapon } from "./types";
 import {
   accurateRetainCount,
   effectiveHitStat,
+  effectiveLethalThreshold,
   hasRule,
-  lethalThreshold,
   rangeRuleOf,
   ruleSum,
   rulesOfType,
@@ -109,7 +109,7 @@ export function rollAttackDice(
   extraHitWorsen = 0,
 ): AttackDiceResult {
   const hit = effectiveHitStat(op, weapon, params, extraHitWorsen);
-  const lethal = lethalThreshold(weapon);
+  const lethal = effectiveLethalThreshold(weapon, params);
   const accurate = Math.min(weapon.atk, accurateRetainCount(weapon));
   const toRoll = Math.max(0, weapon.atk - accurate);
 

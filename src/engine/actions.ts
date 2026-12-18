@@ -1,5 +1,12 @@
 import { circleFitsInZone, distance } from "../geometry";
 import {
+  baseTouchesAccessPoint,
+  findAccessPoint,
+  isAccessPointInControlRange,
+  isOnOtherSideOfAccessPoint,
+  isWithinDistanceOfAccessPoint,
+} from "./access";
+import {
   isValidShootTarget,
   isValidTorrentSecondary,
   resolveFight,
@@ -22,7 +29,7 @@ import {
 } from "./engine";
 import type { RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
-import type { Action, GameState, Operative, Point, Weapon } from "./types";
+import type { Action, AccessPointFeature, GameState, Operative, Point, Weapon } from "./types";
 import {
   hasRule,
   heavyAllowsUse,
@@ -246,6 +253,67 @@ function chooseMeleeWeapon(
 }
 
 /**
+ * Fight 结算共用：记录武器使用次数并调用 resolveFight。
+ * recordAttackerWeaponUsed=false 用于 on guard 免费动作（不写入其 weaponsUsed / Heavy 台账）。
+ * 防守方不能 retaliate 时不掷骰，也不计 weaponUses（[TW] p.7，口径见 rules-notes §10.3）。
+ */
+function applyFightWeapons(
+  next: GameState,
+  attacker: Operative,
+  defender: Operative,
+  attackerWeapon: Weapon,
+  defenderWeapon: Weapon,
+  params: RuleParams,
+  recordAttackerWeaponUsed: boolean,
+): void {
+  if (recordAttackerWeaponUsed) attacker.weaponsUsed = [...attacker.weaponsUsed, attackerWeapon.id];
+  attacker.weaponUses = {
+    ...attacker.weaponUses,
+    [attackerWeapon.id]: (attacker.weaponUses[attackerWeapon.id] ?? 0) + 1,
+  };
+  if (!defender.cannotRetaliate) {
+    defender.weaponUses = {
+      ...defender.weaponUses,
+      [defenderWeapon.id]: (defender.weaponUses[defenderWeapon.id] ?? 0) + 1,
+    };
+  }
+  resolveFight(next, attacker.id, defender.id, attackerWeapon, defenderWeapon, params, stateDiceRoller(next), {
+    defenderCannotRetaliate: defender.cannotRetaliate,
+  });
+}
+
+/** 是否有敌方干员处于该 access point 的 control range 内（Operate Hatch 关门条件，[TW] p.3）。 */
+function enemyInAccessPointControlRange(
+  state: GameState,
+  team: string,
+  ap: AccessPointFeature,
+  params: RuleParams,
+): boolean {
+  return state.operatives.some(
+    (o) =>
+      o.team !== team &&
+      o.deployed &&
+      o.woundsCurrent > 0 &&
+      isAccessPointInControlRange(o, ap, params.controlRangeIn),
+  );
+}
+
+/** Hatchway Fight 选敌条件（[TW] p.7）：开放 access point、自身基座贴住、目标在另一侧 2" 内。 */
+function isValidHatchwayFightTarget(
+  state: GameState,
+  op: Operative,
+  ap: AccessPointFeature | undefined,
+  target: Operative,
+  params: RuleParams,
+): boolean {
+  if (!ap || ap.status !== "open") return false;
+  if (target.team === op.team || !target.deployed || target.woundsCurrent <= 0) return false;
+  if (!baseTouchesAccessPoint(op, ap)) return false;
+  if (!isWithinDistanceOfAccessPoint(target, ap, params.hatchwayFightRangeIn)) return false;
+  return isOnOtherSideOfAccessPoint(ap, op.position, target.position);
+}
+
+/**
  * Shoot，1AP。合法目标与结算见 [LR] p.2（6 步）：合法目标 + 目标 control range 内无友方；
  * 处于敌方 control range 内或 Conceal order 时不能 Shoot（Silent 武器除外，[LR] p.3）。
  * 结算（攻击骰、防御骰、覆盖/Seek/Silent/Piercing/Blast/Torrent/Hot 等）在 combat.ts。
@@ -341,23 +409,93 @@ export function fight(
       if (!attacker || !defender || !attackerWeapon || !defenderWeapon) {
         return { aborted: true, reason: "找不到可用的近战武器" };
       }
-      attacker.weaponsUsed = [...attacker.weaponsUsed, attackerWeapon.id];
-      attacker.weaponUses = {
-        ...attacker.weaponUses,
-        [attackerWeapon.id]: (attacker.weaponUses[attackerWeapon.id] ?? 0) + 1,
-      };
       // 防守方（反击方）也用掉了所选近战武器的一次 Limited 次数；但这次激活不属于它，
       // 所以不写入它的 weaponsUsed（Heavy 的「本次激活移动/用过」台账只记自己的激活/反制）。
-      // 不能 retaliate 的防守方不掷骰，也不算「使用了」这把武器（Limited 次数不扣）
-      if (!defender.cannotRetaliate) {
-        defender.weaponUses = {
-          ...defender.weaponUses,
-          [defenderWeapon.id]: (defender.weaponUses[defenderWeapon.id] ?? 0) + 1,
-        };
+      applyFightWeapons(next, attacker, defender, attackerWeapon, defenderWeapon, params, true);
+      return next;
+    },
+  };
+}
+
+/**
+ * OPERATE HATCH，1AP（[TW] p.3 Close Quarters）：打开或关闭 access point 在自身 control range 内的 hatchway。
+ * - 处于敌方 control range 内不能做；
+ * - 若 hatchway 已打开且其 access point 处于敌方 control range 内，不能关闭；
+ * - 只能操作 hatchway，不能操作 breach point（后者只能由 Breach 打开，[TW] p.4）。
+ * 「可在 Dash / Reposition 中执行并用剩余移动距离」的嵌合移动暂未建模（§12）。
+ */
+export function operateHatch(
+  actorId: string,
+  accessPointId: string,
+  params: RuleParams,
+  id = `operateHatch:${actorId}`,
+): Action {
+  const apCost = params.apCost.operateHatch;
+  return {
+    id,
+    kind: "operate_hatch",
+    actorId,
+    cost: { ap: apCost },
+    canExecute(state) {
+      const op = activeOp(state, actorId);
+      if (!op) return false;
+      const ap = findAccessPoint(state, accessPointId);
+      if (!ap || ap.kind !== "hatchway") return false;
+      if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
+      if (!isAccessPointInControlRange(op, ap, params.controlRangeIn)) return false;
+      if (ap.status === "open" && enemyInAccessPointControlRange(state, op.team, ap, params)) return false;
+      return true;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      const ap = findAccessPoint(next, accessPointId);
+      if (!ap) return { aborted: true, reason: "找不到 hatchway" };
+      ap.status = ap.status === "open" ? "closed" : "open";
+      return next;
+    },
+  };
+}
+
+/**
+ * HATCHWAY FIGHT，1AP（[TW] p.7 Close Quarters）：视为 Fight 动作。
+ * 选敌改为：选取自身基座正贴着的开放 hatchway/breach point 之 access point 另一侧 2" 内的一名敌方；
+ * 本动作期间视为互在 control range 内。处于敌方 control range 内或基座未贴着开放 access point 时不能做。
+ */
+export function hatchwayFight(
+  actorId: string,
+  accessPointId: string,
+  targetId: string,
+  params: RuleParams,
+  id = `hatchwayFight:${actorId}`,
+  opts: FightActionOptions = {},
+): Action {
+  const apCost = params.apCost.hatchwayFight;
+  return {
+    id,
+    kind: "hatchway_fight",
+    actorId,
+    cost: { ap: apCost },
+    canExecute(state) {
+      const op = activeOp(state, actorId);
+      if (!op) return false;
+      if (!op.deployed || op.woundsCurrent <= 0) return false;
+      if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
+      const ap = findAccessPoint(state, accessPointId);
+      const target = findOperative(state, targetId);
+      if (!target || !isValidHatchwayFightTarget(state, op, ap, target, params)) return false;
+      if (!chooseMeleeWeapon(op, opts.weaponId, state.counteracting)) return false;
+      return pickWeapon(target, "melee", opts.defenderWeaponId) !== null;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      const attacker = findOperative(next, actorId);
+      const defender = findOperative(next, targetId);
+      const attackerWeapon = attacker ? chooseMeleeWeapon(attacker, opts.weaponId, next.counteracting) : null;
+      const defenderWeapon = defender ? pickWeapon(defender, "melee", opts.defenderWeaponId) : null;
+      if (!attacker || !defender || !attackerWeapon || !defenderWeapon) {
+        return { aborted: true, reason: "找不到可用的近战武器" };
       }
-      resolveFight(next, actorId, targetId, attackerWeapon, defenderWeapon, params, stateDiceRoller(next), {
-        defenderCannotRetaliate: defender.cannotRetaliate,
-      });
+      applyFightWeapons(next, attacker, defender, attackerWeapon, defenderWeapon, params, true);
       return next;
     },
   };
@@ -418,8 +556,11 @@ export function skipGuard(teamId: string, id = `skipGuard:${teamId}`): Action {
 }
 
 export interface OnGuardInterruptOptions {
-  kind: "shoot" | "fight";
+  /** hatchway_fight = 视为 Fight 的 Hatchway Fight（On Guard 原文明确包含，[TW] p.7）。 */
+  kind: "shoot" | "fight" | "hatchway_fight";
   targetId: string;
+  /** Hatchway Fight 使用的开放 access point id（kind = hatchway_fight 时必填）。 */
+  accessPointId?: string;
   weaponId?: string;
   /** Torrent x 次要目标（Shoot 时）。 */
   secondaryTargetIds?: string[];
@@ -434,7 +575,7 @@ function isInEnemyControlRange(state: GameState, op: Operative, params: RulePara
 
 /**
  * On Guard 打断（[TW] p.7）：每个敌方激活限一次，敌方做完一个动作后，
- * 选一名 on guard 友方免费做一次 Shoot 或 Fight（含视为它们的动作；本阶段先支持 Shoot/Fight 本身）。
+ * 选一名 on guard 友方免费做一次 Shoot 或 Fight（含视为它们的动作：Hatchway Fight，[TW] p.7）。
  *
  * - 免费：不花 AP、不改该干员的 APL/actionsUsed 台账；但 Limited 次数照计；
  * - 该动作不属于其自己的激活/反制，故不受 Heavy 的移动/使用限制；
@@ -481,6 +622,13 @@ export function onGuardInterrupt(
         }
         return true;
       }
+      if (opts.kind === "hatchway_fight") {
+        const ap = opts.accessPointId !== undefined ? findAccessPoint(state, opts.accessPointId) : undefined;
+        if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
+        if (!isValidHatchwayFightTarget(state, op, ap, target, params)) return false;
+        if (!chooseMeleeWeapon(op, opts.weaponId, false, true)) return false;
+        return pickWeapon(target, "melee", opts.defenderWeaponId) !== null;
+      }
       // Fight：通常的 Fight 条件（目标在 control range 内）
       if (!inControlRange(state, op, target, params.controlRangeIn)) return false;
       if (!chooseMeleeWeapon(op, opts.weaponId, false, true)) return false;
@@ -508,22 +656,17 @@ export function onGuardInterrupt(
           hitWorsen: pointBlank ? 1 : 0,
         });
       } else {
+        if (opts.kind === "hatchway_fight") {
+          const ap = opts.accessPointId !== undefined ? findAccessPoint(next, opts.accessPointId) : undefined;
+          if (!ap || ap.status !== "open") return { aborted: true, reason: "找不到开放的 access point" };
+        }
         const attackerWeapon = chooseMeleeWeapon(op, opts.weaponId, false, true);
         const target = findOperative(next, opts.targetId);
         const defenderWeapon = target ? pickWeapon(target, "melee", opts.defenderWeaponId) : null;
         if (!target || !attackerWeapon || !defenderWeapon) {
           return { aborted: true, reason: "找不到可用的近战武器" };
         }
-        op.weaponUses = { ...op.weaponUses, [attackerWeapon.id]: (op.weaponUses[attackerWeapon.id] ?? 0) + 1 };
-        if (!target.cannotRetaliate) {
-          target.weaponUses = {
-            ...target.weaponUses,
-            [defenderWeapon.id]: (target.weaponUses[defenderWeapon.id] ?? 0) + 1,
-          };
-        }
-        resolveFight(next, guardOperativeId, opts.targetId, attackerWeapon, defenderWeapon, ctx.params, stateDiceRoller(next), {
-          defenderCannotRetaliate: target.cannotRetaliate,
-        });
+        applyFightWeapons(next, op, target, attackerWeapon, defenderWeapon, ctx.params, false);
       }
 
       // 被打断的敌方干员若在打断动作中失能，其激活立即结束并交接回合（[UL] p.3）

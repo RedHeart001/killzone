@@ -138,6 +138,7 @@ export function makeState(over: Partial<GameState> = {}): GameState {
     objectives: [objective("center", CENTER_ZONE)],
     casualties: [],
     terrain: [],
+    accessPoints: [],
     vp: { alpha: 0, beta: 0 },
     cp: { alpha: KT3_PARAMS.startCp, beta: KT3_PARAMS.startCp },
     cpLedger: [],

@@ -362,7 +362,21 @@
 - **打断效果**：选中的 on guard 干员立刻 `onGuard = false` 且 `cannotCounteractThisTp = true`（[UL] p.4）；其他 on guard 友方保留（其激活已被打断，不满足 on guard 结束条件）。打断动作若使被打断的敌方激活干员失能，按 [UL] p.3 由 `advanceTurn` 立即结束该激活并交接回合；若免费动作中 on guard 干员自己失能（Hot 自伤、被反击），被打断的敌方激活继续。打断后该敌方激活的后续动作不再开窗，但若敌方在 control range 内结束动作仍会使该阵营 on guard 干员失去 on guard（此时 `guardInterruptUsed` 已为 true）。
 - **Point-blank shot**：判定条件为「on guard 干员处于任一敌方 control range 内」。此时 Shoot 条件放宽：目标必须是自身 control range 内的敌方（不必满足普通合法目标、Range、Conceal/cover、目标 control range 内无友方等条件），但仍需可见/存活/已部署（control range 本身含可见）。命中修正 `hitWorsen = 1` 作用于本次 Shoot 的全部攻击序列与 Hot 的生效 Hit（与 Injured 叠加）。该次打断后 `cannotRetaliate = true`，持续到被打断敌方激活结束（`advanceTurn` / TP 边界清除）；期间它作为 Fight 防守方时**不掷攻击骰、不参与 Strike/Block、不计 `weaponUses`**（[TW] p.7 未给出更多细则，口径记入 §12）。
 - **与 Counteract 的交互**：仅做过 Guard 而未打断者仍可 counteract（[UL] p.8 FAQ）；`cannotCounteractThisTp` 者在 `hasEligibleCounteract` 与 `counteract` 闸门中被排除，下个 TP 开始重置。counteract 中可做 1AP 动作但不可 Guard；counteraction 中执行任何动作后 `onGuard = false`（FAQ：counteract 后不再 on guard）。counteraction 不是激活：其动作不打开 on guard 打断窗口。
-- **Condensed Environment**（[TW] p.7「带 Blast、Torrent 和/或 x" Devastating 的武器同时获得 Lethal 5+」）尚未接入：需要 Killzone/环境开关参数，与 Hatchway / Bunker 一起留到 Close Quarters 地形阶段（§12）。
+- **Condensed Environment**（[TW] p.7「带 Blast、Torrent 和/或 x" Devastating 的武器同时获得 Lethal 5+」）的 Stage 5 实现口径见 §10.4。
+
+### 10.4 Close Quarters · Hatchway / Hatchway Fight / Condensed Environment 实现口径（Stage 5，已实现）
+
+状态字段（`src/engine/types.ts`）：`AccessPointFeature { id, kind: "hatchway" | "breach", accessPoint: { a, b }, status: "closed" | "open", sideWalls? }` 与 `GameState.accessPoints`（非 Close Quarters 对局为空数组）。关闭时 access point 线段（连同 hatch/breach wall）与 `sideWalls` 都按 Wall 处理：进入 `blockingWalls`（阻挡可见）并进入 `inCover` 的墙列表；打开时 access point 不再计入，仅 `sideWalls` 参与 cover/遮挡（Exposed，[TW] p.3–4）。按 [TW] p.3–4「Hatchways / Breach points begin the battle closed」，地图/夹具建档时应初始化为 `closed`。
+
+几何口径（`src/engine/access.ts`；免费 PDF 未给出点/线精确量法，采用以下确定性口径）：
+- 「access point 在 control range 内」= 基座边缘到 access point 线段的最短距离 ≤ `controlRangeIn`（不另做「到地形的 visible」判定）；
+- 「基座贴着 access point」= 基座圆与 access point 线段相交或相切（容差 `1e-6`）；
+- 「距 access point x" 内」= 基座边缘到线段的最短距离 ≤ x；
+- 「另一侧」= 双方基座圆心严格位于 access point 所在直线的异侧（恰在线上不算任何一侧）。
+
+- **Operate Hatch**（`operateHatch`，1AP，`actionsUsed` 记 `operate_hatch`）：仅能操作 `kind === "hatchway"`；自身不在任何敌方 control range 内；access point 在自身 control range 内；若已打开且 access point 在任一敌方 control range 内则不能关闭（[TW] p.3）；成功后切换 `closed`/`open`，确定、不掷骰。反制中允许做（1AP，不记 AP/动作台账、清除 `onGuard` 并结束反制）；正常激活后照常打开敌方 on guard 窗口。**未实现**：在 Dash/Reposition 动作中执行并用剩余移动距离（§12）。
+- **Hatchway Fight**（`hatchwayFight`，1AP，视为 Fight，[TW] p.7）：`kind: "hatchway_fight"`；不限制 order（Conceal 可用）；自身不在任何敌方 control range 内；自身基座须贴着某个 `status === "open"` 的 hatchway 或 breach point 的 access point；目标须为存活已部署敌方、基座距该 access point ≤ `hatchwayFightRangeIn`（2"）、且与自身位于 access point 直线异侧。成功后 `actionsUsed` 同时记 `hatchway_fight` 与 `fight`（与普通 Fight 共用「每次激活限一次」），`weaponsUsed` / `weaponUses` 与普通 Fight 相同；防守方 `cannotRetaliate` 时按 §10.3 不掷骰、不参与 Strike/Block、不计 `weaponUses`。「动作期间视为互在 control range 内」在引擎中无需额外站位改写（Fight 结算不依赖站位）。On Guard 免费动作支持 `kind: "hatchway_fight"`（需 `accessPointId`），约束同上；不扣 AP、不写 `actionsUsed` / `weaponsUsed`，Limited 次数照计，忽略 Heavy（§10.3）。
+- **Condensed Environment**（[TW] p.7）：`RuleParams.condensedEnvironment`，默认 `false`；预置 `KT3_TOMB_WORLD_PARAMS` 将其打开。触发条件为武器带 Blast、Torrent 或带距离要求的 Devastating（`devastating.distanceIn !== undefined`）之一；生效 Lethal 阈值取「武器自身 Lethal 阈值」与 5 的较小值，无自带 Lethal 时为 5；不带距离要求的 Devastating 不触发。`rollAttackDice` 统一通过 `effectiveLethalThreshold` 取阈值，因此 Shoot 与 Fight（含 On Guard 免费动作）的攻击骰都生效。
 
 ## 11. Universal Equipment（[UE] 7 页）
 
@@ -391,7 +405,9 @@
 | 完整 Legionaries 点数 | 本批 [LG] 未印点数，`.ros` 若需要点数需另找官方来源 |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
-| Close Quarters 其余规则尚未建模 | Operate Hatch（含 Dash/Reposition 中执行）、Hatchway Fight、Breach / Breach point、Teleport pad、Hatchway 地形开闭状态、Condensed Environment（Blast/Torrent/x" Devastating → Lethal 5+）、Wall 最短路径距离、Room 判定均未接入引擎；Guard / On Guard / point-blank 已实现（§10.3） |
+| Close Quarters 已实现部分 | Guard / On Guard / point-blank（§10.3）；Hatchway/Breach point 开闭地形状态、Operate Hatch 单动作、Hatchway Fight、Condensed Environment（§10.4） |
+| Close Quarters 其余规则尚未建模 | Operate Hatch 嵌入 Dash/Reposition（使用剩余移动距离）、Breach 动作（含 AP 减费、爆炸易伤、breach point 只能由 Breach 打开）、Teleport pad、Wall 最短路径距离与斜向网格、Room 判定、Anointed「Unleash Daemon」对 Breach/Operate Hatch 的任务动作例外均未接入 |
+| Access point 几何近似 | 「access point 在 control range 内」只按基座边缘到线段距离判定，未另判「到地形的 visible」；关闭的 hatchway/breach point 合并为单条 access point 墙段建模，未单独建模 hatch/breach wall 高度与 sideWalls 的必填地图数据（§10.4） |
 | Killzone: Armageddon 尚未建模 | Bunker / Garrisoning / Searchlight / Bunker Fight、Large/Small ruin 的 Barred / Accessible 等特殊地形规则未接入；仅记录于 §10.1 |
 | Point-blank 后「cannot retaliate」的引擎口径 | [TW] p.7 只写不能 retaliate；当前实现为：作为 Fight 防守方时不掷攻击骰、不参与 Strike/Block、不计 `weaponUses`（§10.3） |
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |

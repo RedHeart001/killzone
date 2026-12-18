@@ -48,7 +48,18 @@ export interface RuleParams {
     fight: number;
     /** Guard（Close Quarters 通用动作，1AP；[TW] p.7）。 */
     guard: number;
+    /** Operate Hatch（Close Quarters 通用动作，1AP；[TW] p.3）。 */
+    operateHatch: number;
+    /** Hatchway Fight（Close Quarters 通用动作，1AP，视为 Fight；[TW] p.7）。 */
+    hatchwayFight: number;
   };
+  /** Hatchway Fight 选敌距离：access point 另一侧 2" 内（[TW] p.7）。 */
+  hatchwayFightRangeIn: number;
+  /**
+   * Killzone: Tomb World / Close Quarters 的 Condensed Environment（[TW] p.7）：
+   * 带 Blast、Torrent 和/或 x" Devastating 的武器同时获得 Lethal 5+。普通对局为 false。
+   */
+  condensedEnvironment: boolean;
   /** Dash 的移动上限（与 Move 取小）。[LR] p.1「cannot move more than 3" or climb」 */
   dashCapIn: number;
   /** Charge 在 Move 之外多走的距离。[LR] p.1「can move an additional 2"」 */
@@ -84,7 +95,19 @@ export const KT3_PARAMS: RuleParams = {
   firstStrategyPhaseCp: 1,
   laterStrategyPhaseCp: { withInitiative: 1, withoutInitiative: 2 },
   ployCostCp: 1,
-  apCost: { reposition: 1, dash: 1, fallBack: 2, charge: 1, shoot: 1, fight: 1, guard: 1 },
+  apCost: {
+    reposition: 1,
+    dash: 1,
+    fallBack: 2,
+    charge: 1,
+    shoot: 1,
+    fight: 1,
+    guard: 1,
+    operateHatch: 1,
+    hatchwayFight: 1,
+  },
+  hatchwayFightRangeIn: 2,
+  condensedEnvironment: false,
   dashCapIn: 3,
   chargeBonusIn: 2,
   counteract: { apCap: 1, moveCapIn: 2 },
@@ -92,6 +115,9 @@ export const KT3_PARAMS: RuleParams = {
   injured: { movePenaltyIn: 2, hitPenalty: 1 },
   deployEdgeBufferIn: 0,
 };
+
+/** Killzone: Tomb World / Close Quarters 对局参数：仅打开 Condensed Environment（[TW] p.7）。 */
+export const KT3_TOMB_WORLD_PARAMS: RuleParams = { ...KT3_PARAMS, condensedEnvironment: true };
 
 /** 旧名字保留给测试夹具引用。 */
 export const TEST_PARAMS = KT3_PARAMS;
@@ -113,6 +139,8 @@ export function assertComplete(p: Partial<RuleParams> & { cover?: Partial<RulePa
     "laterStrategyPhaseCp",
     "ployCostCp",
     "apCost",
+    "hatchwayFightRangeIn",
+    "condensedEnvironment",
     "dashCapIn",
     "chargeBonusIn",
     "counteract",
