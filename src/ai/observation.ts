@@ -319,18 +319,70 @@ const FORBIDDEN_ENEMY_KEYS = [
   "teleportedThisActivation",
 ] as const;
 
+/** 观测任意层级都不得出现的随机性/骰子字段（`rngCommitment` 不在此列）。 */
+const FORBIDDEN_RANDOMNESS_KEYS = [
+  "seed",
+  "rng",
+  "rngSeed",
+  "rngState",
+  "drawn",
+  "rngDraws",
+  "dice",
+  "diceRolls",
+  "rolls",
+  "rollResults",
+] as const;
+
+function findForbiddenKey(value: unknown, forbidden: ReadonlySet<string>, path: string): string | null {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const found = findForbiddenKey(value[i], forbidden, `${path}[${i}]`);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (forbidden.has(key)) return `${path}.${key}`;
+      const found = findForbiddenKey(child, forbidden, `${path}.${key}`);
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
+
 /**
- * 运行时防泄漏断言（M5 还会复用）：敌方视图不得出现隐藏字段；
- * 观测不得带 `seed` / `rng` 键，也不得包含随机种子原文。
+ * 运行时防泄漏断言（M4 建立，M5 强化）：敌方视图不得出现 order/隐藏台账；
+ * 观测任意层级不得带 seed/rng/骰子字段，也不得包含随机种子原文。
  */
 export function assertObservationSafe(obs: Observation, state?: GameState): void {
+  if (obs === null || typeof obs !== "object") throw new Error("Observation 必须是对象");
   const raw = obs as unknown as Record<string, unknown>;
   if ("rng" in raw) throw new Error("Observation 不能包含 rng 状态");
   if ("seed" in raw) throw new Error("Observation 不能包含 seed 字段");
+  const randomnessPath = findForbiddenKey(
+    obs,
+    new Set<string>(FORBIDDEN_RANDOMNESS_KEYS),
+    "observation",
+  );
+  if (randomnessPath !== null) {
+    throw new Error(`Observation 泄漏了随机性/骰子字段 ${randomnessPath}`);
+  }
+  if (!Array.isArray(obs.enemyOperatives)) {
+    throw new Error("Observation.enemyOperatives 必须是数组");
+  }
   for (const enemy of obs.enemyOperatives) {
     const e = enemy as unknown as Record<string, unknown>;
     for (const key of FORBIDDEN_ENEMY_KEYS) {
       if (key in e) throw new Error(`敌方视图 ${enemy.id} 泄漏了隐藏字段 ${key}`);
+    }
+    const hiddenPath = findForbiddenKey(
+      enemy,
+      new Set<string>(FORBIDDEN_ENEMY_KEYS),
+      `enemyOperatives.${enemy.id}`,
+    );
+    if (hiddenPath !== null) {
+      throw new Error(`敌方视图 ${enemy.id} 泄漏了隐藏字段（${hiddenPath}）`);
     }
   }
   if (state && typeof state.rng.seed === "string" && state.rng.seed.length >= 4) {

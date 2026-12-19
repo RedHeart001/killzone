@@ -251,7 +251,7 @@ describe("M4 效用评分：分数项", () => {
     expect(score.damage).toBeLessThan(exp.toTarget); // 已扣除 Hot 自伤
   });
 
-  it("部署/策略阶段走确定性兜底：候选非空且全部通过引擎合法性过滤", () => {
+  it("部署/策略阶段走行为树（关闭后退回确定性兜底）；候选经过引擎合法性过滤", () => {
     const initial = createOpenPlayGame({
       seed: "m4-candidates",
       alpha: alphaRoster(),
@@ -259,7 +259,10 @@ describe("M4 效用评分：分数项", () => {
     });
     expect(legalAt(initial).map((a) => a.kind)).toEqual(["start_deployment"]);
     const result = runAiGame(setup("m4-candidates"));
-    expect(result.steps.some((s) => s.source === "fallback_policy")).toBe(true);
+    expect(result.steps.some((s) => s.source === "behavior_tree")).toBe(true);
     expect(result.steps.some((s) => s.source === "utility")).toBe(true);
+    const fallback = runAiGame(setup("m4-candidates"), { behaviorTree: false });
+    expect(fallback.steps.some((s) => s.source === "fallback_policy")).toBe(true);
+    expect(fallback.steps.some((s) => s.source === "utility")).toBe(true);
   });
 });

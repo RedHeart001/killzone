@@ -482,7 +482,7 @@
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
-| M4 AI 观测与效用评分口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；部署/策略/流程阶段走确定性兜底。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique`、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验信念分布，不读真实 order）；效用是期望值启发式近似（不是官方规则），行为树与 LLM 权重生成（M5）尚未实现 |
+| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique`、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验信念分布，不读真实 order；`updateOrderBelief` 历史更新未接入）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
 
@@ -586,14 +586,14 @@
 
 ## 16. M4 切片：AI 观测、候选枚举与效用评分（Stage 12，已实现）
 
-依据：v4 §4.5「不完全信息：AI 不能读完整状态」「由引擎枚举合法动作，AI 只能从候选里挑」与表 6-1 M4 行「AI 对 AI 自动跑 50 局：无非法动作、无死循环、有限步内结束；单步决策 < 500ms（N3）；关闭行为树与 LLM 仍能完整打完（N1）」。本阶段只实现 AI 决策层（观测裁剪、候选枚举、效用评分、决策驱动），不含行为树与 LLM 意图层（M5），也不改引擎规则判定。
+依据：v4 §4.5「不完全信息：AI 不能读完整状态」「由引擎枚举合法动作，AI 只能从候选里挑」与表 6-1 M4 行「AI 对 AI 自动跑 50 局：无非法动作、无死循环、有限步内结束；单步决策 < 500ms（N3）；关闭行为树与 LLM 仍能完整打完（N1）」。本阶段只实现 AI 决策层（观测裁剪、候选枚举、效用评分、决策驱动），不含行为树与 LLM 意图层（M5；已由 §17 补齐），也不改引擎规则判定。
 
 ### 16.1 观测边界（`src/ai/observation.ts`）
 
 - **`observe(state, perspective, legalActions, params)`** 返回 `Observation`，是 AI 评分层能看到的全部信息：
   - `myOperatives: OperativeView[]`：己方干员完整视图（位置、伤口、武器、order、AP 台账、`actionsUsed`/`weaponsUsed`/`weaponUses`、临时状态与惩罚等）；
   - `enemyOperatives: EnemyView[]`：只含公开信息（位置、基座、MOVE/SAVE/APL 基础属性、伤口、武器数据卡、`statuses`、`onGuard`、`activationState`、`deployed`、反制/反击标记），**刻意不含 `order`、`activationStarted`、`aplSpent`、`actionsUsed`、`weaponsUsed`、`weaponUses`、`repeatExceptions`、`aplPenalties`、`stunTurns` 等**；
-  - `enemyOrderBelief`：`{ engage, conceal }` 先验概率（普通敌方 0.5/0.5，`onGuard` 敌方 0.9/0.1），不读真实 order；M5 再接入历史更新；
+  - `enemyOrderBelief`：`{ engage, conceal }` 先验概率（普通敌方 0.5/0.5，`onGuard` 敌方 0.9/0.1），不读真实 order；历史更新（`updateOrderBelief`）尚未接入，M5 仍用该先验；
   - 公开规则/局面信息：阶段与子阶段字段、activeTeam/activeOperativeId、counteracting、guardWindow/guardInterruptUsed、pendingMove、objectives、vp、cp、cpLedger、casualties、dropZones、terrain、accessPoints、teleportPads、`params`、`legalActions`；
   - 随机性只给 **`rngCommitment = hashJson({ rngSeed })`**（不可逆承诺，不能反推骰点）；`Observation` 不含 `rng.seed` / `rng.drawn` / 任何骰点。`assertObservationSafe(obs, state?)` 运行时断言：顶层不得出现 `seed`/`rng` 键、敌方视图不得出现上述隐藏键、JSON 不得包含种子原文、必须有规则参数与 `rngCommitment`。
 - **与 §4 的口径关系**：§4 已记录桌面上 order 实体标记并未被规则要求隐藏；但 v4 §4.5 与表 6-1 M5 验收明确要求「Observation 不含敌方 order」，本阶段 AI 侧按保守观测实现（不读敌方 order），并在 §12 缺口表记录。若后续按桌面公开信息放开，只需调整观测层并同步更新测试/文档，不影响引擎状态。
@@ -611,7 +611,7 @@
 
 ### 16.3 效用评分（`src/ai/utility.ts`）
 
-- **`scoreAction(obs, action, weights?)`** 返回 `ScoreBreakdown`（`total` 为加权和，另含 `damage/kill/stun/objective/position/exposure/apl/cp/guard/counteraction/waste` 分项）；**`rankActions`** 按 `total` 降序 → 动作类型优先级（`KIND_PRIORITY`）→ `action.id` 升序排序（全确定性）。权重 `DEFAULT_WEIGHTS` 是工程取值（不是规则值），可由 `options.weights` / `options.weightsByTp` 覆盖（M5 LLM 权重注入入口）；`mergeWeights` 只接受有限数值。
+- **`scoreAction(obs, action, weights?)`** 返回 `ScoreBreakdown`（`total` 为加权和，另含 `damage/kill/stun/objective/position/exposure/apl/cp/guard/counteraction/waste` 分项）；**`rankActions`** 按 `total` 降序 → 动作类型优先级（`KIND_PRIORITY`）→ `action.id` 升序排序（全确定性）。权重 `DEFAULT_WEIGHTS` 是工程取值（不是规则值），可由 `options.weights` / `options.weightsByTp` 覆盖；Stage 13（§17）已接入 LLM 意图权重注入入口；`mergeWeights` 只接受有限数值。
 - **射击期望（`expectedShootDamage` / `attackExpectation` / `defenceExpectation`）**：
   - 攻击骰按单骰概率口径计入 Accurate（保留 min(x, Atk)；多次按 Accurate 2）、Lethal、Injured Hit 修正、Hot、Relentless/Ceaseless/Balanced（按失败骰概率比例近似重掷）、Rending（只转化掷出的 normal，不能转化 Accurate 骰）、Punishing、Severe；
   - 防御骰按 `combat.ts` 口径：3 枚基础（`params.defenceDiceCount`）− Piercing −（存在期望 critical 时）Piercing Crits；cover 且非 Saturate/Brutal 时固定保留 1 枚 normal；成功概率 ≥ SAVE 为 normal、6 为 critical；
@@ -632,14 +632,66 @@
 ### 16.4 决策驱动与验收对照（`src/ai/driver.ts`、`tests/m4.test.ts`）
 
 - **`runAiGame(setup, options?)`**：从 `createOpenPlayGame(setup)` 起步，循环「`enumerateCandidates` → `legalActions` → 决策 → `commit`」直到 `game_end`：
-  - `setup`/流程动作直接走确定性兜底；`deploy` 阶段选边固定按 initiative 方在 `teams` 中的序号选 `top`/`bottom`，部署落点按确定性评分（与友军间距 × 0.7 + 与敌军间距 × 0.15 − 距部署区中心惩罚）排序；`turning_point` 把 `legalActions` 交给 `observe` + `rankActions`；
+  - `setup`/流程动作在 Stage 13 起默认走行为树（§17）；关闭行为树时退回确定性兜底：`deploy` 阶段选边固定按 initiative 方在 `teams` 中的序号选 `top`/`bottom`，部署落点按确定性评分（与友军间距 × 0.7 + 与敌军间距 × 0.15 − 距部署区中心惩罚）排序；`turning_point` 的 Firefight 把 `legalActions` 交给 `observe` + `rankActions`；
   - 候选按序尝试 `commit`，全部失败时走 `fallbackAction` 并计入 `fallbacks`；单步失败/超步数上限（默认 5000）直接抛错，不静默卡死；
-  - 每步记录 `AiStepRecord`（`seq/tp/phase/subPhase/team/actionId/actionKind/source: "utility" | "fallback_policy" | "fallback"/decisionMs/totalScore/resultHash`），`ReplayLog` 每步 `commit` 写入带 `ActionSpec` 的 `ReplayStep`，可用 `replayGame` 整局重放；
-  - `options.behaviorTree` 为 M5 预留开关；M4 本来就没有行为树/LLM 层，关掉它仍走同一套效用评分 + 确定性兜底（N1）。
+  - 每步记录 `AiStepRecord`（`seq/tp/phase/subPhase/team/actionId/actionKind/source: "utility" | "behavior_tree" | "fallback_policy" | "fallback"/decisionMs/totalScore/resultHash`），`ReplayLog` 每步 `commit` 写入带 `ActionSpec` 的 `ReplayStep`，可用 `replayGame` 整局重放；
+  - `options.behaviorTree` 默认开启（§17 行为树）；设为 `false` 时退回本节的确定性兜底，仍走同一套效用评分，且可同时关闭 LLM（N1）。
 - **M4 验收对照（`tests/m4.test.ts`）**：
   - **50 局 AI 对 AI**：50 个种子全部到 `game_end`（`tp = 4`、`result != null`）、每局 `commits < 1500`、`fallbacks = 0`、每步带 `action` 载荷、所有决策 `maxDecisionMs < 500ms`（N3；本机实测最大决策数毫秒级，单局最多 217 步）；
   - **N1**：`behaviorTree: false` 仍完赛，且出现合法射击与伤亡；**N2**：同 seed 两次运行的动作序列与终局 `stateHash` 相同，且 `replayGame` 逐步重放得到同一终局状态与哈希；
   - **观测边界**：敌方视图不含 order/隐藏台账，`enemyOrderBelief` 只给先验，`Observation` 不含 seed/rng/骰点且 `rngCommitment` 不等于种子；改变 `rng.drawn` 不改变 `Observation`、候选与评分；`assertObservationSafe` 通过；
-  - **评分项**：合法射击评分高于 `end_activation`；敌方进入 control range 后 Shoot 被引擎禁用、Fight 合法且排序高于 `end_activation`；Hot 自伤期望与 Stun 计分符合预期；TP2 `choose_initiative` 让先手方（自己选对手拿 +2CP）评分高于自己拿先手（+1CP）；setup/deploy/策略流程有确定性兜底且 `source` 标记正确。
+  - **评分项**：合法射击评分高于 `end_activation`；敌方进入 control range 后 Shoot 被引擎禁用、Fight 合法且排序高于 `end_activation`；Hot 自伤期望与 Stun 计分符合预期；TP2 `choose_initiative` 让先手方（自己选对手拿 +2CP）评分高于自己拿先手（+1CP）；setup/deploy/策略流程默认 `source: "behavior_tree"`，关闭行为树后为 `"fallback_policy"`。
 - **开发探针（不入测试断言）**：200 局开放对战 `0 fallback / 0 error`，最大决策 < 5ms，单局最多 217 步，全部有伤亡（平均约 3.3 人/局），出现 `shoot`、`guard`、`on guard`、`counteract` 等动作。
-- **仍未实现**：行为树与 LLM 意图/权重生成（M5）、任务 objective 控制判定与 VP 计分（§12）、数据卡专属动作 `unique`、ploy 数据与 `spend_cp` 结算效果、Torrent 次要目标组合与传送目标 pad 决策（§12）。
+- **仍未实现**（截至 Stage 13，行为树与 LLM 意图层已由 §17 补齐）：任务 objective 控制判定与 VP 计分（§12）、数据卡专属动作 `unique`、ploy 数据与 `spend_cp` 结算效果、Torrent 次要目标组合与传送目标 pad 决策（§12）、`updateOrderBelief` 历史更新与前端 LLM 设置页/密钥存储。
+
+## 17. M5 切片：行为树与 LLM 战术意图层实现口径（Stage 13，已实现）
+
+依据：v4 §4.5 表 4-4（三层 AI：效用评分主力、行为树处理回合开场/部署与侦察/LLM 回退、LLM 每个 TP 开场一次输出意图+权重调整且只输出意图不改规则/状态）、§4.5「LLM 的唯一接触点」（输入仅 VP/CP/剩余 TP/双方可见位置/objective 分布；非法输出丢弃重试一次再退回默认；权重必须写入 `ReplayLog.llmWeights`，无 LLM 记空对象；LLM 掉线仍能打完 N1）、§5「LLM 接入」（可插拔提供商：协议/地址/密钥/模型；主模型失败走备选链，全失败继续推演）、§8.3（脱敏战况摘要，不含规则原文与美术）与表 6-1 M5 行（非法 JSON/超时/空串三种情况局面继续且日志有 `fallback` 标记；`Observation` 不含骰子与敌方 order：类型测试 + 运行时断言）、表 A-1 `llm_turn`（tp/intent/weights/fallback）。**本层是工程战术咨询，不存在官方 Kill Team LLM 规则**；权重域、意图长度与提示词 schema 都是工程校验，不引入规则取值。本阶段不改引擎规则判定。
+
+### 17.1 行为树（`src/ai/behaviorTree.ts`）
+
+- **`runBehaviorTree(obs)`** 是只读 `Observation` 的选择器，返回 `{ handled, branch, ranked }`；所有叶子只从 `obs.legalActions`（引擎过滤后的合法动作）里挑，自身不改状态、不碰 rng。根选择器按阶段优先级命中：
+  - `setup.start_deployment`：`setup` 阶段唯一合法动作 `start_deployment`；
+  - `deploy.choose_edge`：按 initiative 方在 `teams` 中的序号（alpha→`top`、beta→`bottom`）在合法 `choose_drop_zone` 中排序，不读取隐藏信息；
+  - `deploy.place`：部署落点按 `与已部署友军最小基座间距 × 0.7 + 与已部署敌军最小基座间距 × 0.15 − 距部署区中心距离 × 0.02` 排序；**只读取 `enemyOperatives` 中 `deployed === true` 的公开落点**，未部署棋子的位置不影响排序（信息不对称，测试覆盖）；
+  - `strategy.roll`：`roll_initiative`；
+  - `strategy.decide`：按公开 CP 发放规则（[LR] p.1；§6）选己方 CP 收益更高的 `chosenTeam`：TP1 双方同额（+1CP）时选自己（确定性平局处理），TP2+ 让出 initiative 得 `withoutInitiative`（2CP）高于自己拿 initiative 的 `withInitiative`（1CP）；
+  - `strategy.gambit`：无 ploy 数据时固定 `pass_gambit`；
+  - Firefight 不归行为树管（`handled: false`，`ranked: []`），交效用评分。
+- **「侦察」映射**：第 3 版没有独立 scout 阶段（§2「部署即 Conceal」）；v4 §4.5 的「部署与侦察阶段走行为树」按实际阶段映射为 `setup`、`deploy`（选边与落点）与 Strategy 流程（roll/decide/gambits），不编造 scout 动作。
+- **开关**：`AiGameOptions.behaviorTree` 默认 `true`；设为 `false` 时退回 §16 的确定性兜底策略（setup/deploy 确定性排序、strategy 交效用评分），仍能完赛（N1）。`AiStepRecord.source` 取 `"utility" | "behavior_tree" | "fallback_policy" | "fallback"`（`"fallback"` 仍是候选全部 commit 失败时的引擎动作兜底，与 LLM 的 `fallback` 标记分开计数）。
+
+### 17.2 可插拔 LLM 提供商与备选链（`src/ai/llm.ts`）
+
+- **`LlmProvider`**：`{ name, requestBudget?, complete(request) }`，`LlmPromptRequest = { system, user, signal, timeoutMs? }`。只依赖接口，调用方负责超时、校验与重试。
+- **协议适配**：
+  - `createOpenAiCompatibleProvider({ name?, baseUrl, apiKey, model, fetchImpl? })`：`POST {baseUrl}/chat/completions`，`Authorization: Bearer <apiKey>`，消息为 system + user，需兼容 `choices[0].message.content` 为字符串；
+  - `createAnthropicProvider({ name?, baseUrl, apiKey, model, maxTokens?, fetchImpl? })`：`POST {baseUrl}/messages`，`x-api-key` 与 `anthropic-version: 2023-06-01`，取第一个 `text` block；
+  - 两者可注入 `fetchImpl`（测试/离线 mock）；密钥只保存在调用方配置中，不写入 prompt、摘要、日志或回放。
+- **错误分类**：`LlmProviderError.kind` 区分 `auth`（401/403）、`model_not_found`（404）、`rate_limited`（429）、`timeout`（408/504/超时/abort）、`network`（5xx/网络）、`bad_response`（响应非 JSON 或缺 content）、`unknown`，对应 v4 §5 连通性诊断类别。
+- **备选链 `createFallbackChainProvider(providers)`**：按顺序尝试各提供商；每个提供商按 `request.timeoutMs` **单独计时**（局部 AbortController + 超时竞速，即使提供商忽略 signal 也会被摘除并继续备选）；主模型报错、超时或返回非字符串时尝试备选；父 `signal` 被中止（调用方总超时）时立即停止；全失败抛最后一个错误。`requestBudget` 为链内各提供商预算之和（普通提供商默认 1），意图层据此把外层总超时放宽为 `timeoutMs × requestBudget`，避免主模型卡死时把备选链一起中止。无 provider 时不发起任何调用（离线默认，N1）。
+
+### 17.3 脱敏战况摘要、提示与输出校验（`src/ai/intent.ts`）
+
+- **`buildTacticalSummary(obs)`** 只从 `Observation` 构造发给 LLM 的摘要：`phase:"turning_point"`、`tp`、`turnsRemaining = max(0, turningPoints - tp + 1)`、`perspective`、`teams`、`vp`、`cp`、双方「已部署且存活」干员 `{ id, position(保留两位小数), woundsCurrent, woundsMax }`、`objectives` 的中心点/`controller`/`controlledTps`。**不含**骰点、`seed`/`rng`、`rngCommitment`、敌方 order、隐藏台账、规则原文与美术；`assertTacticalSummarySafe` 递归拒绝 `order/seed/rng/drawn/dice/rolls/rollResults` 等键（测试以注入伪字段验证）。
+- **`buildIntentPrompt(summary)`**：system 只说明输出 JSON schema、允许的权重键（取自 `DEFAULT_WEIGHTS`）与范围，user 为摘要的 JSON 字符串；不包含规则文本。
+- **`parseIntentResponse(raw)`**：trim 后空串 → `empty`；非法 JSON → `invalid_json`；顶层必须对象、`intent` 为非空且 ≤500 字符、无控制字符的字符串；`weights` 必须为对象、只接受 `DEFAULT_WEIGHTS` 的自有键（`Object.hasOwn`，拒绝 `toString` 等原型链键）、每个值为 0..5 的有限数字；未知键/越界/非数字/缺字段 → `invalid_schema`。允许部分权重，未给出的键沿用默认权重。`LLM_WEIGHT_MIN/MAX`、`LLM_INTENT_MAX_LENGTH`、`DEFAULT_LLM_TIMEOUT_MS=4000`、`LLM_MAX_OUTPUT_ATTEMPTS=2` 均为工程参数（非规则值）。
+- **`requestTacticalIntent(provider, obs, { timeoutMs?, maxAttempts? })`**：
+  - 每次尝试输出格式错误（空串/非法 JSON/schema 不合法）丢弃并重试一次（默认最多 2 次）；超时与提供商错误不重试，直接回退（避免延迟翻倍；备选链内部仍会按 §17.2 尝试备选）；
+  - 超时用 `AbortController` + `setTimeout` 竞速并 abort signal；返回 `{ ok, intent, weights, fallback, reason?, error?, attempts }`；失败统一 `fallback: true`，`reason ∈ unavailable | provider_error | timeout | empty | invalid_json | invalid_schema`，不向调用方抛异常。
+  - 驱动层还会捕获意图层任何意外异常并降级为默认权重，绝不让 LLM 挂掉整局（N1）。
+- **Observation 防泄漏强化（`src/ai/observation.ts`）**：`assertObservationSafe(obs, state?)` 在 M4 基础上递归扫描任意层级：禁止随机性/骰子键（`seed/rng/rngSeed/rngState/drawn/rngDraws/dice/diceRolls/rolls/rollResults`，`rngCommitment` 除外）、敌方视图及其嵌套禁止隐藏键（`order/activationStarted/aplSpent/actionsUsed/weaponsUsed/weaponUses/repeatExceptions/aplPenalties/stunTurns/breachAtReducedCost/teleportedThisActivation`）、JSON 不得包含种子原文。`EnemyView`/`Observation` 类型本身不含这些字段，`tests/m5.test.ts` 用 `@ts-expect-error` 做类型测试并做运行时注入断言。
+
+### 17.4 驱动接入、回放落盘与验收对照（`src/ai/driver.ts`、`tests/m5.test.ts`）
+
+- **入口**：`runAiGame(setup, options?)` 保持同步离线入口，传入 `options.llm` 直接报错提示改用 `runAiGameAsync`；`runAiGameAsync(setup, options?)` 每步前检查 `phase === "turning_point" && subPhase === "strategy" && strategyStep === "roll"` 且该 TP 未处理，**每个 TP 开场至多调用一次 provider**；`llmPerspective` 可显式指定本局阵营，否则取 `perspectiveTeam(state)`（TP1 为 `teams[0]`，后续为上一 TP 的 initiative）；AI 对 AI 时同一份意图权重在该 TP 同时作用于双方效用评分（v4 表述为每 TP 开场调一次），`llmLog.team` 标明视角。
+- **意图日志（对应表 A-1 `llm_turn`）**：`LlmTurnLog { tp, team, intent, weights, fallback, reason?, error?, attempts, provider, elapsedMs }`；`weights` 是合并默认后的生效权重；失败时 `intent: null`、`weights` 为兜底权重、`fallback: true`；`result.llmFallbacks` 统计失败次数。`weights` 成功取 `mergeWeights(result.weights)`，失败取 `mergeWeights(options.weightsByTp?.[tp] ?? options.weights)`。
+- **权重落盘**：每个 TP 生效权重通过 `recordWeights` 写入 `ReplayLog.llmWeights[tp]`（数字 TP 键；**失败时也写入生效的默认权重**，保证同种子按记录重演可复现；无 provider 时保持 `{}`，符合 v4「无 LLM 时记空对象」）。成功或失败都只改权重，不改规则、不改状态；`ReplayLog` 形状未变，快照导出/导入保留 `llmWeights`（导入校验键为 TP 序号、值为有限数字）。
+- **延迟口径（N3）**：`prepareLlmIntent` 在 `takeStep` 的 `performance.now()` 计时之外 await，等待时间单独记入 `llmLog.elapsedMs`；`AiStepRecord.decisionMs`、`maxDecisionMs`、`totalDecisionMs` 不含 LLM 调用耗时。
+- **M5 验收对照（`tests/m5.test.ts`，20 项）**：
+  - **三种失败情形**：非法 JSON、超时、空串 provider 分别驱动完整对局，均到 `game_end`、引擎 `fallbacks = 0`、`llmLog` 4 条（TP1–4）均 `fallback: true`、`reason` 分别为 `invalid_json`/`timeout`/`empty`、`attempts` 分别为 2/1/2、`llmWeights[1..4]` 为默认权重、`auditState` 通过、`replayGame` 重放得到同一终局哈希；provider 调用次数分别为 8/4/8；
+  - **合法意图**：每 TP 恰调用一次，摘要 `tp` 与 `turnsRemaining` 依次为 1–4 与 4–1；`intent/weights` 写入 `llmLog` 与 `replay.llmWeights`；同 seed + 同确定性 provider 两次运行动作序列与终局哈希一致（N2）；快照导出导入保留 `llmWeights`；摘要仅含公开字段且不含 seed/order/dice/rngCommitment；
+  - **Observation 验收**：`@ts-expect-error` 类型测试（EnemyView 无 `order/activationStarted/aplSpent`，Observation 无 `seed/rng/rngDraws/dice/rolls`）+ 运行时注入敌方 order、嵌套骰子、顶层 seed/rng、种子原文均被 `assertObservationSafe` 拒绝；
+  - **行为树**：setup→选边→部署首选动作可 commit；未部署敌方位置变化不改变部署排序；策略 roll/decide/gambit 分支与 TP2 让先手换 +2CP；Firefight `handled: false`；关闭行为树仍完赛（N1）；慢 LLM 场景 `llmLog.elapsedMs` 记录等待而 `maxDecisionMs < 500ms`（N3）；
+  - **权重与提供商**：同动作换 `cp_conserve` 权重总分从 0.5 变为 0/10，评分不改状态；输出格式错误重试一次可成功；备选链主模型报错/超时由备选接管、全失败回退；OpenAI 兼容与 Anthropic 协议地址/请求头/模型/错误分类测试。
+- **未做/边界**：未接入 `updateOrderBelief` 历史更新（`enemyOrderBelief` 仍为先验）；未做前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5，工程接入面已由 provider 工厂与错误分类提供）；未做真实外部 LLM 联网测试（测试用可注入 mock/fetch）；开放对战无 objectives 所以 objective 权重不改变评分，任务 objective/VP 仍缺官方数据（§12）；行为树、LLM 意图与权重均不引入官方规则。
