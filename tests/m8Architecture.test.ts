@@ -147,12 +147,15 @@ describe("M8 架构：无定时任务 / 无自动写库 / SQLite 只在服务端
     for (const file of allSrc) {
       const specs = importSpecifiers(readFileSync(file, "utf8"));
       if (specs.some((s) => s === "node:sqlite" || s.startsWith("node:sqlite/"))) {
-        expect(rel(file), "node:sqlite 只允许出现在 src/server/knowledgeStore.ts").toBe(
-          "src/server/knowledgeStore.ts",
-        );
+        // M8 知识库存储 + M9 LLM 设置存储（同为服务端 SQLite 持久层）
+        expect(
+          ["src/server/knowledgeStore.ts", "src/server/llmStore.ts"],
+          "node:sqlite 只允许出现在 src/server/*Store.ts",
+        ).toContain(rel(file));
       }
     }
     expect(importSpecifiers(read("src/server/knowledgeStore.ts"))).toContain("node:sqlite");
+    expect(importSpecifiers(read("src/server/llmStore.ts"))).toContain("node:sqlite");
 
     // 客户端校验台组件只依赖 react，不直接碰服务端 / 数据库 / 引擎 / 知识层
     const consoleSpecs = importSpecifiers(read("src/app/knowledge/KnowledgeConsole.tsx"));
@@ -166,7 +169,7 @@ describe("M8 架构：无定时任务 / 无自动写库 / SQLite 只在服务端
 
     // API 路由：全部 nodejs 运行时 + 动态；不写 "use client"；只 import src/server 的辅助模块
     const routeFiles = apiFiles.filter((file) => file.endsWith("route.ts"));
-    expect(routeFiles).toHaveLength(5);
+    expect(routeFiles).toHaveLength(10); // M8 知识库 5 个 + M9 LLM 设置 5 个
     for (const file of routeFiles) {
       const fileRel = rel(file);
       const source = readFileSync(file, "utf8");
@@ -178,11 +181,35 @@ describe("M8 架构：无定时任务 / 无自动写库 / SQLite 只在服务端
         const resolved = posix.normalize(posix.join(posix.dirname(fileRel), spec));
         expect(resolved.startsWith("src/server/"), `${fileRel} 只能 import src/server：${spec}`).toBe(true);
       }
+      // 路由不直接接触密文/解密逻辑（密钥台账只在服务端 service/store 里），也不得用 NEXT_PUBLIC_
+      expect(stripComments(source), `${fileRel} 不得直接处理密文/解密`).not.toMatch(/ciphertext|decrypt/i);
+      expect(source.includes("NEXT_PUBLIC_")).toBe(false);
     }
     const acceptRouteSource = read("src/app/api/knowledge/candidates/[id]/accept/route.ts");
     expect(acceptRouteSource).toMatch(/service\.acceptCandidate\(decodeURIComponent\(id\)\)/);
     const detectRouteSource = read("src/app/api/knowledge/detect/route.ts");
     expect(detectRouteSource).toMatch(/service\.detect\(\{ probes \}\)/);
+
+    // M9 LLM 设置页：客户端组件只依赖 react，不碰服务端模块/密钥/数据库；接口只走 /api/llm
+    const llmClientSource = read("src/app/llm/LlmSettings.tsx");
+    expect(importSpecifiers(llmClientSource)).toEqual(["react"]);
+    expect(importSpecifiers(read("src/app/llm/page.tsx"))).toEqual(["./LlmSettings"]);
+    const llmClientClean = stripComments(llmClientSource);
+    expect(llmClientClean).not.toMatch(/node:sqlite|node:fs|DatabaseSync|node:crypto/);
+    expect(llmClientClean).not.toMatch(/ciphertext|createCipheriv/);
+    expect(llmClientClean).not.toMatch(/setInterval|setTimeout/);
+    expect(llmClientClean).toMatch(/\/api\/llm\/providers/);
+    for (const file of [llmClientSource, read("src/server/llmStore.ts"), read("src/server/llmService.ts")]) {
+      expect(file.includes("NEXT_PUBLIC_")).toBe(false);
+    }
+    // 服务端 LLM 模块不依赖 UI / React / Next
+    for (const relPath of ["src/server/llmService.ts", "src/server/llmHttp.ts", "src/server/llmStore.ts"]) {
+      const specs = importSpecifiers(read(relPath));
+      expect(
+        specs.filter((spec) => spec === "react" || spec.startsWith("next") || spec.startsWith("../ui") || spec.startsWith("../app")),
+        `${relPath} 服务端不得依赖 UI/Next/React`,
+      ).toEqual([]);
+    }
 
     // 知识层纯模块不碰服务端 / 文件系统；服务端不碰 UI/React
     for (const file of knowledgeFiles) {

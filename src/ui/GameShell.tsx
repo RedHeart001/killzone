@@ -120,6 +120,9 @@ export function GameShell() {
           <a className="btn btn-small" href="/knowledge" data-testid="knowledge-link">
             知识库校验台 →
           </a>
+          <a className="btn btn-small" href="/llm" data-testid="llm-link">
+            LLM 设置 →
+          </a>
           <form className="new-game-form" onSubmit={onNewGame}>
             <label htmlFor="seed-input">种子（同种子同动作序列可复现 · N2）</label>
             <div className="new-game-row">

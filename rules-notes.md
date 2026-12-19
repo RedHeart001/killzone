@@ -482,7 +482,7 @@
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
-| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分；Stage 24（§28）补 LLM 提供商配置/密钥台账（密文+尾号+指纹）/连通性测试按类别回传的**纯领域层**（设置页 UI 与存盘未做）。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
+| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分；Stage 24（§28）补 LLM 提供商配置/密钥台账/连通性测试领域层，Stage 25（§29）接上服务端 SQLite 台账、本地 AES-256-GCM 密钥加密、5 条 `/api/llm/*` 路由与 `/llm` 设置页 UI（AI 自动使用已存配置仍未接）。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
 | 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。Stage 17（§21）将 30×22″ 棋盘边界校验统一到引擎层 `src/engine/board.ts`（`pointOnBoard` / `circleFitsOnBoard`），移动/部署/传送与界面预览共用同一口径，旧回放冻结回归仍通过。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
@@ -979,7 +979,7 @@
 
 - 界面回放是「只读跳到第 N 步看摘要」，不把历史状态渲染回棋盘/不提供播放器式的对象动画；也不支持从该历史帧分叉重写对局（分支对局）。
 - 快照导出/导入只走界面内的文本框（无浏览器文件下载/上传对话框，也不自动写盘）；导入后是否带回放 `initial` 取决于能否用同种子重建开放对战初始状态（非默认军表/任务模式对局会退化终局口径）。
-- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、前端 LLM 设置页未做、`.rosz` 未支持）——与 §18.8/§12 一致。（任务包数据模型已在 Stage 20 完成，见 §24；`unique` 重建工厂已在 Stage 21 完成，见 §25；界面仍未接任务选择。）
+- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、`.rosz` 未支持）——与 §18.8/§12 一致。（任务包数据模型已在 Stage 20 完成，见 §24；`unique` 重建工厂已在 Stage 21 完成，见 §25；`.rosz` 已在 Stage 22 完成，见 §26；前端 LLM 设置页已在 Stage 25 完成，见 §29；界面仍未接任务选择。）
 
 ## 24. M9 打磨切片：任务包数据模型与合成任务包回归（Stage 20，已实现）
 
@@ -1094,7 +1094,7 @@
 - 信念更新是**工程启发式**，不是官方规则；规则书没有概率模型，权重（0.95 / 0.4 与夹取区间）是调参数，未经对局校准。
 - 只使用「Engage 专属动作」这一类公开线索；未使用「敌方本 TP 结束激活却没开枪」「与 objective 的相对位置」「曾进入掩体」等更细线索（v4 示意里提到 objective 附近未开枪，暂无任务数据可用）。
 - `updateOrderBelief` 不改变候选枚举与合法动作（引擎闸门不看信念）；也不写入 `ReplayLog`/`GameState`（纯派生数据，重放不需要）。
-- 前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5）与任务计分仍待后续 Stage。（LLM 提供商配置/密钥台账/连通性测试领域层已在 Stage 24 完成，见 §28。）
+- 前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5）与任务计分仍待后续 Stage。（LLM 提供商配置/密钥台账/连通性测试领域层已在 Stage 24 完成，见 §28；设置页 UI、服务端密钥存储与路由已在 Stage 25 完成，见 §29。）
 
 ## 28. M9 打磨切片：LLM 提供商配置、密钥台账与连通性测试领域层（Stage 24，已实现）
 
@@ -1131,11 +1131,69 @@
 
 ### 28.5 缺口与未做项（截至 Stage 24）
 
-- **未做设置页 UI**：`/settings` 页面、提供商卡片、表单与连通性测试按钮尚未实现（本阶段只有领域层）；
-- **未做持久化**：没有 SQLite 表（`llm_provider` / `llm_secret`）与 API 路由；`SecretCipher` 只有接口，没有内置实现（真实加密算法与密钥材料待服务端阶段确定）；
-- **未做任务指派落盘与 AI 接管**：`assignments` 只有视图结构与 `resolveFallbackOrder` 解析，未接 `runAiGameAsync` 的 provider 装配；
+- **未做设置页 UI**：`/settings` 页面、提供商卡片、表单与连通性测试按钮尚未实现（本阶段只有领域层）——**已于 Stage 25（§29）实现 `/llm` 设置页**；
+- **未做持久化**：没有 SQLite 表（`llm_provider` / `llm_secret`）与 API 路由；`SecretCipher` 只有接口，没有内置实现（真实加密算法与密钥材料待服务端阶段确定）——**已于 Stage 25 补齐**（`src/server/llmStore.ts` + `/api/llm/*` + AES-256-GCM `createLocalSecretCipher`）；
+- **未做任务指派落盘与 AI 接管**：`assignments` 只有视图结构与 `resolveFallbackOrder` 解析，未接 `runAiGameAsync` 的 provider 装配（指派落盘已在 Stage 25 完成，AI 装配仍未接）；
 - 连通性测试只做最小探测（发一句 ping 看 HTTP 是否成功/类别），不验证模型是否按意图 JSON 格式输出；
 - 设置页不存在的现状下，AI 仍走 `runAiGame`（无 LLM）或由测试注入 provider（§17 口径不变）。
+
+## 29. M9 打磨切片：LLM 设置页 UI、服务端密钥存储与连通性测试路由（Stage 25，已实现）
+
+依据：v4 §5「模型配置入口」（设置页上半提供商列表 / 下半任务指派表；密钥单独存表：密文、尾号、指纹；连通性测试按类别回传）与 §28 的领域层。本阶段把领域层接到 SQLite、HTTP 路由与界面，**不引入任何规则取值、不联网**（连通性测试只在用户点击时发出；测试全部注入 `fetchImpl` 打桩）。
+
+### 29.1 服务端存储（`src/server/llmStore.ts`，`node:sqlite`，仅服务端）
+
+- 与知识库共用 `<rootDir>/db/kz.db`（同 `KZ_DATA_DIR`），表名独立：`llm_provider`（id/name/protocol/base_url/model/timeout_ms/最后一次测试五列/updated_at）、`llm_secret`（**provider_id → ciphertext / tail / fingerprint / updated_at**）、`llm_assignment`（purpose → primary_id / fallback_ids）。
+- **`createLocalSecretCipher(rootDir)`**：AES-256-GCM 本地加密，主密钥取 `KZ_LLM_MASTER_KEY`（64 位十六进制）或首次生成 `<rootDir>/db/llm.key`（0600）；密文形如 `v1:<iv>:<tag>:<data>`，每次随机 IV（同明文密文不同，指纹用于判同一把）。明文只在服务端内存里短暂存在，**不入库、不出响应、不进日志**。
+- 读写接口：`listProviders / getProvider / upsertProvider / saveSecret / clearSecret / deleteProvider / saveLastTest / listAssignments / saveAssignment`。`LlmProviderConfig.keyTail` 不单独落库（读数时由 `llm_secret.tail` 派生，避免两处不一致）。
+
+### 29.2 服务编排（`src/server/llmService.ts`）
+
+- **`LlmSettingsService`**（可注入 `rootDir / now / cipher / fetchImpl`）：
+  - `getState()` 返回**脱敏**状态 `{ generatedAt, edition, providers: ProviderView[], assignments, notices }`——`ProviderView.secret` 只有 `tail` 与 `fingerprintShort`，**永不含密文与明文**；
+  - `saveProvider(input)`：校验配置（`validateLlmProviderConfig`）→ upsert → 若给了 `apiKey`：与库里指纹相同则**跳过重写**（v4 §5）并在 `notices` 里写明「跳过重写」，否则写新密文/尾号/指纹；未给 `apiKey` 保留原密钥；
+  - `clearSecret(id)` 只删密钥保留配置；`removeProvider(id)` 连配置带密钥一起删；
+  - `testProvider(id)`：用存储配置 + 解密出的密钥经 `src/ai/llm.ts` 的 provider 工厂（`fetchImpl` 可注入）发一次最小探测，按 `ConnectivityCategory` 归类并把 `{ category, ok, testedAt, elapsedMs, message }` 写回 `llm_provider`；**所有失败都落类别、不抛错**（无密钥 ⇒ `auth_failed` 并提示先填密钥；解密失败 ⇒ `unknown_error`）；找不到 id 才抛 `LlmSettingsError("NOT_FOUND")`；
+  - `saveAssignment(purpose, primaryId, fallbackIds)`：主模型与备选 id 必须都在提供商列表里，重复备选去重；
+  - `resolveProvider(id)`：**仅供服务端 AI 装配**，解密出明文构造 `LlmProvider`（未接入 `runAiGameAsync`，见 §29.5）。
+- **单例** `getDefaultLlmService()` / `resetDefaultLlmServiceForTests()`（与知识库同形：只在请求时创建，不在模块加载时写库）。
+- `src/server/llmHttp.ts`：`llmJsonOk / llmJsonError / readLlmJsonBody`（`NOT_FOUND→404`、`BAD_INPUT→400`、`CONFLICT→409`、`INTERNAL→500`）。
+
+### 29.3 API Route Handlers（`src/app/api/llm/`，全部 `runtime = "nodejs"` + `dynamic = "force-dynamic"`，只 import `src/server`）
+
+| 路由 | 方法 | 作用 |
+|---|---|---|
+| `/api/llm/providers` | GET | 读脱敏状态 |
+| `/api/llm/providers` | POST | 保存（新增/更新）提供商；`apiKey` 可缺省（保留原密钥） |
+| `/api/llm/providers/[id]` | DELETE | 移除提供商（含密钥） |
+| `/api/llm/providers/[id]/test` | POST | 跑连通性测试并按类别落库 |
+| `/api/llm/providers/[id]/secret` | POST | 清除该提供商密钥 |
+| `/api/llm/assignments` | POST | 保存任务指派（主模型 + 备选链） |
+
+协议取值由路由先行校验（`openai_compatible` / `anthropic`），非法即 400 `BAD_INPUT`。
+
+### 29.4 设置页 UI（`src/app/llm/LlmSettings.tsx` + `src/app/llm/page.tsx` + `globals.css`）
+
+- 客户端组件只 import `react`（静态断言），只通过 `/api/llm/*` 读写，**从不接触密文、明文密钥或数据库**；无定时器（`setInterval`/`setTimeout` 静态断言为空）。
+- 界面分三块：提供商卡片列表（名称、id、协议中文名、地址、模型、超时、`密钥尾号 + 指纹短码` 或「尚未登记密钥」、最后测试类别 chip + 时间 + 耗时 + 消息，以及**连通性测试 / 清除密钥 / 编辑 / 移除**按钮）、新增或修改表单（id/名称/协议/地址/模型/超时/API Key，Key 用 `type="password"` 且留空表示保留原密钥；编辑回填但不回填密钥）、任务指派表（用途 + 主模型 id + 备选链逗号分隔）。
+- 顶栏加「LLM 设置 →」入口（`GameShell.tsx` `data-testid="llm-link"`）。所有写操作都只在按钮点击时触发；服务端 400/404 显示错误横幅且台账不变。
+
+### 29.5 测试与验收对照（`tests/m9LlmSettings.test.ts` 8 项、`tests/m9LlmUi.test.tsx` 5 项、`tests/m8Architecture.test.ts` 追加断言）
+
+- 服务端：保存写入 SQLite + 本地加密密钥表，响应与落库字节都不含明文；同密钥跳过重写、换密钥换尾号/指纹、缺省保留原密钥、清密钥/移除提供商；非法配置 `BAD_INPUT`、缺 id `NOT_FOUND`；**重开服务后配置/密钥/指派仍在**；任务指派校验（未知主模型/备用 id、空 purpose、去重）。
+- 连通性：注入 `fetchImpl` 验 `200→ok`、`401→auth_failed`、`404→model_not_found`、`429→rate_limited`、`503→network_error`、fetch 抛错 `network_error`、永不响应 `timed_out`、无密钥 `auth_failed`、找不到 id 抛 `NOT_FOUND`；结果带 `testedAt/elapsedMs/message` 并写回台账；`resolveProvider` 能解密、清密钥后为 null。
+- 路由：GET/POST/`[id]`/`test`/`secret`/`assignments` 全流程与 400/404 状态码；POST 非法协议与非法 JSON 都是 400。
+- 界面（jsdom）：首屏只 GET 一次且 30ms 后无第二次请求；卡片渲染协议/地址/模型/超时/尾号/指纹短码且无 `sk-` 明文；点测试才 POST 并显示「密钥不对 + 耗时 + HTTP 401」；表单保存提交体含 `apiKey`，留空则不带该字段；400 显示错误横幅且卡片不变；指派保存后显示列表；空列表提示；编辑回填不回填密钥；移除发 DELETE。
+- 架构断言（`m8Architecture.test.ts` 扩展）：`node:sqlite` 允许清单加入 `src/server/llmStore.ts`；API 路由由 5 条扩为 **10 条**（知识库 5 + LLM 5），全部 nodejs+dynamic、只 import `src/server`、不直接处理 `ciphertext/decrypt`、零 `NEXT_PUBLIC_`；`LlmSettings.tsx` 只依赖 `react`、无 FS/加密/定时器、只走 `/api/llm/*`；服务端 LLM 模块不依赖 UI/Next/React。
+- 全量：`pnpm typecheck`、`pnpm test`（36 文件 435 项，其中 Stage 25 新增 13 项）、`pnpm build`（新增 `/llm` 页面与 5 条 `/api/llm/*` 路由）均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 29.6 缺口与未做项（截至 Stage 25）
+
+- **AI 尚未自动使用已存配置**：`resolveProvider` 只供服务端装配；`runAiGameAsync` 的 provider 装配（按 `llm_assignment` 的 primary/fallback 顺序 + `resolveFallbackOrder` 组链）与界面「AI 接管 / 自动推演」按钮未接。
+- 任务指派表是单一用途的简单表单（未做拖拽排序、多用途下拉）；`llm_assignment` 只存 id，不校验删除提供商后留下的悬空引用（界面显示原样 id）。
+- 连通性测试只发一句 ping 看 HTTP 成败/类别，不校验模型输出是否符合意图 JSON 格式；测试耗时依赖真实网络，测试用注入 fetch 或 20ms 超时。
+- 密文主密钥 `KZ_LLM_MASTER_KEY` / `db/llm.key` 是本地自管方案（无 KMS/轮换）；`.gitignore` 已忽略 `db/`，主密钥文件不会入库。
+- 任务计分仍缺官方数据（§12），3D 棋盘（可选）未做。
 
 ## 26. M9 打磨切片：`.rosz`（ZIP）只读导入（Stage 22，已实现）
 

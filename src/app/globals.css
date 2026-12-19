@@ -1576,6 +1576,99 @@ input {
   }
 }
 
+/* ---------------- llm settings ---------------- */
+
+.llm-shell {
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 14px 16px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.llm-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.llm-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.llm-provider-card {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: var(--bg-panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.llm-provider-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.llm-provider-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--muted);
+}
+
+.llm-provider-secret {
+  color: var(--muted);
+}
+
+.llm-provider-test {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.llm-provider-actions,
+.llm-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.llm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.llm-form label {
+  color: var(--muted);
+}
+
+.llm-form input,
+.llm-form select {
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+}
+
+@media (max-width: 980px) {
+  .llm-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---------------- report panel ---------------- */
 
 .report-panel .report-actions {
