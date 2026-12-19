@@ -717,7 +717,7 @@ export function buildActionBar(
   const moveModes: MoveModeVM[] = [];
   const op = findOp(state, focusActorId);
   if (op && moveOptions.length > 0) {
-    const move = effectiveMoveFor(op, params);
+    const move = effectiveMoveFor(op, params, state);
     const counterCap = state.counteracting ? params.counteract.moveCapIn : Number.POSITIVE_INFINITY;
     for (const kind of MOVE_KINDS as MovePreviewKind[]) {
       const actions = moveOptions.filter((a) => a.kind === kind);
@@ -944,7 +944,7 @@ export function buildBoardHighlights(
     const actorActions = legalActions.filter((a) => a.actorId === focusOp.id);
     const moveActions = actorActions.filter((a) => MOVE_KINDS.includes(a.kind));
     if (moveActions.length > 0) {
-      const move = effectiveMoveFor(focusOp, params);
+      const move = effectiveMoveFor(focusOp, params, state);
       const counterCap = state.counteracting ? params.counteract.moveCapIn : Number.POSITIVE_INFINITY;
       const radiusByKind: Record<MovePreviewKind, number> = {
         reposition: Math.min(move, counterCap),

@@ -249,10 +249,18 @@ export interface MissionVpRule {
  * 仅当 `mode === "mission"` 且任务定义带 `rules` 时才写入 `GameState.missionRules`；
  * 开放对战与不带 rules 的旧任务包不写该键 ⇒ 旧回放与旧状态哈希不变（§32）。
  */
+export interface MissionMoveStatModifier {
+  tp: number;
+  /** 该 TP 内对全体 operative Move 属性的修正（如 Hivestorm TP1 +1"、TP4 −2"）。 */
+  deltaIn: number;
+}
+
 export interface MissionRuntimeRules {
   /** 从第几个 TP 的**结束**开始结算 VP（Hivestorm: 2 = "after the first"）。 */
   vpFromTp: number;
   vpRules: MissionVpRule[];
+  /** 每 TP 的 Move 属性修正（可选；无该键 = 无修正，旧快照兼容）。 */
+  moveStatModifiers?: MissionMoveStatModifier[];
 }
 
 /** 第 3 版的 CP 收支项（rules-notes §6）。 */

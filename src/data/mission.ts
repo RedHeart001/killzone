@@ -500,6 +500,12 @@ export function validateMissionDefinition(mission: MissionDefinition): string[] 
  * 只保留引擎当前结算用到的 `vpFromTp` 与 `vpRules`；其余规则元数据留在数据层。
  */
 export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRules {
+  const moveStatModifiers = (rules.turningPointRules ?? [])
+    .filter(
+      (rule): rule is Extract<MissionTurningPointRuleDef, { kind: "move_stat_modifier" }> =>
+        rule.kind === "move_stat_modifier",
+    )
+    .map((rule) => ({ tp: rule.tp, deltaIn: rule.deltaIn }));
   return {
     vpFromTp: rules.vpFromTp,
     vpRules: rules.vpRules.map((rule) => ({
@@ -507,6 +513,7 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
       condition: rule.condition.kind,
       vp: rule.vp,
     })),
+    ...(moveStatModifiers.length > 0 ? { moveStatModifiers } : {}),
   };
 }
 

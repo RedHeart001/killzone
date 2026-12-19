@@ -237,7 +237,7 @@ function addOperativeActions(
     }
   }
 
-  const move = effectiveMoveIn(op, params);
+  const move = effectiveMoveIn(op, params, state);
   const moveCapIn = counteracting ? Math.min(move, params.counteract.moveCapIn) : move;
   const dashIn = counteracting
     ? Math.min(Math.min(move, params.dashCapIn), params.counteract.moveCapIn)

@@ -1338,7 +1338,7 @@
 ### 32.3 数据模型与引擎接线
 
 - **`MissionRulesDef`（`src/data/mission.ts`）**：`source` 强制非空；`vpFromTp` / `vpRules`（condition = `controls_any_transmitting` | `controls_more_transmitting_than_enemy`，vp 为正整数，每条带 `source`）；另登记 `missionActions`（ap、禁用 TP、敌方 control range 禁用、effect、source）、`turningPointRules`（move/support/ready-step damage/shockwave/dash stumble 的结构化字段与 source）、`setupRules`、`battleEndsAfterTp`、`note`。`validateMissionDefinition` 对全部字段做形状/取值/重复 id/source 校验；`missionRulesToRuntime` 只取运行时子集 `{ vpFromTp, vpRules }`。
-- **`MissionDefinition.rules?`** 与 **`createMissionGame`**：只有 `mode === "mission"` 且任务定义带 `rules` 时，才写入可选键 `GameState.missionRules`（开放对战与不带 rules 的旧任务包不写该键 ⇒ 旧回放/旧状态哈希不变）。
+- **`MissionDefinition.rules?`** 与 **`createMissionGame`**：只有 `mode === "mission"` 且任务定义带 `rules` 时，才写入可选键 `GameState.missionRules`（开放对战与不带 rules 的旧任务包不写该键 ⇒ 旧回放/旧状态哈希不变）。Stage 29（§33）起运行时子集还包含 `moveStatModifiers`（从 `turningPointRules` 的 `move_stat_modifier` 翻译）。
 - **`ObjectiveState.transmitting?`**：可选布尔字段（缺省视为 false；旧状态/旧快照不写该键）。
 - **`settleTurningPointVp`（`src/engine/engine.ts`）**：开放对战、无 objectives、无 `missionRules`、`tp < vpFromTp` 时直接返回；否则按 `state.teams` 顺序、`vpRules` 顺序判断，满足则 `addVp(..., "mission_objective")` 入账（VP 只增不减，进 `vpLedger`）。Hivestorm 数据 ⇒ TP2/TP3/TP4 结束时：控制任意 transmitting = +1VP；控制数严格多于敌方 = 再 +1VP（1 vs 0 得 2VP；1 vs 1 各 1VP；2 vs 1 时 2 与 1）。
 - **`enterTurningPoint`**：进入下个 TP 时把 `objective.transmitting` 置 false（「until the start of the next turning point」）。
@@ -1359,6 +1359,34 @@
 
 - **不是可玩的完整 Hivestorm 任务**：官方 2 页 PDF 不含任务地图 / objective marker 数量与坐标 / 部署区多边形，且引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book；因此无法生成完整 `MissionDefinition`，生产 `MISSION_REGISTRY` 仍为空，界面也还没有任务包选择/开局入口。
 - **`ObjectiveState.controller` / `transmitting` 无引擎写入路径**：`INITIATE TRANSMISSION` 尚不是可提交 Action，objective 控制判定（谁 control 一个 objective marker）与 `controlledTps` 累计也仍未实现（控制判定需核心规则书，不臆造）；目前 VP 结算只消费状态中已有的这两个字段（测试用受控场景/手动写入验证）。
-- **每 TP 规则未接引擎**：TP1 Move+1"/SUPPORT+3"、TP3 Ready step D3+1 伤害与 Shockwave token、TP4 Move−2" 与 Dash  stumble、Facing the Firing 随机边仅作为官方结构化数据登记；其中 D3/D6 必须按既有 `rng.ts` 记入 `ReplayStep.rngDraws`（N2），SUPPORT 规则族当前引擎也没有。
+- **每 TP 规则部分未接引擎**：TP1 Move+1"、TP4 Move−2" 已在 Stage 29（§33）接入有效 Move；SUPPORT+3"、TP3 Ready step D3+1 伤害与 Shockwave token、TP4 Dash stumble、Facing the Firing 随机边仅作为官方结构化数据登记；其中 D3/D6 必须按既有 `rng.ts` 记入 `ReplayStep.rngDraws`（N2），SUPPORT 规则族当前引擎也没有。
 - **其它 15 份 Mission Packs 未转数据**；Approved Ops 2026（地图/地形布局）与 Mission Packs Update Log 只抽查了存在性/勘误，未作为引擎取值来源。
 - 终局仍按 `vp_comparison` 工程口径（`result.basis` 不变）；[HG] p.2 只给 VP 条件与 4 TP 终局，未给平局/全灭细则。
+
+## 33. M9 打磨切片：任务每 TP 规则的 Move 属性修正接入（Stage 29，已实现）
+
+依据：§32.2 已登记的 [HG] p.2 每 TP 规则中，TP1「Add 1" to the Move stat of operatives until the end of the turning point」与 TP4「Subtract 2" from the Move stat of operatives」是无需额外几何/动作语义即可严格实现的确定性修正。本阶段**不新增规则取值**，只把已登记的 `move_stat_modifier` 翻译进运行时规则并接入有效 Move 计算。
+
+### 33.1 数据与引擎接线
+
+- **`MissionMoveStatModifier = { tp, deltaIn }`**：`MissionRuntimeRules.moveStatModifiers?`（可选；无该键兼容 Stage 28 状态与旧快照）。`missionRulesToRuntime` 从 `turningPointRules` 过滤 `kind === "move_stat_modifier"` 生成；Hivestorm 得到 `[{tp:1, deltaIn:1}, {tp:4, deltaIn:-2}]`。
+- **`missionMoveDeltaIn(state)`**（`src/engine/actions.ts`）：仅当 `mode === "mission"` 且有 `missionRules.moveStatModifiers` 时，把当前 `state.tp` 匹配的 `deltaIn` 相加；其它情况恒 0。
+- **`effectiveMoveIn(op, params, state?)`**：`max(0, op.moveIn + missionMoveDeltaIn(state) - (Injured ? injured.movePenaltyIn : 0))`。`state` 可选，缺省与旧调用完全一致；引擎的 Reposition / Dash / Fall Back / Charge / 嵌入移动额度与合法性全部传入 `state`（`moveAllowanceFor` / `canExecute` / `apply` 锁定额度）。
+- **AI 与界面同口径**：`src/ai/candidates.ts` 的候选位置枚举与 `src/ui/engineBridge.ts` 的 `effectiveMoveFor(op, params, state?)` / 移动高亮上限都传 `state`（`viewModel.ts` 两处调用更新）；因此 AI 不会枚举超出 TP 修正后 Move 的落点，界面高亮不会与实际合法范围不一致。
+- **快照**：`validateMissionRuntimeRules` 校验可选 `moveStatModifiers`（每项 `tp` 正整数、`deltaIn` 有限数值）；畸形/篡改（重算 stateHash 后）被拒绝；往返保留。
+- **不影响旧口径**：开放对战、无 rules 的任务、以及 `missionMoveDeltaIn` 收到 `mode === "open_play"` / `undefined` 时恒 0 ⇒ 冻结旧回放与既有合成任务回归不受影响。
+
+### 33.2 测试与验收对照（`tests/m9HivestormMission.test.ts` 追加，共 7 项；全量 40 文件 460 项）
+
+- 运行时规则接线断言更新为 `{vpFromTp, vpRules, moveStatModifiers}`，且不把官方 `source`/`missionActions` 塞进状态。
+- TP1：`missionMoveDeltaIn = +1`、有效 Move 7"；Reposition 7" 合法、7.01" 被引擎拒绝（`illegal`）。
+- TP4：`-2`、有效 Move 4"；4" 合法、4.01" 非法；TP2/TP3 无修正仍为 6"。
+- 无 `missionRules` 的旧任务保持 6"；`mode: "open_play"` 即使带字段也不生效；`undefined` 状态为 0。
+- 与 Injured 叠加：TP1 `6+1−2=5"`、TP4 `6−2−2=2"`；Move 很低时下限 0。
+- 快照：`missionRules.moveStatModifiers` 畸形项（重算 stateHash）被结构校验拒绝。
+- 全量：`pnpm typecheck`、`pnpm test`（40 文件 460 项，其中 Stage 29 新增 1 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 33.3 缺口与未做项（截至 Stage 29）
+
+- 仍未接引擎的 [HG] 每 TP 规则：TP1 的 SUPPORT 规则距离 +3"（引擎无 SUPPORT 规则族）、TP3 Ready step D3+1 伤害与 Shockwave token（需几何「intervening terrain 到 killzone edge」判定与状态/激活限制，且需 `rng.ts` 记数）、TP4 Dash 掷 D6 出 1 只能走 ≤1"（需明确落在已声明终点前的截断/中止口径）、Facing the Firing 随机中立边（需 state 记录 Massif Ballistus edge）。
+- `INITIATE TRANSMISSION` 动作与 objective 控制判定、任务地图/坐标、生产 `MISSION_REGISTRY` 仍未做（§32.5 不变）。

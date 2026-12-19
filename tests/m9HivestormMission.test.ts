@@ -19,8 +19,11 @@ import { dropZonePolygon } from "../src/engine/dropZone";
 import {
   chooseInitiative,
   deploy,
+  effectiveMoveIn,
   endActivation,
+  missionMoveDeltaIn,
   passGambit,
+  reposition,
   rollInitiative,
   setOrder,
   startDeployment,
@@ -32,7 +35,7 @@ import { KT3_PARAMS } from "../src/engine/params";
 import { appendStep, createReplay, replayGame } from "../src/engine/replay";
 import { exportSnapshot, importSnapshot } from "../src/engine/snapshot";
 import type { Action, GameState, ObjectiveState, ReplayLog } from "../src/engine/types";
-import { ctx } from "./fixtures";
+import { ctx, makeDeployedState } from "./fixtures";
 import { alphaRoster, betaRoster } from "./openPlayScript";
 
 // ---------------------------------------------------------------------------
@@ -309,11 +312,15 @@ describe("任务运行时规则接线（Stage 28）", () => {
         { id: "any_transmitting_objective", condition: "controls_any_transmitting", vp: 1 },
         { id: "more_transmitting_objectives_than_enemy", condition: "controls_more_transmitting_than_enemy", vp: 1 },
       ],
+      moveStatModifiers: [
+        { tp: 1, deltaIn: 1 },
+        { tp: 4, deltaIn: -2 },
+      ],
     });
     // 运行时只保留结算字段，不把整份官方元数据塞进状态
     expect(withRules.missionRules).not.toHaveProperty("vpRules.0.source");
     expect(withRules.missionRules).not.toHaveProperty("missionActions");
-    expect(Object.keys(withRules.missionRules!).sort()).toEqual(["vpFromTp", "vpRules"]);
+    expect(Object.keys(withRules.missionRules!).sort()).toEqual(["moveStatModifiers", "vpFromTp", "vpRules"]);
     expect(withRules.missionRules).toEqual(missionRulesToRuntime(HIVESTORM_GREAT_GUN_FIRES_RULES));
 
     const withoutRules = createMissionGame({
@@ -470,5 +477,71 @@ describe("Hivestorm VP 结算：transmitting objective 两条条件（Stage 28�
     expect(() => importSnapshot(JSON.stringify(badTransmitting), KT3_PARAMS.edition)).toThrow(
       /objectives\[0\]\.transmitting/,
     );
+
+    const badMoveModifier = JSON.parse(raw) as JsonEnvelope;
+    badMoveModifier.state.missionRules.moveStatModifiers[0].deltaIn = "plus one";
+    badMoveModifier.stateHash = hashJson(badMoveModifier.state);
+    expect(() => importSnapshot(JSON.stringify(badMoveModifier), KT3_PARAMS.edition)).toThrow(
+      /moveStatModifiers\[0\]\.deltaIn/,
+    );
+  });
+});
+
+describe("Hivestorm 每 TP 规则：Move 属性修正（Stage 29）", () => {
+  function moveState(tp: number, withRules = true): GameState {
+    const base = makeDeployedState();
+    if (!withRules) {
+      const { missionRules: _ignored, ...rest } = base;
+      return { ...rest, tp };
+    }
+    return {
+      ...base,
+      tp,
+      missionRules: missionRulesToRuntime(HIVESTORM_GREAT_GUN_FIRES_RULES),
+    };
+  }
+
+  it("TP1 Move +1″ / TP4 Move −2″ 进入有效 Move 与移动合法性；其它 TP 与无 rules 保持基础值", () => {
+    const tp1 = moveState(1);
+    const a1 = tp1.operatives.find((o) => o.id === "a1")!;
+    expect(missionMoveDeltaIn(tp1)).toBe(1);
+    expect(effectiveMoveIn(a1, KT3_PARAMS, tp1)).toBe(7);
+    // TP1：7" 合法、7.01" 非法
+    expect(commit(tp1, reposition("a1", { x: 4, y: 9 }, KT3_PARAMS), ctx).ok).toBe(true);
+    const tooFarTp1 = commit(tp1, reposition("a1", { x: 4, y: 9.01 }, KT3_PARAMS), ctx);
+    expect(tooFarTp1.ok).toBe(false);
+    if (!tooFarTp1.ok) expect(tooFarTp1.reason).toBe("illegal");
+
+    // TP4：Move 6 − 2 = 4
+    const tp4 = moveState(4);
+    expect(missionMoveDeltaIn(tp4)).toBe(-2);
+    expect(effectiveMoveIn(a1, KT3_PARAMS, tp4)).toBe(4);
+    expect(commit(tp4, reposition("a1", { x: 4, y: 6 }, KT3_PARAMS), ctx).ok).toBe(true);
+    expect(commit(tp4, reposition("a1", { x: 4, y: 6.01 }, KT3_PARAMS), ctx).ok).toBe(false);
+
+    // TP2/TP3 无 Move 修正，基础 Move = 6
+    for (const tp of [2, 3]) {
+      const state = moveState(tp);
+      expect(missionMoveDeltaIn(state)).toBe(0);
+      expect(effectiveMoveIn(a1, KT3_PARAMS, state)).toBe(6);
+      expect(commit(state, reposition("a1", { x: 4, y: 8 }, KT3_PARAMS), ctx).ok).toBe(true);
+      expect(commit(state, reposition("a1", { x: 4, y: 8.01 }, KT3_PARAMS), ctx).ok).toBe(false);
+    }
+
+    // 无 missionRules 的旧任务/开放对局不受影响
+    const noRules = moveState(1, false);
+    expect(missionMoveDeltaIn(noRules)).toBe(0);
+    expect(effectiveMoveIn(a1, KT3_PARAMS, noRules)).toBe(6);
+    expect(commit(noRules, reposition("a1", { x: 4, y: 8 }, KT3_PARAMS), ctx).ok).toBe(true);
+    expect(commit(noRules, reposition("a1", { x: 4, y: 8.01 }, KT3_PARAMS), ctx).ok).toBe(false);
+    expect(missionMoveDeltaIn({ ...tp1, mode: "open_play" })).toBe(0);
+    expect(missionMoveDeltaIn(undefined)).toBe(0);
+
+    // 与 Injured 叠加：TP1 6 + 1 − 2 = 5；TP4 6 − 2 − 2 = 2；下限 0
+    const injured = { ...a1, woundsCurrent: 5 };
+    expect(effectiveMoveIn(injured, KT3_PARAMS, tp1)).toBe(5);
+    expect(effectiveMoveIn(injured, KT3_PARAMS, tp4)).toBe(2);
+    const fragile = { ...a1, moveIn: 1, woundsCurrent: 5 };
+    expect(effectiveMoveIn(fragile, KT3_PARAMS, tp4)).toBe(0);
   });
 });

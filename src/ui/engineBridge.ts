@@ -183,9 +183,9 @@ export function actionCostFor(action: Action, state: GameState, params: RulePara
   return actionCost(action, state, params);
 }
 
-/** 生效 Move（含 Injured 惩罚），供移动范围高亮使用。 */
-export function effectiveMoveFor(op: Operative, params: RuleParams): number {
-  return effectiveMoveIn(op, params);
+/** 生效 Move（含 Injured 惩罚与任务每 TP 修正），供移动范围高亮使用。 */
+export function effectiveMoveFor(op: Operative, params: RuleParams, state?: GameState): number {
+  return effectiveMoveIn(op, params, state);
 }
 
 /** 当前是否可以在反击（counteract）窗口里行动（只读派生，直接复用引擎同口径判定）。 */
@@ -316,7 +316,7 @@ function moveCapFor(
   kind: MovePreviewKind,
   params: RuleParams,
 ): number {
-  const move = effectiveMoveIn(op, params);
+  const move = effectiveMoveIn(op, params, state);
   let base: number;
   switch (kind) {
     case "reposition":

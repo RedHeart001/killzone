@@ -75,9 +75,26 @@ import {
  * 阶段差异与规则差异都收敛到这一处，AI 与人类走完全相同的入口。
  */
 
-/** 生效的 Move：Injured 时减 2"。[LR] p.2 */
-export function effectiveMoveIn(op: Operative, params: RuleParams): number {
-  return Math.max(0, op.moveIn - (isInjured(op) ? params.injured.movePenaltyIn : 0));
+/**
+ * 当前 TP 的任务 Move 属性修正（来自任务规则数据，如 Hivestorm [HG] p.2：
+ * TP1 +1"、TP4 −2"；仅 mission 且带 missionRules 时生效；同一 TP 多条相加）。
+ */
+export function missionMoveDeltaIn(state: GameState | null | undefined): number {
+  if (!state || state.mode !== "mission" || !state.missionRules) return 0;
+  const modifiers = state.missionRules.moveStatModifiers;
+  if (!modifiers || modifiers.length === 0) return 0;
+  return modifiers
+    .filter((modifier) => modifier.tp === state.tp)
+    .reduce((sum, modifier) => sum + modifier.deltaIn, 0);
+}
+
+/** 生效的 Move：Injured 时减 2"（[LR] p.2），并叠加任务每 TP 的 Move 属性修正。 */
+export function effectiveMoveIn(op: Operative, params: RuleParams, state?: GameState): number {
+  const base =
+    op.moveIn +
+    missionMoveDeltaIn(state) -
+    (isInjured(op) ? params.injured.movePenaltyIn : 0);
+  return Math.max(0, base);
 }
 
 /**
@@ -135,7 +152,9 @@ function moveAllowanceFor(
   params: RuleParams,
 ): number {
   const base =
-    kind === "dash" ? Math.min(effectiveMoveIn(op, params), params.dashCapIn) : effectiveMoveIn(op, params);
+    kind === "dash"
+      ? Math.min(effectiveMoveIn(op, params, state), params.dashCapIn)
+      : effectiveMoveIn(op, params, state);
   return moveCap(state, params, base);
 }
 
@@ -249,7 +268,7 @@ export function reposition(
         // 传送后最终站位仍不能处于敌方 control range 内（[TW] p.5「still fulfil all other requirements」）
         return enemiesInControlRange(t.finalState, t.finalActor, params.controlRangeIn).length === 0;
       }
-      if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
+      if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params, state))) return false;
       if (!placeable(state, op, to, params)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
@@ -323,7 +342,7 @@ export function dash(
       }
       if (
         distance(op.position, to) >
-        moveCap(state, params, Math.min(effectiveMoveIn(op, params), params.dashCapIn))
+        moveCap(state, params, Math.min(effectiveMoveIn(op, params, state), params.dashCapIn))
       ) {
         return false;
       }
@@ -389,7 +408,7 @@ export function fallBack(
         // 传送后仍不能停在敌方 control range 内（[TW] p.5）
         return enemiesInControlRange(t.finalState, t.finalActor, params.controlRangeIn).length === 0;
       }
-      if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
+      if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params, state))) return false;
       if (!placeable(state, op, to, params)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
@@ -453,7 +472,7 @@ export function charge(
       }
       if (
         distance(op.position, to) >
-        moveCap(state, params, effectiveMoveIn(op, params) + params.chargeBonusIn)
+        moveCap(state, params, effectiveMoveIn(op, params, state) + params.chargeBonusIn)
       ) {
         return false;
       }

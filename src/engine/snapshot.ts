@@ -382,6 +382,15 @@ function validateMissionRuntimeRules(raw: unknown): void {
     oneOfAt(rule.condition, MISSION_VP_CONDITIONS, `${rulePath}.condition`);
     integerAt(rule.vp, `${rulePath}.vp`, 1);
   });
+  if ("moveStatModifiers" in rules && rules.moveStatModifiers !== undefined) {
+    const modifiers = arrayAt(rules.moveStatModifiers, `${path}.moveStatModifiers`);
+    modifiers.forEach((rawModifier, index) => {
+      const modifierPath = `${path}.moveStatModifiers[${index}]`;
+      const modifier = recordAt(rawModifier, modifierPath);
+      integerAt(modifier.tp, `${modifierPath}.tp`, 1);
+      numberAt(modifier.deltaIn, `${modifierPath}.deltaIn`);
+    });
+  }
 }
 
 function validateTerrain(raw: unknown, path: string): void {
