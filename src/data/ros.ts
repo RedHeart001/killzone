@@ -344,7 +344,9 @@ export function importRos(xml: string): Roster {
     throw new RosImportError("空的 .ros 内容");
   }
   if (xml.includes("\u0000") || xml.slice(0, 2) === "PK" || /^\s*PK/.test(xml)) {
-    throw new RosImportError(".rosz（ZIP 压缩包）暂不支持，请先解压出 .ros XML 再导入");
+    throw new RosImportError(
+      "输入是 .rosz（ZIP 压缩包）字节而不是 XML：请用 importRosz 读取压缩包，或先解压出 .ros XML",
+    );
   }
 
   const root = new XmlReader(xml).parseDocument();

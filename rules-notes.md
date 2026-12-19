@@ -461,7 +461,7 @@
 | 基座直径 / baseRadius | 官方套件尺寸表未读，测试夹具用 1" 占位 |
 | Hivestorm 任务包 | 官方资源返回 **403**，未纳入 |
 | 完整 Legionaries 点数与点数上限 | 本批 [LG] 未印点数，官方点数与点数上限需另找官方来源；军表模型只原样保留 `.ros` 声明的非负 `points`（可空），不推算点数、不校验点数上限（§13） |
-| `.rosz` 与 `.ros` 支持子集 | Stage 9 只支持未压缩 `.ros` XML、Legionaries 单 force 子集；`.rosz`（ZIP）直接报错；只识别干员 selection、数据卡装备选项与 Mark of Chaos，未知干员/装备/Mark、重复选项与畸形 XML 一律拒绝（不静默忽略），BattleScribe 其它元数据忽略；导出为本项目确定性规范 XML，往返保留编成与声明点数（§13） |
+| `.rosz` 与 `.ros` 支持子集 | Stage 9 只支持未压缩 `.ros` XML、Legionaries 单 force 子集；Stage 22（§26）新增 `.rosz`（ZIP）**只读**导入 `src/data/rosz.ts`（`importRosz` / `readZipEntries`，无第三方依赖：自读 ZIP 中央目录，支持 STORED/DEFLATE、拒绝 ZIP64/加密/路径穿越，归档内必须恰好 1 个 `.ros`）。只识别干员 selection、数据卡装备选项与 Mark of Chaos，未知干员/装备/Mark、重复选项与畸形 XML 一律拒绝（不静默忽略），BattleScribe 其它元数据忽略；导出仍只有 `.ros` 文本（不写 `.rosz`），往返保留编成与声明点数（§13、§26） |
 | 官方胜利条件、平局与全灭规则 | 本地可核实免费 PDF（[LR] p.1–3、[UL]、[LG]、[TW]）只写「一局 4 个 TP（除非任务包另有说明）」与「胜负由任务包决定」，**没有通用终局胜负/平局/全灭规则，也没有无任务模式的官方胜负条款**。Stage 10 的 `BattleResult` / `computeBattleResult` 只是显式标注 `basis: "vp_comparison"` 的工程表示（高 VP 胜、相等平局；开放对战 0–0 平局），不宣称是官方规则；任务包胜利条件接入时替换此口径（§14） |
 | 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13、§14） |
 | 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14）。Stage 20（§24）起任务模式可由 `MissionDefinition` 开局（部署区/objective/terrain 来自任务数据），计分钩子仍为空 |
@@ -1012,7 +1012,7 @@
 - 生产任务数据仍为空：本地 [KA]/[TW] 只有地形页，任务图 / objective 坐标 / VP 计分 / 任务胜利条件仍需完整任务包 PDF；拿到后按同一 `MissionDefinition` 注册即可（不改引擎）。
 - 任务计分未实现：`settleTurningPointVp` 仍为空钩子（不按 objective 控制自动加 VP，也不判定 objective 控制归属）；`ObjectiveState.controller` 与 `controlledTps` 无引擎写入路径。
 - 任务模式的部署区只按 `alpha`/`beta` 槽位给定（不支持按阵营位互换/镜像选择），且不做任务专属部署规则（如分批顺序差异）。
-- 界面仍只开无任务开放对战（无任务选择 UI）；`.ros` 导入导出、LLM 设置页等缺口与 §12/§18.8/§23.5 一致。（`unique` 重建工厂已在 Stage 21 完成，见 §25。）
+- 界面仍只开无任务开放对战（无任务选择 UI）；`.ros` 导入导出、LLM 设置页等缺口与 §12/§18.8/§23.5 一致。（`unique` 重建工厂已在 Stage 21 完成，见 §25；`.rosz` ZIP 只读导入已在 Stage 22 完成，见 §26。）
 
 ## 25. M9 打磨切片：数据卡专属动作 `unique` 的通用重建工厂（Stage 21，已实现）
 
@@ -1052,4 +1052,36 @@
 - `unique` 费用只支持 AP；CP 费用能力、按数据卡区分「本激活限一次」例外（`repeatExceptions`）或反制限制差异目前由数据层/调用方负责，引擎不特判。
 - AI 候选枚举不产出 `unique`（无数据），效用评分也不为 `unique` 打分（评分表有占位项但无候选）。
 - 数据卡能力的持久化（能力定义随对局存盘）未做：快照只存 `abilityId`，重放需调用方提供同一注册表。
-- 其余 M9 打磨项（`updateOrderBelief` 历史接入、前端 LLM 设置页、`.rosz` ZIP、任务计分）仍待后续 Stage。
+- 其余 M9 打磨项（`updateOrderBelief` 历史接入、前端 LLM 设置页、任务计分）仍待后续 Stage。（`.rosz` ZIP 只读导入已在 Stage 22 完成，见 §26。）
+
+## 26. M9 打磨切片：`.rosz`（ZIP）只读导入（Stage 22，已实现）
+
+依据：v4 表 5-1「军表互通 BattleScribe `.ros` / `.rosz`（XML）导入导出」与 §12/§13.4 记录的「`.rosz`（ZIP）直接报错」。本阶段**不引入第三方依赖、不引入任何规则取值**：`.rosz` 只是容器，解出的 XML 仍走既有 `importRos` 的同一套解析与校验。
+
+### 26.1 ZIP 只读解析（`src/data/rosz.ts`）
+
+- **`importRosz(bytes: Buffer | Uint8Array): Roster`** 与 **`readZipEntries(bytes): RoszEntry[]`**、**`isZipArchive(bytes)`**。
+- 解析路径：校验 `PK\x03\x04` 文件头 → 从文件末尾向前找 EOCD（`0x06054b50`，容许最多 64 KiB 注释）→ 读中央目录（`0x02014b50`，逐项读 flag/method/compressed/uncompressed/name/extra/comment/localOffset）→ 读本地文件头（`0x04034b50`，按 local name/extra 长度定位数据）→ 按压缩方式解出字节。
+- **支持**：STORED（方式 0）与 DEFLATE（方式 8，Node 内置 `node:zlib` 的 `inflateRawSync`）；UTF-8 文件名；目录条目跳过；非 `.ros` 条目（如 `.gst` / `readme.txt`）允许存在但忽略。
+- **拒绝（全部抛 `RosImportError`，不返回部分结果）**：空内容 / 非 ZIP 头 / 找不到 EOCD / 中央目录越界或签名非法 / 本地文件头签名非法 / 加密条目（flag bit 0）/ ZIP64（`0xffff`、`0xffffffff` 标记）/ 不支持的压缩方式 / 条目数 > 4096 / 单条目解压后 > 16 MiB / 解压长度与声明不符 / 绝对路径或含 `..` 的条目名 / 归档内 0 个 `.ros` 或 >1 个 `.ros`。
+- 归档内唯一的 `.ros` 按 UTF-8 解码后交给 `importRos`（未知干员、未知装备、缺失/多个 Mark、重复 id、编成不合法、畸形 XML 等全部沿用既有拒绝口径）。
+
+### 26.2 `.ros` 侧提示调整（`src/data/ros.ts`）
+
+- `importRos` 收到 ZIP 字节（`PK` 头或含 NUL）时的报错改为指明「这是 `.rosz` 字节而不是 XML：请用 `importRosz` 读取压缩包，或先解压出 `.ros` XML」（原提示是「暂不支持」）。既有测试 `tests/ros.test.ts` 断言 `/rosz/` 仍通过。
+
+### 26.3 测试（`tests/rosz.test.ts`，5 项）
+
+- 往返：DEFLATE 与 STORED 两种归档导入结果都等于 `importRos(XML)`；`exportRos(importRosz(zip))` 与原始 XML 逐字符一致。
+- 归档内夹带目录、`.gst`、`.txt`：只取唯一 `.ros`（大写 `.ROS` 也识别），`Uint8Array` 输入同样可用，`readZipEntries` 保持条目顺序。
+- 拒绝：空内容 / 非 ZIP / 截断 / 无 `.ros`（错误里列出找到的条目名）/ 多个 `.ros`（错误里列出冲突文件名）。
+- 畸形归档：中央目录签名被改、文件头被改、中央目录偏移越界、本地头偏移非法、不支持的压缩方式（12）、加密位、声明长度不符、路径穿越（`../evil.ros`、`/abs.ros`、`C:evil.ros`）。
+- 归档内 XML 不合规仍按 `.ros` 口径拒绝（未知干员 / 畸形 XML）。
+- 全量：`pnpm typecheck`、`pnpm test`（32 文件 404 项，其中 Stage 22 新增 5 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 26.4 缺口与未做项（截至 Stage 22）
+
+- `.rosz` 只有**只读导入**：没有 `.rosz` 导出（`exportRos` 仍输出 `.ros` XML 文本）。
+- 压缩方式只支持 STORED / DEFLATE；ZIP64、加密、分卷、data descriptor（flag bit 3，压缩长度写在数据之后）的归档直接拒绝——BattleScribe 实际导出的 `.rosz` 通常是标准单卷 DEFLATE，足够覆盖真实文件。
+- 不校验 CRC32（只校验解压长度）；不解析 BattleScribe 的 `.gst` 建表文件（`importRos` 本就不读元数据）。
+- 导入后仍只支持 Legionaries 单 force 子集（§13.2 口径不变），也不支持把 `.rosz` 内容直接转成任务模式军表或 UI 上传入口。
