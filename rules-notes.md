@@ -695,3 +695,65 @@
   - **行为树**：setup→选边→部署首选动作可 commit；未部署敌方位置变化不改变部署排序；策略 roll/decide/gambit 分支与 TP2 让先手换 +2CP；Firefight `handled: false`；关闭行为树仍完赛（N1）；慢 LLM 场景 `llmLog.elapsedMs` 记录等待而 `maxDecisionMs < 500ms`（N3）；
   - **权重与提供商**：同动作换 `cp_conserve` 权重总分从 0.5 变为 0/10，评分不改状态；输出格式错误重试一次可成功；备选链主模型报错/超时由备选接管、全失败回退；OpenAI 兼容与 Anthropic 协议地址/请求头/模型/错误分类测试。
 - **未做/边界**：未接入 `updateOrderBelief` 历史更新（`enemyOrderBelief` 仍为先验）；未做前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5，工程接入面已由 provider 工厂与错误分类提供）；未做真实外部 LLM 联网测试（测试用可注入 mock/fetch）；开放对战无 objectives 所以 objective 权重不改变评分，任务 objective/VP 仍缺官方数据（§12）；行为树、LLM 意图与权重均不引入官方规则。
+
+## 18. M6 切片：2D 棋盘界面与 Action 单入口实现口径（Stage 14，已实现）
+
+依据：v4 §4.6（界面必须给到的信息：每枚干员 APL 余额/激活状态/order/当前伤口；测距工具拖线显示英寸距离并用颜色标出是否满足射程与视线；合法动作高亮（移动范围、可选目标、掩体状态）；激活序列提示（本 TP 剩余未激活干员）；阶段指示器（部署/侦察/第几 TP/终局）；部署区多边形高亮与逐模型部署合法性（拖动时实时标出能否放置）；侦察阶段先后手选择与侦察移动范围；常驻 VP 比分条与双方 CP 计数器）、§5（Next.js App Router + TypeScript、Zustand、Canvas 2D 主形态、英寸坐标渲染时换算像素、LLM 可插拔）、表 6-1 M6 行（能在界面上完成一整局；部署区高亮、测距线、合法动作高亮、VP/CP 条、阶段指示器齐全；UI 与引擎之间只有 Action 一个入口——代码审查断言）、N1–N6。**本阶段不新增规则取值**：所有合法动作与判定均来自引擎与 §1–§17 已核实的规则/口径；界面自身参数（画布边距 18px、布局宽 320–1200px、测距吸附 1.5″、日志上限 500 条等）都是工程参数，不是 Kill Team 规则值。
+
+### 18.1 技术选型与目录
+
+- Next.js 16.5.3（App Router：`src/app/layout.tsx`、`page.tsx`、`globals.css`）+ React 19.3.1 + TypeScript 7.0.2（strict、`jsx: react-jsx`）；状态管理 Zustand 5.1.0（`src/ui/gameStore.ts`）；棋盘 Canvas 2D（`src/ui/renderBoard.ts`、`BoardCanvas.tsx`）；3D 属 v4 可选项，本阶段未做。
+- `package.json` 增加 `dev`/`build`/`start` 脚本；测试依赖 `@types/react`、`@types/react-dom`、`@testing-library/react`、`jsdom`；`pnpm build` 通过（`/` 静态预渲染）。
+- 默认开局军表 `src/data/defaultRosters.ts`：双方 Legionaries（固定 id `a-*`/`b-*`，角色名取自 [LG] 数据卡 `LEGIONARY_DATASHEETS`，点数留空 `null`），默认种子 `killzone-local-demo`；只使用 §13 已核实的编成组合，不编造点数或任务数据。
+
+### 18.2 Action 单入口（代码审查断言）
+
+- `src/ui/engineBridge.ts` 是 UI 访问引擎/数据/AI/几何层的唯一桥：只有它 import `../engine/*`、`../data/*`、`../ai/candidates`；唯一写入口 `applyAction(state, replay, action, params)` 调用一次引擎 `commit(state, action, ctx)`，仅成功时返回新 state 与追加回放后的 replay（失败原样返回，不扣成本），其余导出全部是只读查询（`legalActionsFor`、`previewDeploy`、`previewMove`、`measureLine`、`edgeForPoint`、`insideBoard`、`inCounteractWindow`、`actionSpecOf`、`actionCostFor` 等）。
+- `gameController.dispatchAction` 是唯一调用 `applyAction` 的位置；按钮、画布点击、鼠标拖动、干员卡拖放最终都构造正式 `Action` 走 `dispatchAction`。预览与测距只读调用桥接层查询（其中预览用正式动作工厂构造 Action 后经 `activationGate`/`canExecute` 校验），不写引擎状态。其余 UI 模块不直接 import 引擎/数据/AI/几何层；控制器只 import `./engineBridge` 与 `./viewModel`，`viewModel` 只 import `./engineBridge`。
+- 静态断言 `tests/m6Architecture.test.ts`（6 项）：`src/ui` 只有 `engineBridge.ts` 可 import `../engine|ai|data|geometry`，其余文件的非本地依赖仅 `react`/`zustand`/`next`；`src/app` 只能 import `src/ui`、Next/React 与 CSS，且 `page.tsx` 只转出 `GameShell`；`src/ui` 内 `commit(` 只在 `engineBridge.applyAction` 出现一次，且不出现 `.apply(`；`applyAction(` 只在 `engineBridge` 定义与 `gameController.dispatchAction` 调用各一次；`gameStore.dispatch` 直接接 `dispatchAction` 且无 `.apply(`；`.tsx` 组件不得出现 `commit(`/`applyAction(`。
+- 拒绝路径：非法 Action、非法部署/移动预览提交、非法画布点击落点由控制器 `rejectWithLog` 写入 `error` 日志并显示错误横幅，局面与回放引用保持不变（不产生新状态、不扣成本）；成功动作后清空临时预览/选中目标状态。
+
+### 18.3 界面信息与 v4 §4.6 对照
+
+- **干员卡（`OperativePanel.tsx` + `viewModel.ts`）**：显示 APL 余额/生效值/基础值（圆点与“剩 x/y”）、Order（Engage/Conceal/未指定）、激活状态（Ready 未激活 / Expended 已激活 / 激活中 / 反制中）、当前伤口/最大伤口条、Injured/On Guard/状态标签、未部署/失能；火拼阶段可激活干员提供 Engage / Conceal 激活按钮（取自合法 `activate` 动作），也可在动作面板激活。点击卡片选中/再次点击取消；部署阶段当前行动方未部署干员卡可拖到棋盘。拖拽修复：`onDragStart` 只在未选中该干员时调用 `selectOperative`，避免已选中干员被“切换取消”后拖放回退到默认第一名待部署干员。
+- **测距工具（`MeasurePanel.tsx` + `engineBridge.measureLine`）**：独立“测距（拖线）”工具模式；按住拖动实时显示中心距 `x.xx″` 与基座边缘间距；颜色语义：`ok` 绿 `#2ecc71`（射程与视线都满足）、`partial` 黄 `#f1c40f`（仅满足其一）、`fail` 红 `#e74c3c`（都不满足）、`neutral` 灰蓝 `#9fb3c8`（仅测距/无攻击者）。起点/终点在 1.5″ 内自动吸附已部署存活干员，起点干员作为攻击者：按该干员远程武器（`rangeIn === null` 为无限制）检查基座间距射程，视线复用引擎 `isVisible`/`blockingWalls`，掩体复用 `coverInfo`/`coverageGrade`（终点非干员时用 `visibilityRatio` + `coverageGrade` 近似）；起点不在干员旁时明确显示“自由测距/仅测距”不做射程/视线判定。测距只读，不改对局状态与回放；1.5″ 吸附半径与颜色只是界面呈现参数。
+- **合法动作高亮**：`ActionPanel.tsx` 按引擎合法动作分组（流程动作、指定 Order 并激活、反制窗口、Guard 打断、攻击目标、通用动作、剩余移动、结束激活；`skip_guard`/`skip_counteract` 归入对应窗口分组），按钮显示描述与成本，并可按目标筛选攻击/Guard 选项；移动方式用按钮列出并附 AP、最大距离、合法落点数。棋盘 Canvas 高亮当前焦点干员、合法移动射程圈（`moveRings`）与合法落点（`moveTargets`，按移动方式配色）、合法攻击目标（按掩体等级 none/light/heavy 配色并标“id · 无掩体/轻掩体/重掩体”等）、可选部署边与部署区、当前移动预览线与目标圈。
+- **部署区与逐模型部署**：选边阶段（`dropZones` 为空）Canvas 高亮四条边缘部署带并有文字标签；选择后（`choose_drop_zone`，由部署先手 `initiative` 决定）按引擎 `dropZones` 绘制双方部署区多边形/边缘带并标当前部署方。悬停或拖动时 `previewDeployAt` 用正式 `deploy` 动作工厂 + 只读校验构造预览，实时显示合法基座圈（绿）/非法（红）与原因，`ActionPanel` 部署状态同时显示“当前部署/可放置/不可放置”；合法落点松开或拖放即提交 `deploy` Action（部署即自动 Conceal，§2），非法落点只记拒绝日志不提交。
+- **移动预览**：火拼阶段选择移动方式（`reposition`/`dash`/`fall_back`/`charge`/`finish_move` 等）后在棋盘悬停、拖动或点击落点，`previewMoveAt` 经 `engineBridge.previewMove` 构造对应动作并只读校验，实时显示可移动/不可移动原因、距焦点干员距离与虚线预览；提交前不扣 AP；`pendingMove` 出现时自动进入 `finish_move` 模式。
+- **激活序列提示**：`ActivationQueue` 在火拼阶段显示双方剩余未激活（Ready）干员、当前激活中干员及已激活（Expended）名单/数量；未进入火拼时提示尚未进入。
+- **阶段指示器**：`PhaseBar` 显示 准备 → 部署/侦察映射 → 第 1–4 TP → 终局 的步骤条（当前/已完成/未来）、阶段标题/副标题与 notes，覆盖 setup、deploy 选边与逐模型落位、Strategy（roll/decide/gambits）、Firefight 与行动方、Guard/反制窗口提示、终局结果摘要。
+- **常驻 VP 比分条与 CP 计数器**：`ScoreBar` 常驻显示 TP 进度与剩余 TP、双方 VP（无任务开放对战恒 0–0；任务 VP 钩子保留但无官方任务数据）、双方 CP（直接读 `state.cp`，初始与发放按 §6/[LR] p.1）、先手/决定权/行动方徽标、Ready 数与未部署数。
+- **对局日志**：`EventLog` 倒序显示动作/拒绝/信息三类日志；`MAX_LOG_ENTRIES = 500` 仅截断最旧界面日志（引擎回放日志不受影响），开放对战完整一局约 127 步均保留在界面日志内，动作日志含 `describeAction` 与成本文本。
+
+### 18.4 「侦察」映射口径（无 scout 阶段）
+
+- 第 3 版没有独立 scout 阶段（§2：部署即带 Conceal order）。v4 §4.6 的「侦察阶段先后手选择与侦察移动范围」按实际阶段映射，不编造 scout 动作：
+  - 部署先手由 `start_deployment` 的掷骰决定，`choose_drop_zone` 选边（边缘部署带/部署区高亮），随后双方按批次逐模型 `deploy`（自动 Conceal）；对应旧版“侦察先后手与侦察部署范围”。
+  - 每 TP 的先后手选择在 Strategy 阶段由 `roll_initiative` → `choose_initiative` 完成（TP1 双方各 +1CP；TP2+ 先手 +1CP、让出先手 +2CP，§6/[LR] p.1）；界面显示决定权/先手徽标与 CP 变化。
+  - 步骤条 deploy 步标为「部署 / 侦察映射」，页脚与阶段 notes 明确此口径。
+- 战略诡计（gambits）因本地无 ploy 数据只开放 `pass_gambit`，界面不编造 ploy 效果。
+
+### 18.5 棋盘绘制与交互口径（`renderBoard.ts` / `BoardCanvas.tsx`）
+
+- 引擎/状态坐标一律为英寸；只在 `computeBoardLayout`/`worldToCanvas`/`canvasToWorld` 换算成 CSS 像素（边距 18px，宽度夹在 320–1200px，按 30×22″ 等比例），绘制时乘 devicePixelRatio；`renderBoard` 是接收 2D context 与 `GameView` 的纯绘制函数，分层画棋盘底与 1″/6″ 网格、部署区/部署带、地形/目标/舱门/破障点/传送垫、移动射程圈、部署候选点与预览、移动目标与预览、攻击目标与掩体色、干员（阵营色、Order E/C/? 徽标、伤口条、Ready/Expended 透明度、激活/Guard/选中环、名字）、测距线与标签。
+- `BoardCanvas`：`ResizeObserver`（缺失时退回 window resize）；`getContext("2d")` 失败或返回 null 时安全跳过绘制；指针按下/移动/抬起支持部署与移动拖动实时预览、松开时仅在合法预览存在时提交（非法提交在控制器内记拒绝日志），悬停实时预览，HTML5 干员卡拖放（dragOver 预览、drop 提交），测距拖动；pointer capture 访问包 try/catch 以兼容测试环境；`touchAction: none`。
+
+### 18.6 UI 比引擎更严的棋盘边界拦截（口径差异，待后续统一）
+
+- 引擎移动的 `canExecute`/`placeable` 只检查基座重叠与移动距离，不校验 30×22″ 棋盘边界。M6 在 `engineBridge.previewMove` 中先于 `action.canExecute` 用 `insideBoard`（基座圆完全位于棋盘内，按 `params.board` 与干员 `baseRadius`）拦截并返回“基座超出棋盘边界”；部署预览也受部署区与棋盘范围约束。该限制目前只在 UI 预览路径生效，属于界面层更严的工程保护；直接经引擎 `commit`/回放仍可能产生越界落点，后续如要统一应放到引擎层（本阶段不改 M1–M5 行为，避免改变历史回放语义）。
+
+### 18.7 测试与验收对照
+
+- `tests/m6.test.ts`（28 项）：默认军表与桥接幂等；`dispatchAction` 非法/伪造动作不改状态并记 error；reset 种子校验；视图模型覆盖 setup/deploy/firefight/TP2/终局/gambit/counteract/Guard 窗口；部署/移动预览（Reposition/Dash/Fall Back/Charge/finish_move、反制 2″、越界拦截）；测距颜色/文本/轻掩体；Canvas 布局换算与分层绘制；**完整一局** setup→选边→部署→TP1–4→`game_end` 并 `replayGame` 校验。
+- `tests/m6Architecture.test.ts`（6 项）：见 §18.2 的静态代码审查断言。
+- `tests/m6Ui.test.tsx`（4 项，jsdom + @testing-library/react）：页面首屏渲染（12 枚干员卡、阶段、VP/CP、动作面板、激活序列、测距工具、日志）；真实点击开始部署与非法 Action 错误横幅/日志；画布点边选部署区、悬停合法预览、从干员卡拖放指定干员落位（验证落位的是选中干员而非默认第一名）、非法落点被拒绝并记录日志；测距拖动显示 6.00″ 读数与颜色且不改对局状态、拖动后清除读数、新开一局表单与空种子校验。jsdom 缺 Canvas 2D 与 DragEvent，测试用 `getContext → null` 与最小 `PointerEvent`/`DragEvent` 垫片（验证组件空安全）；绘制本身由 `tests/m6.test.ts` 用假 context 断言。
+- 全量：`pnpm typecheck`、`pnpm test`（21 文件 333 项，其中 M6 38 项）与 `pnpm build` 均通过。
+
+### 18.8 缺口与未做项（截至 Stage 14）
+
+- 任务包/objective/VP/部署区/任务图数据在本地 [KA]/[TW] 中缺失：仅支持 `mode: "open_play"` 无任务开放对战；终局按 `vp_comparison` 工程口径（开放对战恒 0–0 平局）；界面无任务选择或 VP 计分输入。
+- 无 ploy 数据：Strategy gambits 只能 Pass；数据卡专属动作 `unique` 无重建工厂；`spend_cp`/战略诡计效果与任务数据相关能力保持 §12/§15/§16 的缺口。
+- LLM：可插拔 provider、备选链、意图解析与行为树在库层已由 §17 完成；M6 界面只提供本地开放对战操作，未做 LLM 设置页（提供商/地址/密钥/模型配置）、密钥加密存储、连通性测试 UI 或界面内 AI 接管/自动推演控制（v4 §5 的界面配置项待后续阶段）；不写死任何密钥，测试不联网。
+- 3D 棋盘是 v4 可选项，本阶段未做；仅 Canvas 2D 主形态。
+- 界面回放/战报导出、快照导入导出尚未接到 UI（引擎/重放/战报/快照能力已分别在 Stage 10/11 完成），整局回放仅保存在内存 store。
+- 引擎层棋盘边界校验未统一（§18.6）；`survivedTps`、伤害输出统计等 §15 既有缺口不变。

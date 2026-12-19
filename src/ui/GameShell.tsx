@@ -1,0 +1,196 @@
+"use client";
+
+import { useMemo } from "react";
+import type { FormEvent } from "react";
+import { ActionPanel } from "./ActionPanel";
+import { BoardCanvas } from "./BoardCanvas";
+import { EventLog } from "./EventLog";
+import { useGameStore } from "./gameStore";
+import { MeasurePanel } from "./MeasurePanel";
+import { OperativePanel } from "./OperativePanel";
+import { PhaseBar, ScoreBar } from "./StatusBars";
+import { buildGameView, type ActivationQueueVM, type GameView } from "./viewModel";
+
+function ActivationQueue({ queue }: { queue: ActivationQueueVM }) {
+  return (
+    <section className="panel queue-panel" aria-label="激活序列" data-testid="activation-queue">
+      <div className="panel-head">
+        <h3>激活序列</h3>
+        <span className="panel-hint">
+          {queue.active ? `本 TP 剩余未激活 ${queue.totalReady} 枚` : "尚未进入火拼阶段"}
+        </span>
+      </div>
+      {queue.active ? (
+        <div className="queue-teams">
+          {queue.teams.map((team) => (
+            <div key={team.team} className="queue-team">
+              <div className="queue-team-head">
+                <span className="team-dot" style={{ background: team.color }} aria-hidden="true" />
+                <strong>{team.label}</strong>
+                <span className="queue-count">未激活 {team.ready.length}</span>
+              </div>
+              <div className="queue-chips">
+                {team.ready.length === 0 ? (
+                  <span className="queue-empty">没有 ready 干员</span>
+                ) : (
+                  team.ready.map((op) => (
+                    <span
+                      key={op.id}
+                      className={`chip ${op.isActive ? "chip-active" : "chip-ready"}`}
+                      title={op.isActive ? "当前激活中" : "Ready（尚未激活）"}
+                    >
+                      {op.isActive ? `▶ ${op.label}` : op.label}
+                    </span>
+                  ))
+                )}
+              </div>
+              {team.expended.length > 0 && (
+                <div className="queue-expended" title={team.expended.map((o) => o.label).join("、")}>
+                  已激活 {team.expended.length}：{team.expended.map((o) => o.label).join("、")}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="empty-hint">进入 Turning Point 的 Firefight 后，这里显示双方剩余未激活干员。</p>
+      )}
+    </section>
+  );
+}
+
+export function GameShell() {
+  const session = useGameStore((s) => s.session);
+  const selectedOperativeId = useGameStore((s) => s.selectedOperativeId);
+  const selectedTargetId = useGameStore((s) => s.selectedTargetId);
+  const activeTool = useGameStore((s) => s.activeTool);
+  const moveMode = useGameStore((s) => s.moveMode);
+  const measureResult = useGameStore((s) => s.measureResult);
+  const deployPreview = useGameStore((s) => s.deployPreview);
+  const movePreview = useGameStore((s) => s.movePreview);
+  const error = useGameStore((s) => s.error);
+  const notice = useGameStore((s) => s.notice);
+  const seedDraft = useGameStore((s) => s.seedDraft);
+  const log = useGameStore((s) => s.log);
+  const reset = useGameStore((s) => s.reset);
+  const updateSeedDraft = useGameStore((s) => s.updateSeedDraft);
+  const dismiss = useGameStore((s) => s.dismiss);
+
+  // 预览/测距是高频临时状态：基础视图只在引擎状态或选择变化时重算（合法动作枚举较重）。
+  const baseView = useMemo(
+    () =>
+      buildGameView({
+        session,
+        selectedOperativeId,
+        selectedTargetId,
+        activeTool,
+        moveMode,
+        measureResult: null,
+        deployPreview: null,
+        movePreview: null,
+      }),
+    [session, selectedOperativeId, selectedTargetId, activeTool, moveMode],
+  );
+  const view: GameView = useMemo(
+    () => ({
+      ...baseView,
+      measure: measureResult,
+      deployPreview,
+      movePreview,
+    }),
+    [baseView, measureResult, deployPreview, movePreview],
+  );
+
+  const onNewGame = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    reset();
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="brand">
+          <h1>KillZone Local</h1>
+          <p>
+            Kill Team 第 3 版 · 纯本地数字对战台 · 固定版本 <code>{session.params.edition}</code>
+          </p>
+        </div>
+        <form className="new-game-form" onSubmit={onNewGame}>
+          <label htmlFor="seed-input">种子（同种子同动作序列可复现 · N2）</label>
+          <div className="new-game-row">
+            <input
+              id="seed-input"
+              data-testid="seed-input"
+              type="text"
+              value={seedDraft}
+              spellCheck={false}
+              onChange={(e) => updateSeedDraft(e.target.value)}
+              placeholder="输入随机种子"
+            />
+            <button type="submit" className="btn btn-primary" data-testid="new-game-btn">
+              新开一局
+            </button>
+          </div>
+        </form>
+      </header>
+
+      <section className="status-area">
+        <PhaseBar phase={view.phase} />
+        <ScoreBar score={view.score} />
+      </section>
+
+      {(error || notice) && (
+        <div className="banner-row">
+          {error && (
+            <div className="banner banner-error" role="alert" data-testid="error-banner">
+              <span>
+                <strong>操作未生效：</strong>
+                {error}
+              </span>
+              <button type="button" className="btn btn-small" onClick={() => dismiss()}>
+                关闭
+              </button>
+            </div>
+          )}
+          {notice && (
+            <div className="banner banner-notice" role="status" data-testid="notice-banner">
+              <span>{notice}</span>
+              {!error && (
+                <button type="button" className="btn btn-small" onClick={() => dismiss()}>
+                  关闭
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <main className="game-grid">
+        <OperativePanel view={view} />
+
+        <section className="panel board-panel" aria-label="棋盘与测距">
+          <MeasurePanel view={view} />
+          <BoardCanvas view={view} />
+          <div className="board-footnote">
+            <span>棋盘 30″ × 22″ · 坐标以英寸存储，仅在 Canvas 渲染时换算像素</span>
+            <span>拖动部署/移动时实时显示绿色可放置或红色原因；非法落点不会提交</span>
+          </div>
+        </section>
+
+        <div className="side-column">
+          <ActionPanel view={view} />
+          <ActivationQueue queue={view.activationQueue} />
+          <EventLog log={log} />
+        </div>
+      </main>
+
+      <footer className="app-footer">
+        <strong>实现口径（v4 M6 / rules-notes §18）：</strong>
+        第 3 版没有独立 scout 阶段——部署即 Conceal；v4 的「侦察先后手与移动范围」映射为部署选边、逐模型部署区高亮与
+        Strategy phase 的先后手选择（roll / choose initiative）。本地缺少任务包、战略诡计（ploy）与点数数据：本界面只提供
+        <strong> 无任务开放对战</strong>，VP 保留 <code>vp_comparison</code> 钩子并恒为 0–0；战略诡计轮次只能 Pass；UI
+        与引擎之间只经 <code>Action</code> 单入口（<code>engineBridge.applyAction → commit</code>）。
+      </footer>
+    </div>
+  );
+}

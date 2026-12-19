@@ -1,0 +1,696 @@
+import { enumerateCandidates } from "../ai/candidates";
+import { createOpenPlayGame } from "../data/openPlay";
+import {
+  DEFAULT_GAME_SEED,
+  defaultAlphaRoster,
+  defaultBetaRoster,
+  defaultOperativeLabel,
+} from "../data/defaultRosters";
+import { accessPointWalls } from "../engine/access";
+import {
+  charge,
+  dash,
+  deploy,
+  effectiveMoveIn,
+  fallBack,
+  finishMove,
+  reposition,
+} from "../engine/actions";
+import { BOARD_EDGES, dropZonePolygon, type BoardEdge } from "../engine/dropZone";
+import {
+  actionCost,
+  activationGate,
+  aplRemaining,
+  blockingWalls,
+  commit,
+  effectiveApl,
+  findOperative,
+  inControlRange,
+  inCover,
+  isCounteractWindow,
+  isVisible,
+  legalActions,
+  overlapsAt,
+} from "../engine/engine";
+import { KT3_PARAMS, type RuleParams } from "../engine/params";
+import { appendStep, createReplay } from "../engine/replay";
+import type {
+  Action,
+  ActionKind,
+  ActionSpec,
+  Context,
+  GameState,
+  Operative,
+  Point,
+  ReplayLog,
+  ReplayStep,
+  TeamId,
+} from "../engine/types";
+import {
+  baseGap,
+  circleFitsInZone,
+  distance,
+  pointInPolygon,
+  visibilityRatio,
+  type CoverGrade,
+  type Obstacle,
+} from "../geometry";
+
+/**
+ * 界面与引擎的唯一桥（M6，v4 §4.6「UI 与引擎之间只有 Action 一个入口」）。
+ *
+ * 架构约束（`tests/m6Architecture.test.ts` 静态断言）：
+ * - `src/ui` 下除本文件外，任何模块都不得直接 import `src/engine/**` / `src/ai/**` / `src/data/**`；
+ *   `src/app` 只能 import `src/ui/**` 与 Next/React 相关模块；
+ * - 唯一改变对局状态的入口是 `applyAction(state, replay, action, params)`，它只调用引擎
+ *   `commit(state, action, ctx)` 并把 `ReplayStep` 追加到回放；UI 不直接改 GameState、
+ *   不调 Action 内部方法、不自己拼 Action 闭包；
+ * - 其余导出全部是只读查询（合法动作列表、部署/移动落点预览、测距/视线/掩体、APL 余额等）。
+ *   预览函数内部会调用引擎的正式动作工厂来构造候选 Action（仍走同一套 `activationGate` /
+ *   `canExecute` 判定），但不会执行 apply，也不改任何状态。
+ * - 界面上展示的所有规则数值都从这里拿到的引擎状态/参数派生，不在 UI 硬编码规则值。
+ */
+
+export type {
+  Action,
+  ActionKind,
+  ActionSpec,
+  GameState,
+  Operative,
+  Point,
+  ReplayLog,
+  ReplayStep,
+  RuleParams,
+  TeamId,
+};
+export type { BoardEdge, CoverGrade };
+export { BOARD_EDGES, DEFAULT_GAME_SEED, KT3_PARAMS, defaultOperativeLabel };
+
+export interface UiGameSession {
+  state: GameState;
+  replay: ReplayLog;
+  params: RuleParams;
+  seed: string;
+}
+
+export interface CreateUiGameOptions {
+  seed?: string;
+  params?: RuleParams;
+}
+
+/** 建立一局无任务开放对战（双方使用默认 Legionaries 军表）与空回放日志。 */
+export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
+  const params = options.params ?? KT3_PARAMS;
+  const seed = options.seed === undefined ? DEFAULT_GAME_SEED : options.seed.trim();
+  if (seed === "") {
+    throw new Error("随机种子不能为空（N2：同种子可复现）");
+  }
+  const state = createOpenPlayGame({
+    seed,
+    alpha: defaultAlphaRoster(),
+    beta: defaultBetaRoster(),
+    params,
+  });
+  const replay = createReplay(seed, params.edition);
+  return { state, replay, params, seed };
+}
+
+/** 当前状态下引擎过滤后的合法动作（人类与 AI 共用同一套引擎闸门，AI 候选枚举器只做候选）。 */
+export function legalActionsFor(state: GameState, params: RuleParams): Action[] {
+  const ctx: Context = { params };
+  return legalActions(enumerateCandidates(state, params), state, ctx);
+}
+
+export interface ApplyActionResult {
+  ok: boolean;
+  state: GameState;
+  replay: ReplayLog;
+  reason?: "illegal" | "aborted";
+  detail?: string;
+}
+
+/**
+ * UI 唯一的对局状态写入口：只接受 `Action`，交给引擎 `commit` 判定并执行；
+ * 成功才返回新状态并追加回放步，失败原样返回状态与回放（不扣成本、不改哈希）。
+ * 回放日志按不可变方式复制，Zustand/React 的状态比较不会漏掉更新。
+ */
+export function applyAction(
+  state: GameState,
+  replay: ReplayLog,
+  action: Action,
+  params: RuleParams,
+): ApplyActionResult {
+  const ctx: Context = { params };
+  const result = commit(state, action, ctx);
+  if (!result.ok) {
+    return {
+      ok: false,
+      state,
+      replay,
+      reason: result.reason,
+      detail: result.detail,
+    };
+  }
+  const nextReplay: ReplayLog = {
+    ...replay,
+    steps: [...replay.steps],
+    llmWeights: { ...replay.llmWeights },
+  };
+  appendStep(nextReplay, result.step);
+  return { ok: true, state: result.state, replay: nextReplay };
+}
+
+/** 动作的实际成本（含 Breach 减费等动态成本，供 UI 显示）。 */
+export function actionCostFor(action: Action, state: GameState, params: RuleParams): { ap: number; cp?: number } {
+  return actionCost(action, state, params);
+}
+
+/** 生效 Move（含 Injured 惩罚），供移动范围高亮使用。 */
+export function effectiveMoveFor(op: Operative, params: RuleParams): number {
+  return effectiveMoveIn(op, params);
+}
+
+/** 当前是否可以在反击（counteract）窗口里行动（只读派生，直接复用引擎同口径判定）。 */
+export function inCounteractWindow(state: GameState): boolean {
+  return state.activeTeam !== null && isCounteractWindow(state, state.activeTeam);
+}
+
+// ---------------------------------------------------------------------------
+// 只读查询：部署落点预览 / 移动落点预览
+// ---------------------------------------------------------------------------
+
+export interface ActionPreview {
+  /** 预览用的落点（保留两位小数）。 */
+  point: Point;
+  legal: boolean;
+  /** 合法时是可直接 dispatch 的 Action；不合法为 null。 */
+  action: Action | null;
+  reason: string | null;
+}
+
+export type DeployPreview = ActionPreview;
+
+function round2(value: number): number {
+  const rounded = Math.round(value * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function insideBoard(point: Point, radius: number, params: RuleParams): boolean {
+  return (
+    point.x >= radius &&
+    point.x <= params.board.widthIn - radius &&
+    point.y >= radius &&
+    point.y <= params.board.depthIn - radius
+  );
+}
+
+/**
+ * 拖动/悬停时的实时部署合法性：在目标点构造一个 `deploy` Action（仍走 Action 入口），
+ * 用引擎闸门与动作自身 `canExecute` 判定；不修改任何状态。
+ */
+export function previewDeploy(
+  state: GameState,
+  opId: string,
+  to: Point,
+  params: RuleParams,
+): DeployPreview {
+  const point = { x: round2(to.x), y: round2(to.y) };
+  const op = findOperative(state, opId);
+  if (!op) {
+    return { point, legal: false, action: null, reason: `找不到干员 ${opId}` };
+  }
+  if (!Number.isFinite(to.x) || !Number.isFinite(to.y)) {
+    return { point, legal: false, action: null, reason: "落点坐标非法" };
+  }
+  const action = deploy(opId, point, `ui:deploy:${opId}:${point.x.toFixed(2)},${point.y.toFixed(2)}`);
+  const ctx: Context = { params };
+  const gate = activationGate(state, action, params);
+  if (gate !== null) {
+    return { point, legal: false, action: null, reason: gate };
+  }
+  if (action.canExecute(state, ctx)) {
+    return { point, legal: true, action, reason: null };
+  }
+  const zone = state.dropZones[op.team];
+  if (!zone) {
+    return { point, legal: false, action: null, reason: "尚未选择部署区" };
+  }
+  if (!pointOnBoard(point, params)) {
+    return { point, legal: false, action: null, reason: "落点超出棋盘范围" };
+  }
+  if (!insideBoard(point, op.baseRadius, params)) {
+    return { point, legal: false, action: null, reason: "基座超出棋盘边界" };
+  }
+  if (!circleFitsInZone({ position: point, baseRadius: op.baseRadius }, zone, params.deployEdgeBufferIn)) {
+    return { point, legal: false, action: null, reason: "基座必须完全位于己方部署区内" };
+  }
+  if (overlapsAt(state, op.id, point, op.baseRadius)) {
+    return { point, legal: false, action: null, reason: "与其他干员基座重叠" };
+  }
+  return { point, legal: false, action: null, reason: "该落点不满足部署条件" };
+}
+
+export type MovePreviewKind = "reposition" | "dash" | "fall_back" | "charge" | "finish_move";
+
+export interface MovePreview extends ActionPreview {
+  kind: MovePreviewKind;
+}
+
+const MOVE_LABELS: Record<MovePreviewKind, string> = {
+  reposition: "移动",
+  dash: "冲刺",
+  fall_back: "后撤",
+  charge: "冲锋",
+  finish_move: "完成移动",
+};
+
+function enemyControlRangeAt(
+  state: GameState,
+  op: Operative,
+  point: Point,
+  params: RuleParams,
+): Operative[] {
+  const moved: Operative = { ...op, position: point };
+  return state.operatives.filter(
+    (enemy) =>
+      enemy.team !== op.team &&
+      enemy.deployed &&
+      enemy.woundsCurrent > 0 &&
+      inControlRange({ ...state, operatives: [moved, enemy] }, moved, enemy, params.controlRangeIn),
+  );
+}
+
+function buildMoveAction(
+  opId: string,
+  kind: MovePreviewKind,
+  point: Point,
+  params: RuleParams,
+): Action {
+  const suffix = `${opId}:${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+  switch (kind) {
+    case "reposition":
+      return reposition(opId, point, params, `ui:reposition:${suffix}`);
+    case "dash":
+      return dash(opId, point, params, `ui:dash:${suffix}`);
+    case "fall_back":
+      return fallBack(opId, point, params, `ui:fallBack:${suffix}`);
+    case "charge":
+      return charge(opId, point, params, `ui:charge:${suffix}`);
+    case "finish_move":
+      return finishMove(opId, point, `ui:finishMove:${suffix}`);
+  }
+}
+
+function moveCapFor(
+  state: GameState,
+  op: Operative,
+  kind: MovePreviewKind,
+  params: RuleParams,
+): number {
+  const move = effectiveMoveIn(op, params);
+  let base: number;
+  switch (kind) {
+    case "reposition":
+    case "fall_back":
+      base = move;
+      break;
+    case "dash":
+      base = Math.min(move, params.dashCapIn);
+      break;
+    case "charge":
+      base = move + params.chargeBonusIn;
+      break;
+    case "finish_move":
+      base = state.pendingMove
+        ? Math.max(0, state.pendingMove.allowanceIn - state.pendingMove.movedIn)
+        : 0;
+      break;
+  }
+  if (state.counteracting && kind !== "finish_move") {
+    return Math.min(base, params.counteract.moveCapIn);
+  }
+  return base;
+}
+
+/**
+ * 拖动/悬停时的实时移动落点合法性（Reposition / Dash / Fall Back / Charge / finish_move）。
+ * 与 `previewDeploy` 一样只构造正式 Action 并用引擎闸门、canExecute 与几何条件判定，不写状态。
+ */
+export function previewMove(
+  state: GameState,
+  actorId: string,
+  kind: MovePreviewKind,
+  to: Point,
+  params: RuleParams,
+): MovePreview {
+  const point = { x: round2(to.x), y: round2(to.y) };
+  const op = findOperative(state, actorId);
+  const illegal = (reason: string): MovePreview => ({
+    kind,
+    point,
+    legal: false,
+    action: null,
+    reason,
+  });
+  if (!op) return illegal(`找不到干员 ${actorId}`);
+  if (!Number.isFinite(to.x) || !Number.isFinite(to.y)) return illegal("落点坐标非法");
+  const action = buildMoveAction(actorId, kind, point, params);
+  const ctx: Context = { params };
+  const gate = activationGate(state, action, params);
+  if (gate !== null) return illegal(gate);
+  // 引擎移动动作只校验重叠与距离（未内置棋盘边界）；界面预览按「基座完全在棋盘内」先行拦截。
+  if (!insideBoard(point, op.baseRadius, params)) return illegal("基座超出棋盘边界");
+  if (action.canExecute(state, ctx)) {
+    return { kind, point, legal: true, action, reason: null };
+  }
+
+  const label = MOVE_LABELS[kind];
+  if (overlapsAt(state, op.id, point, op.baseRadius)) return illegal("与其他干员基座重叠");
+  if (kind === "finish_move") {
+    const remaining = moveCapFor(state, op, kind, params);
+    if (distance(op.position, point) > remaining + 1e-9) {
+      return illegal(`剩余移动距离不足（剩 ${remaining.toFixed(2)}″）`);
+    }
+    if (enemyControlRangeAt(state, op, point, params).length > 0) {
+      return illegal("不能停在敌方 control range 内");
+    }
+    return illegal("该落点不满足剩余移动条件");
+  }
+  const cap = moveCapFor(state, op, kind, params);
+  if (distance(op.position, point) > cap + 1e-9) {
+    return illegal(`超过${label}距离上限 ${cap.toFixed(2)}″`);
+  }
+  const startsInEnemyRange = enemyControlRangeAt(state, op, op.position, params).length > 0;
+  const inEnemyRange = enemyControlRangeAt(state, op, point, params).length > 0;
+  if (kind === "charge" && op.order === "conceal") {
+    return illegal("Conceal order 不能 Charge");
+  }
+  if (kind === "fall_back") {
+    if (!startsInEnemyRange) return illegal("Fall Back 必须从敌方 control range 内开始");
+  } else if (startsInEnemyRange) {
+    return illegal(`${label}不能从敌方 control range 内开始`);
+  }
+  if (kind === "charge") {
+    if (!inEnemyRange) return illegal("Charge 必须停在某名敌方的 control range 内");
+  } else if (inEnemyRange) {
+    return illegal(`不能停在敌方 control range 内`);
+  }
+  return illegal(`不满足${label}条件（可能受 order、行动限次或地形限制）`);
+}
+
+// ---------------------------------------------------------------------------
+// 只读查询：部署区 / APL / 测距 / 视线 / 掩体
+// ---------------------------------------------------------------------------
+
+/** 开放对战四条棋盘边对应的部署区多边形（选边预览用）。 */
+export function edgeDropZones(params: RuleParams): Record<BoardEdge, Point[]> {
+  return {
+    top: dropZonePolygon("top", params),
+    bottom: dropZonePolygon("bottom", params),
+    left: dropZonePolygon("left", params),
+    right: dropZonePolygon("right", params),
+  };
+}
+
+export interface OperativeApl {
+  effective: number;
+  remaining: number;
+}
+
+export function operativeApl(op: Operative): OperativeApl {
+  return { effective: effectiveApl(op), remaining: aplRemaining(op) };
+}
+
+/** 与引擎 `inCover` 相同的掩体墙线集合（Blocking/Heavy 地形轮廓 + access point 墙线）。 */
+function coverObstacles(state: GameState): Obstacle[] {
+  const walls: Obstacle[] = [];
+  for (const terrain of state.terrain) {
+    if (terrain.kind !== "blocking" && terrain.kind !== "heavy") continue;
+    for (let i = 0; i < terrain.outline.length; i++) {
+      walls.push({
+        kind: "wall",
+        a: terrain.outline[i]!,
+        b: terrain.outline[(i + 1) % terrain.outline.length]!,
+      });
+    }
+  }
+  for (const ap of state.accessPoints) {
+    for (const seg of accessPointWalls(ap)) {
+      walls.push({ kind: "wall", a: seg.a, b: seg.b });
+    }
+  }
+  return walls;
+}
+
+export interface CoverInfo {
+  visible: boolean;
+  inCover: boolean;
+  grade: CoverGrade;
+  label: string;
+}
+
+const COVER_LABELS: Record<CoverGrade, string> = {
+  none: "无掩体",
+  light: "轻掩体",
+  heavy: "重掩体",
+};
+
+function coverageGrade(covered: boolean, ratio: number, params: RuleParams): CoverGrade {
+  if (!covered) return "none";
+  return ratio < params.cover.heavyRatio ? "heavy" : "light";
+}
+
+/** 目标相对攻击者的视线与掩体状态（只读，规则判定复用引擎）。 */
+export function coverInfo(
+  state: GameState,
+  attackerId: string,
+  targetId: string,
+  params: RuleParams,
+): CoverInfo | null {
+  const attacker = findOperative(state, attackerId);
+  const target = findOperative(state, targetId);
+  if (!attacker || !target) return null;
+  const visible = isVisible(state, attacker, target);
+  const covered = inCover(state, attacker, target, params);
+  const ratio = visibilityRatio(
+    attacker.position,
+    { position: target.position, baseRadius: target.baseRadius },
+    coverObstacles(state),
+  );
+  const grade = coverageGrade(covered, ratio, params);
+  return { visible, inCover: covered, grade, label: COVER_LABELS[grade] };
+}
+
+export interface MeasureWeaponCheck {
+  weaponId: string;
+  name: string;
+  rangeIn: number | null;
+  inRange: boolean;
+}
+
+export type MeasureVerdict = "ok" | "partial" | "fail" | "neutral";
+
+export interface MeasureResult {
+  /** 原始输入点（世界英寸坐标）。 */
+  rawFrom: Point;
+  rawTo: Point;
+  /** 吸附到干员基座中心后的线段端点。 */
+  from: Point;
+  to: Point;
+  /** 线段长度（英寸，中心到中心）。 */
+  distanceIn: number;
+  /** 基座边缘间距（英寸）；无攻击者时为 null。 */
+  gapIn: number | null;
+  fromOperativeId: string | null;
+  toOperativeId: string | null;
+  /** 用于判定射程/视线的干员：显式指定，或起点吸附到的干员。 */
+  attackerId: string | null;
+  targetId: string | null;
+  rangeOk: boolean | null;
+  losOk: boolean | null;
+  cover: CoverGrade | null;
+  weapons: MeasureWeaponCheck[];
+  verdict: MeasureVerdict;
+  color: string;
+  /** 画在测距线旁的简短标签。 */
+  label: string;
+  statusText: string;
+}
+
+export interface MeasureOptions {
+  /** 显式指定攻击者 id；指定且有效时起点吸附到该干员。不传则用起点吸附到的干员。 */
+  attackerId?: string | null;
+  params?: RuleParams;
+  /** 端点吸附到干员圆心的半径（英寸，默认 1.5）。 */
+  snapIn?: number;
+}
+
+const MEASURE_COLORS: Record<MeasureVerdict, string> = {
+  ok: "#2ecc71",
+  partial: "#f1c40f",
+  fail: "#e74c3c",
+  neutral: "#9fb3c8",
+};
+
+function nearestOperative(
+  state: GameState,
+  point: Point,
+  maxIn: number,
+  excludeId?: string,
+): Operative | null {
+  let best: Operative | null = null;
+  let bestDist = maxIn;
+  for (const op of state.operatives) {
+    if (!op.deployed || op.woundsCurrent <= 0) continue;
+    if (excludeId && op.id === excludeId) continue;
+    const d = distance(op.position, point);
+    if (d <= bestDist) {
+      best = op;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+export function measureColor(verdict: MeasureVerdict): string {
+  return MEASURE_COLORS[verdict];
+}
+
+/**
+ * 测距线：拖一条线给出英寸距离；若起点（或指定攻击者）是干员，再按引擎几何/规则给出
+ * 射程与视线判定（绿色 = 射程与视线都满足、黄色 = 只满足其一、红色 = 都不满足、灰蓝 = 仅测距）。
+ * 起点会自动吸附到 1.5" 内的已部署干员；指定 attackerId 时强制以该干员为起点与判定者。
+ */
+export function measureLine(
+  state: GameState,
+  rawFrom: Point,
+  rawTo: Point,
+  options: MeasureOptions = {},
+): MeasureResult {
+  const params = options.params ?? KT3_PARAMS;
+  const snapIn = options.snapIn ?? 1.5;
+  const requested = options.attackerId ? findOperative(state, options.attackerId) : undefined;
+  const requestedAttacker =
+    requested && requested.deployed && requested.woundsCurrent > 0 ? requested : null;
+  const nearFrom = nearestOperative(state, rawFrom, snapIn);
+  const attacker = requestedAttacker ?? nearFrom;
+  const from = attacker ? { ...attacker.position } : { ...rawFrom };
+  const nearTo = nearestOperative(state, rawTo, snapIn, attacker?.id);
+  const to = nearTo ? { ...nearTo.position } : { ...rawTo };
+  const distanceIn = distance(from, to);
+
+  const weapons: MeasureWeaponCheck[] = [];
+  let gapIn: number | null = null;
+  let rangeOk: boolean | null = null;
+  let losOk: boolean | null = null;
+  let cover: CoverGrade | null = null;
+
+  if (attacker) {
+    if (nearTo) {
+      gapIn = baseGap(attacker, nearTo);
+    } else {
+      gapIn = Math.max(0, distance(attacker.position, rawTo) - attacker.baseRadius);
+    }
+    for (const weapon of attacker.weapons) {
+      if (weapon.kind !== "ranged") continue;
+      weapons.push({
+        weaponId: weapon.id,
+        name: weapon.name,
+        rangeIn: weapon.rangeIn,
+        inRange: weapon.rangeIn === null || gapIn <= weapon.rangeIn,
+      });
+    }
+    rangeOk = weapons.length > 0 && weapons.some((w) => w.inRange);
+    if (nearTo) {
+      losOk = isVisible(state, attacker, nearTo);
+      const info = coverInfo(state, attacker.id, nearTo.id, params);
+      cover = info?.grade ?? null;
+    } else {
+      // 视线只看 Blocking 地形/access point 墙线（与引擎 isVisible 一致）；掩体等级看 Blocking+Heavy。
+      const losRatio = visibilityRatio(
+        attacker.position,
+        { position: rawTo, baseRadius: 0.01 },
+        blockingWalls(state),
+      );
+      losOk = losRatio > 0;
+      const coverRatio = visibilityRatio(
+        attacker.position,
+        { position: rawTo, baseRadius: 0.01 },
+        coverObstacles(state),
+      );
+      cover = coverageGrade(coverRatio < 1, coverRatio, params);
+    }
+  }
+
+  let verdict: MeasureVerdict = "neutral";
+  if (attacker) {
+    if (rangeOk && losOk) verdict = "ok";
+    else if (rangeOk || losOk) verdict = "partial";
+    else verdict = "fail";
+  }
+
+  const coverText =
+    cover === null ? "—" : cover === "none" ? "无" : cover === "light" ? "轻" : "重";
+  let statusText: string;
+  if (!attacker) {
+    statusText = "仅测距（起点不在干员旁，未判定射程/视线）";
+  } else {
+    const rangeText =
+      weapons.length === 0
+        ? "无远程武器"
+        : rangeOk
+          ? `满足（${weapons
+              .filter((w) => w.inRange)
+              .map((w) => w.name)
+              .join("、")}）`
+          : "不足";
+    const gapText = gapIn === null ? "" : ` · 基座间距 ${gapIn.toFixed(2)}″`;
+    statusText = `射程：${rangeText}${gapText} · 视线：${losOk ? "通" : "阻挡"} · 掩体：${coverText}`;
+  }
+
+  return {
+    rawFrom: { ...rawFrom },
+    rawTo: { ...rawTo },
+    from,
+    to,
+    distanceIn,
+    gapIn,
+    fromOperativeId: attacker?.id ?? null,
+    toOperativeId: nearTo?.id ?? null,
+    attackerId: attacker?.id ?? null,
+    targetId: nearTo?.id ?? null,
+    rangeOk,
+    losOk,
+    cover,
+    weapons,
+    verdict,
+    color: MEASURE_COLORS[verdict],
+    label: `${distanceIn.toFixed(2)}″`,
+    statusText,
+  };
+}
+
+/** 仅用于界面展示动作参数的纯函数：动作 spec 的坐标/边/目标等只读读取。 */
+export function actionSpecOf(action: Action): ActionSpec | undefined {
+  return action.spec;
+}
+
+/** 点是否在棋盘矩形内（供渲染与测试使用）。 */
+export function pointOnBoard(point: Point, params: RuleParams): boolean {
+  return (
+    point.x >= 0 &&
+    point.x <= params.board.widthIn &&
+    point.y >= 0 &&
+    point.y <= params.board.depthIn
+  );
+}
+
+/** 选边阶段：点落在哪条棋盘边的部署带内（多条边重叠时优先面积最小/第一条命中）。 */
+export function edgeForPoint(point: Point, params: RuleParams): BoardEdge | null {
+  if (!pointOnBoard(point, params)) return null;
+  const zones = edgeDropZones(params);
+  for (const edge of BOARD_EDGES) {
+    if (pointInPolygon(point, zones[edge])) return edge;
+  }
+  return null;
+}

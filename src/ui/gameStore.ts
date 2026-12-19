@@ -1,0 +1,71 @@
+import { create } from "zustand";
+import type { Action, MovePreviewKind, Point } from "./engineBridge";
+import {
+  boardClick,
+  clearDeployPreview,
+  clearMeasure,
+  clearMovePreview,
+  commitDeployPreview,
+  commitMovePreview,
+  createInitialUiState,
+  dispatchAction,
+  measureAt,
+  previewDeployAt,
+  previewMoveAt,
+  resetGame,
+  selectOperative,
+  selectTarget,
+  setActiveTool,
+  setMoveMode,
+  setSeedDraft,
+  type MeasureOptions,
+  type UiState,
+} from "./gameController";
+import type { BoardTool } from "./viewModel";
+
+export interface GameActions {
+  dispatch: (action: Action) => void;
+  reset: (seed?: string) => void;
+  updateSeedDraft: (value: string) => void;
+  setTool: (tool: BoardTool) => void;
+  selectOperative: (id: string | null) => void;
+  selectTarget: (id: string | null) => void;
+  setMoveMode: (kind: MovePreviewKind | null) => void;
+  previewDeployAt: (point: Point, opId?: string | null) => void;
+  commitDeployPreview: () => void;
+  clearDeployPreview: () => void;
+  previewMoveAt: (point: Point) => void;
+  commitMovePreview: () => void;
+  clearMovePreview: () => void;
+  measureAt: (from: Point, to: Point, options?: MeasureOptions) => void;
+  clearMeasure: () => void;
+  boardClick: (point: Point) => void;
+  dismiss: () => void;
+}
+
+export type GameStore = UiState & GameActions;
+
+/**
+ * Zustand 5 store：只把 `gameController.ts` 的纯函数接到 React。
+ * 所有对局写入都落到 `dispatch` → `dispatchAction` → `engineBridge.applyAction` → 引擎 `commit`。
+ */
+export const useGameStore = create<GameStore>()((set) => ({
+  ...createInitialUiState(),
+  dispatch: (action) => set((s) => dispatchAction(s, action)),
+  reset: (seed) => set((s) => resetGame(s, seed)),
+  updateSeedDraft: (value) => set((s) => setSeedDraft(s, value)),
+  setTool: (tool) => set((s) => setActiveTool(s, tool)),
+  selectOperative: (id) => set((s) => selectOperative(s, id)),
+  selectTarget: (id) => set((s) => selectTarget(s, id)),
+  setMoveMode: (kind) => set((s) => setMoveMode(s, kind)),
+  previewDeployAt: (point, opId) => set((s) => previewDeployAt(s, point, opId)),
+  commitDeployPreview: () => set((s) => commitDeployPreview(s)),
+  clearDeployPreview: () => set((s) => clearDeployPreview(s)),
+  previewMoveAt: (point) => set((s) => previewMoveAt(s, point)),
+  commitMovePreview: () => set((s) => commitMovePreview(s)),
+  clearMovePreview: () => set((s) => clearMovePreview(s)),
+  measureAt: (from, to, options) => set((s) => measureAt(s, from, to, options)),
+  clearMeasure: () => set((s) => clearMeasure(s)),
+  boardClick: (point) => set((s) => boardClick(s, point)),
+  dismiss: () => set({ error: null, notice: null }),
+}));
