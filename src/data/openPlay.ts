@@ -1,6 +1,8 @@
 import { KT3_PARAMS, assertComplete, type RuleParams } from "../engine/params";
 import type { GameState } from "../engine/types";
 import { assertValidRoster, rosterToOperatives, type Roster } from "./roster";
+import type { TeamRegistry } from "./team";
+import { TEAM_REGISTRY } from "./teams";
 
 /**
  * 无任务开放对战开局（[LR] p.1）：
@@ -17,27 +19,36 @@ import { assertValidRoster, rosterToOperatives, type Roster } from "./roster";
  *   开放对战恒 0–0 ⇒ 平局；VP 结算与审计口径见 §14）。
  * - KT3 没有独立 scout 阶段：部署即给 Conceal order（[LR] p.1）。
  */
-export interface OpenPlaySetup {
+export interface OpenPlaySetup<R extends string = string> {
   seed: string;
-  alpha: Roster;
-  beta: Roster;
+  alpha: Roster<R>;
+  beta: Roster<R>;
   /** 默认 KT3_PARAMS。 */
   params?: RuleParams;
   /** 基座半径占位（英寸，默认 1；官方套件基座尺寸未读，§13）。 */
   baseRadiusIn?: number;
+  /** 队伍注册表覆盖（M9 数据驱动；默认内置 TEAM_REGISTRY）。 */
+  teams?: TeamRegistry;
 }
 
-export function createOpenPlayGame(setup: OpenPlaySetup): GameState {
+export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySetup<R>): GameState {
   const params = setup.params ?? KT3_PARAMS;
   assertComplete(params);
   if (typeof setup.seed !== "string" || setup.seed.trim() === "") {
     throw new Error("开放对战需要非空随机种子（N2：同种子可复现）");
   }
-  assertValidRoster(setup.alpha);
-  assertValidRoster(setup.beta);
+  const registry = setup.teams ?? TEAM_REGISTRY;
+  assertValidRoster(setup.alpha, registry);
+  assertValidRoster(setup.beta, registry);
 
-  const alphaOps = rosterToOperatives(setup.alpha, "alpha", { baseRadiusIn: setup.baseRadiusIn });
-  const betaOps = rosterToOperatives(setup.beta, "beta", { baseRadiusIn: setup.baseRadiusIn });
+  const alphaOps = rosterToOperatives(setup.alpha, "alpha", {
+    baseRadiusIn: setup.baseRadiusIn,
+    teams: registry,
+  });
+  const betaOps = rosterToOperatives(setup.beta, "beta", {
+    baseRadiusIn: setup.baseRadiusIn,
+    teams: registry,
+  });
   const seen = new Set<string>();
   for (const op of [...alphaOps, ...betaOps]) {
     if (seen.has(op.id)) throw new Error(`双方干员 id 重复：${op.id}（跨队 id 必须唯一）`);

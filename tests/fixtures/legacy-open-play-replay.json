@@ -1,0 +1,2272 @@
+{
+  "description": "Stage 11–15 期间生成的完整开放对战回放（6+6 Legionaries，4 TP，game_end）。M9 重构数据层后旧回放仍须逐步重放并得到同一终局哈希。",
+  "seed": "legacy-m7-open-play-baseline",
+  "edition": "kt3-ulog-2026-11",
+  "finalStateHash": "2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32",
+  "finalPhase": "game_end",
+  "finalTp": 4,
+  "commits": 133,
+  "rngDrawn": 16,
+  "log": {
+    "seed": "legacy-m7-open-play-baseline",
+    "edition": "kt3-ulog-2026-11",
+    "steps": [
+      {
+        "seq": 0,
+        "phase": "setup",
+        "actorId": "system",
+        "actionId": "flow:startDeployment",
+        "actionKind": "start_deployment",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 2,
+        "action": {
+          "id": "flow:startDeployment",
+          "kind": "start_deployment",
+          "actorId": "system"
+        }
+      },
+      {
+        "seq": 1,
+        "phase": "deploy",
+        "actorId": "alpha",
+        "actionId": "flow:chooseDropZone:alpha",
+        "actionKind": "choose_drop_zone",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:chooseDropZone:alpha",
+          "kind": "choose_drop_zone",
+          "actorId": "alpha",
+          "edge": "top"
+        }
+      },
+      {
+        "seq": 2,
+        "phase": "deploy",
+        "actorId": "a-lead",
+        "actionId": "deploy:a-lead",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:a-lead",
+          "kind": "deploy",
+          "actorId": "a-lead",
+          "to": {
+            "x": 3,
+            "y": 2
+          }
+        }
+      },
+      {
+        "seq": 3,
+        "phase": "deploy",
+        "actorId": "a-anointed",
+        "actionId": "deploy:a-anointed",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:a-anointed",
+          "kind": "deploy",
+          "actorId": "a-anointed",
+          "to": {
+            "x": 7.5,
+            "y": 2
+          }
+        }
+      },
+      {
+        "seq": 4,
+        "phase": "deploy",
+        "actorId": "b-lead",
+        "actionId": "deploy:b-lead",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:b-lead",
+          "kind": "deploy",
+          "actorId": "b-lead",
+          "to": {
+            "x": 3,
+            "y": 20
+          }
+        }
+      },
+      {
+        "seq": 5,
+        "phase": "deploy",
+        "actorId": "b-shrivetalon",
+        "actionId": "deploy:b-shrivetalon",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:b-shrivetalon",
+          "kind": "deploy",
+          "actorId": "b-shrivetalon",
+          "to": {
+            "x": 7.5,
+            "y": 20
+          }
+        }
+      },
+      {
+        "seq": 6,
+        "phase": "deploy",
+        "actorId": "a-balefire",
+        "actionId": "deploy:a-balefire",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:a-balefire",
+          "kind": "deploy",
+          "actorId": "a-balefire",
+          "to": {
+            "x": 12,
+            "y": 2
+          }
+        }
+      },
+      {
+        "seq": 7,
+        "phase": "deploy",
+        "actorId": "a-butcher",
+        "actionId": "deploy:a-butcher",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:a-butcher",
+          "kind": "deploy",
+          "actorId": "a-butcher",
+          "to": {
+            "x": 16.5,
+            "y": 2
+          }
+        }
+      },
+      {
+        "seq": 8,
+        "phase": "deploy",
+        "actorId": "b-icon",
+        "actionId": "deploy:b-icon",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:b-icon",
+          "kind": "deploy",
+          "actorId": "b-icon",
+          "to": {
+            "x": 12,
+            "y": 20
+          }
+        }
+      },
+      {
+        "seq": 9,
+        "phase": "deploy",
+        "actorId": "b-heavy",
+        "actionId": "deploy:b-heavy",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:b-heavy",
+          "kind": "deploy",
+          "actorId": "b-heavy",
+          "to": {
+            "x": 16.5,
+            "y": 20
+          }
+        }
+      },
+      {
+        "seq": 10,
+        "phase": "deploy",
+        "actorId": "a-gunner",
+        "actionId": "deploy:a-gunner",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:a-gunner",
+          "kind": "deploy",
+          "actorId": "a-gunner",
+          "to": {
+            "x": 21,
+            "y": 2
+          }
+        }
+      },
+      {
+        "seq": 11,
+        "phase": "deploy",
+        "actorId": "a-warrior",
+        "actionId": "deploy:a-warrior",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:a-warrior",
+          "kind": "deploy",
+          "actorId": "a-warrior",
+          "to": {
+            "x": 25.5,
+            "y": 2
+          }
+        }
+      },
+      {
+        "seq": 12,
+        "phase": "deploy",
+        "actorId": "b-gunner",
+        "actionId": "deploy:b-gunner",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:b-gunner",
+          "kind": "deploy",
+          "actorId": "b-gunner",
+          "to": {
+            "x": 21,
+            "y": 20
+          }
+        }
+      },
+      {
+        "seq": 13,
+        "phase": "deploy",
+        "actorId": "b-warrior",
+        "actionId": "deploy:b-warrior",
+        "actionKind": "deploy",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "deploy:b-warrior",
+          "kind": "deploy",
+          "actorId": "b-warrior",
+          "to": {
+            "x": 25.5,
+            "y": 20
+          }
+        }
+      },
+      {
+        "seq": 14,
+        "phase": "turning_point",
+        "actorId": "system",
+        "actionId": "flow:rollInitiative",
+        "actionKind": "roll_initiative",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 2,
+        "action": {
+          "id": "flow:rollInitiative",
+          "kind": "roll_initiative",
+          "actorId": "system"
+        }
+      },
+      {
+        "seq": 15,
+        "phase": "turning_point",
+        "actorId": "beta",
+        "actionId": "flow:chooseInitiative:beta",
+        "actionKind": "choose_initiative",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:chooseInitiative:beta",
+          "kind": "choose_initiative",
+          "actorId": "beta",
+          "chosenTeam": "beta"
+        }
+      },
+      {
+        "seq": 16,
+        "phase": "turning_point",
+        "actorId": "beta",
+        "actionId": "flow:passGambit:beta",
+        "actionKind": "pass_gambit",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:passGambit:beta",
+          "kind": "pass_gambit",
+          "actorId": "beta"
+        }
+      },
+      {
+        "seq": 17,
+        "phase": "turning_point",
+        "actorId": "alpha",
+        "actionId": "flow:passGambit:alpha",
+        "actionKind": "pass_gambit",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:passGambit:alpha",
+          "kind": "pass_gambit",
+          "actorId": "alpha"
+        }
+      },
+      {
+        "seq": 18,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "spendCp:b-lead",
+        "actionKind": "spend_cp",
+        "cost": {
+          "ap": 0,
+          "cp": 1
+        },
+        "rngDraws": 1,
+        "action": {
+          "id": "spendCp:b-lead",
+          "kind": "spend_cp",
+          "actorId": "b-lead",
+          "cpCost": 1,
+          "diceCount": 1,
+          "reason": "command_re_roll"
+        }
+      },
+      {
+        "seq": 19,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "order:b-lead",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-lead",
+          "kind": "activate",
+          "actorId": "b-lead",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 20,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "endAct:b-lead",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-lead",
+          "kind": "end_activation",
+          "actorId": "b-lead"
+        }
+      },
+      {
+        "seq": 21,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "spendCp:a-lead",
+        "actionKind": "spend_cp",
+        "cost": {
+          "ap": 0,
+          "cp": 1
+        },
+        "rngDraws": 1,
+        "action": {
+          "id": "spendCp:a-lead",
+          "kind": "spend_cp",
+          "actorId": "a-lead",
+          "cpCost": 1,
+          "diceCount": 1,
+          "reason": "command_re_roll"
+        }
+      },
+      {
+        "seq": 22,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "order:a-lead",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-lead",
+          "kind": "activate",
+          "actorId": "a-lead",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 23,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "endAct:a-lead",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-lead",
+          "kind": "end_activation",
+          "actorId": "a-lead"
+        }
+      },
+      {
+        "seq": 24,
+        "phase": "turning_point",
+        "actorId": "b-shrivetalon",
+        "actionId": "order:b-shrivetalon",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-shrivetalon",
+          "kind": "activate",
+          "actorId": "b-shrivetalon",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 25,
+        "phase": "turning_point",
+        "actorId": "b-shrivetalon",
+        "actionId": "endAct:b-shrivetalon",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-shrivetalon",
+          "kind": "end_activation",
+          "actorId": "b-shrivetalon"
+        }
+      },
+      {
+        "seq": 26,
+        "phase": "turning_point",
+        "actorId": "a-anointed",
+        "actionId": "order:a-anointed",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-anointed",
+          "kind": "activate",
+          "actorId": "a-anointed",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 27,
+        "phase": "turning_point",
+        "actorId": "a-anointed",
+        "actionId": "endAct:a-anointed",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-anointed",
+          "kind": "end_activation",
+          "actorId": "a-anointed"
+        }
+      },
+      {
+        "seq": 28,
+        "phase": "turning_point",
+        "actorId": "b-icon",
+        "actionId": "order:b-icon",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-icon",
+          "kind": "activate",
+          "actorId": "b-icon",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 29,
+        "phase": "turning_point",
+        "actorId": "b-icon",
+        "actionId": "endAct:b-icon",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-icon",
+          "kind": "end_activation",
+          "actorId": "b-icon"
+        }
+      },
+      {
+        "seq": 30,
+        "phase": "turning_point",
+        "actorId": "a-balefire",
+        "actionId": "order:a-balefire",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-balefire",
+          "kind": "activate",
+          "actorId": "a-balefire",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 31,
+        "phase": "turning_point",
+        "actorId": "a-balefire",
+        "actionId": "endAct:a-balefire",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-balefire",
+          "kind": "end_activation",
+          "actorId": "a-balefire"
+        }
+      },
+      {
+        "seq": 32,
+        "phase": "turning_point",
+        "actorId": "b-heavy",
+        "actionId": "order:b-heavy",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-heavy",
+          "kind": "activate",
+          "actorId": "b-heavy",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 33,
+        "phase": "turning_point",
+        "actorId": "b-heavy",
+        "actionId": "endAct:b-heavy",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-heavy",
+          "kind": "end_activation",
+          "actorId": "b-heavy"
+        }
+      },
+      {
+        "seq": 34,
+        "phase": "turning_point",
+        "actorId": "a-butcher",
+        "actionId": "order:a-butcher",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-butcher",
+          "kind": "activate",
+          "actorId": "a-butcher",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 35,
+        "phase": "turning_point",
+        "actorId": "a-butcher",
+        "actionId": "endAct:a-butcher",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-butcher",
+          "kind": "end_activation",
+          "actorId": "a-butcher"
+        }
+      },
+      {
+        "seq": 36,
+        "phase": "turning_point",
+        "actorId": "b-gunner",
+        "actionId": "order:b-gunner",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-gunner",
+          "kind": "activate",
+          "actorId": "b-gunner",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 37,
+        "phase": "turning_point",
+        "actorId": "b-gunner",
+        "actionId": "endAct:b-gunner",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-gunner",
+          "kind": "end_activation",
+          "actorId": "b-gunner"
+        }
+      },
+      {
+        "seq": 38,
+        "phase": "turning_point",
+        "actorId": "a-gunner",
+        "actionId": "order:a-gunner",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-gunner",
+          "kind": "activate",
+          "actorId": "a-gunner",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 39,
+        "phase": "turning_point",
+        "actorId": "a-gunner",
+        "actionId": "endAct:a-gunner",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-gunner",
+          "kind": "end_activation",
+          "actorId": "a-gunner"
+        }
+      },
+      {
+        "seq": 40,
+        "phase": "turning_point",
+        "actorId": "b-warrior",
+        "actionId": "order:b-warrior",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-warrior",
+          "kind": "activate",
+          "actorId": "b-warrior",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 41,
+        "phase": "turning_point",
+        "actorId": "b-warrior",
+        "actionId": "endAct:b-warrior",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-warrior",
+          "kind": "end_activation",
+          "actorId": "b-warrior"
+        }
+      },
+      {
+        "seq": 42,
+        "phase": "turning_point",
+        "actorId": "a-warrior",
+        "actionId": "order:a-warrior",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-warrior",
+          "kind": "activate",
+          "actorId": "a-warrior",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 43,
+        "phase": "turning_point",
+        "actorId": "a-warrior",
+        "actionId": "endAct:a-warrior",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-warrior",
+          "kind": "end_activation",
+          "actorId": "a-warrior"
+        }
+      },
+      {
+        "seq": 44,
+        "phase": "turning_point",
+        "actorId": "system",
+        "actionId": "flow:rollInitiative",
+        "actionKind": "roll_initiative",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 2,
+        "action": {
+          "id": "flow:rollInitiative",
+          "kind": "roll_initiative",
+          "actorId": "system"
+        }
+      },
+      {
+        "seq": 45,
+        "phase": "turning_point",
+        "actorId": "alpha",
+        "actionId": "flow:chooseInitiative:alpha",
+        "actionKind": "choose_initiative",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:chooseInitiative:alpha",
+          "kind": "choose_initiative",
+          "actorId": "alpha",
+          "chosenTeam": "alpha"
+        }
+      },
+      {
+        "seq": 46,
+        "phase": "turning_point",
+        "actorId": "alpha",
+        "actionId": "flow:gambit:alpha:gambit-demo",
+        "actionKind": "strategic_gambit",
+        "cost": {
+          "ap": 0,
+          "cp": 1
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:gambit:alpha:gambit-demo",
+          "kind": "strategic_gambit",
+          "actorId": "alpha",
+          "ployId": "gambit-demo"
+        }
+      },
+      {
+        "seq": 47,
+        "phase": "turning_point",
+        "actorId": "beta",
+        "actionId": "flow:passGambit:beta",
+        "actionKind": "pass_gambit",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:passGambit:beta",
+          "kind": "pass_gambit",
+          "actorId": "beta"
+        }
+      },
+      {
+        "seq": 48,
+        "phase": "turning_point",
+        "actorId": "alpha",
+        "actionId": "flow:passGambit:alpha",
+        "actionKind": "pass_gambit",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:passGambit:alpha",
+          "kind": "pass_gambit",
+          "actorId": "alpha"
+        }
+      },
+      {
+        "seq": 49,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "spendCp:a-lead",
+        "actionKind": "spend_cp",
+        "cost": {
+          "ap": 0,
+          "cp": 1
+        },
+        "rngDraws": 1,
+        "action": {
+          "id": "spendCp:a-lead",
+          "kind": "spend_cp",
+          "actorId": "a-lead",
+          "cpCost": 1,
+          "diceCount": 1,
+          "reason": "firefight_ploy"
+        }
+      },
+      {
+        "seq": 50,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "order:a-lead",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-lead",
+          "kind": "activate",
+          "actorId": "a-lead",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 51,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "endAct:a-lead",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-lead",
+          "kind": "end_activation",
+          "actorId": "a-lead"
+        }
+      },
+      {
+        "seq": 52,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "spendCp:b-lead",
+        "actionKind": "spend_cp",
+        "cost": {
+          "ap": 0,
+          "cp": 1
+        },
+        "rngDraws": 1,
+        "action": {
+          "id": "spendCp:b-lead",
+          "kind": "spend_cp",
+          "actorId": "b-lead",
+          "cpCost": 1,
+          "diceCount": 1,
+          "reason": "firefight_ploy"
+        }
+      },
+      {
+        "seq": 53,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "order:b-lead",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-lead",
+          "kind": "activate",
+          "actorId": "b-lead",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 54,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "endAct:b-lead",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-lead",
+          "kind": "end_activation",
+          "actorId": "b-lead"
+        }
+      },
+      {
+        "seq": 55,
+        "phase": "turning_point",
+        "actorId": "a-anointed",
+        "actionId": "order:a-anointed",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-anointed",
+          "kind": "activate",
+          "actorId": "a-anointed",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 56,
+        "phase": "turning_point",
+        "actorId": "a-anointed",
+        "actionId": "endAct:a-anointed",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-anointed",
+          "kind": "end_activation",
+          "actorId": "a-anointed"
+        }
+      },
+      {
+        "seq": 57,
+        "phase": "turning_point",
+        "actorId": "b-shrivetalon",
+        "actionId": "order:b-shrivetalon",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-shrivetalon",
+          "kind": "activate",
+          "actorId": "b-shrivetalon",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 58,
+        "phase": "turning_point",
+        "actorId": "b-shrivetalon",
+        "actionId": "endAct:b-shrivetalon",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-shrivetalon",
+          "kind": "end_activation",
+          "actorId": "b-shrivetalon"
+        }
+      },
+      {
+        "seq": 59,
+        "phase": "turning_point",
+        "actorId": "a-balefire",
+        "actionId": "order:a-balefire",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-balefire",
+          "kind": "activate",
+          "actorId": "a-balefire",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 60,
+        "phase": "turning_point",
+        "actorId": "a-balefire",
+        "actionId": "endAct:a-balefire",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-balefire",
+          "kind": "end_activation",
+          "actorId": "a-balefire"
+        }
+      },
+      {
+        "seq": 61,
+        "phase": "turning_point",
+        "actorId": "b-icon",
+        "actionId": "order:b-icon",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-icon",
+          "kind": "activate",
+          "actorId": "b-icon",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 62,
+        "phase": "turning_point",
+        "actorId": "b-icon",
+        "actionId": "endAct:b-icon",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-icon",
+          "kind": "end_activation",
+          "actorId": "b-icon"
+        }
+      },
+      {
+        "seq": 63,
+        "phase": "turning_point",
+        "actorId": "a-butcher",
+        "actionId": "order:a-butcher",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-butcher",
+          "kind": "activate",
+          "actorId": "a-butcher",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 64,
+        "phase": "turning_point",
+        "actorId": "a-butcher",
+        "actionId": "endAct:a-butcher",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-butcher",
+          "kind": "end_activation",
+          "actorId": "a-butcher"
+        }
+      },
+      {
+        "seq": 65,
+        "phase": "turning_point",
+        "actorId": "b-heavy",
+        "actionId": "order:b-heavy",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-heavy",
+          "kind": "activate",
+          "actorId": "b-heavy",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 66,
+        "phase": "turning_point",
+        "actorId": "b-heavy",
+        "actionId": "endAct:b-heavy",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-heavy",
+          "kind": "end_activation",
+          "actorId": "b-heavy"
+        }
+      },
+      {
+        "seq": 67,
+        "phase": "turning_point",
+        "actorId": "a-gunner",
+        "actionId": "order:a-gunner",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-gunner",
+          "kind": "activate",
+          "actorId": "a-gunner",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 68,
+        "phase": "turning_point",
+        "actorId": "a-gunner",
+        "actionId": "endAct:a-gunner",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-gunner",
+          "kind": "end_activation",
+          "actorId": "a-gunner"
+        }
+      },
+      {
+        "seq": 69,
+        "phase": "turning_point",
+        "actorId": "b-gunner",
+        "actionId": "order:b-gunner",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-gunner",
+          "kind": "activate",
+          "actorId": "b-gunner",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 70,
+        "phase": "turning_point",
+        "actorId": "b-gunner",
+        "actionId": "endAct:b-gunner",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-gunner",
+          "kind": "end_activation",
+          "actorId": "b-gunner"
+        }
+      },
+      {
+        "seq": 71,
+        "phase": "turning_point",
+        "actorId": "a-warrior",
+        "actionId": "order:a-warrior",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-warrior",
+          "kind": "activate",
+          "actorId": "a-warrior",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 72,
+        "phase": "turning_point",
+        "actorId": "a-warrior",
+        "actionId": "endAct:a-warrior",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-warrior",
+          "kind": "end_activation",
+          "actorId": "a-warrior"
+        }
+      },
+      {
+        "seq": 73,
+        "phase": "turning_point",
+        "actorId": "b-warrior",
+        "actionId": "order:b-warrior",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-warrior",
+          "kind": "activate",
+          "actorId": "b-warrior",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 74,
+        "phase": "turning_point",
+        "actorId": "b-warrior",
+        "actionId": "endAct:b-warrior",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-warrior",
+          "kind": "end_activation",
+          "actorId": "b-warrior"
+        }
+      },
+      {
+        "seq": 75,
+        "phase": "turning_point",
+        "actorId": "system",
+        "actionId": "flow:rollInitiative",
+        "actionKind": "roll_initiative",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 2,
+        "action": {
+          "id": "flow:rollInitiative",
+          "kind": "roll_initiative",
+          "actorId": "system"
+        }
+      },
+      {
+        "seq": 76,
+        "phase": "turning_point",
+        "actorId": "alpha",
+        "actionId": "flow:chooseInitiative:alpha",
+        "actionKind": "choose_initiative",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:chooseInitiative:alpha",
+          "kind": "choose_initiative",
+          "actorId": "alpha",
+          "chosenTeam": "alpha"
+        }
+      },
+      {
+        "seq": 77,
+        "phase": "turning_point",
+        "actorId": "alpha",
+        "actionId": "flow:passGambit:alpha",
+        "actionKind": "pass_gambit",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:passGambit:alpha",
+          "kind": "pass_gambit",
+          "actorId": "alpha"
+        }
+      },
+      {
+        "seq": 78,
+        "phase": "turning_point",
+        "actorId": "beta",
+        "actionId": "flow:passGambit:beta",
+        "actionKind": "pass_gambit",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:passGambit:beta",
+          "kind": "pass_gambit",
+          "actorId": "beta"
+        }
+      },
+      {
+        "seq": 79,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "spendCp:a-lead",
+        "actionKind": "spend_cp",
+        "cost": {
+          "ap": 0,
+          "cp": 1
+        },
+        "rngDraws": 1,
+        "action": {
+          "id": "spendCp:a-lead",
+          "kind": "spend_cp",
+          "actorId": "a-lead",
+          "cpCost": 1,
+          "diceCount": 1,
+          "reason": "command_re_roll"
+        }
+      },
+      {
+        "seq": 80,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "order:a-lead",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-lead",
+          "kind": "activate",
+          "actorId": "a-lead",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 81,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "endAct:a-lead",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-lead",
+          "kind": "end_activation",
+          "actorId": "a-lead"
+        }
+      },
+      {
+        "seq": 82,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "spendCp:b-lead",
+        "actionKind": "spend_cp",
+        "cost": {
+          "ap": 0,
+          "cp": 1
+        },
+        "rngDraws": 1,
+        "action": {
+          "id": "spendCp:b-lead",
+          "kind": "spend_cp",
+          "actorId": "b-lead",
+          "cpCost": 1,
+          "diceCount": 1,
+          "reason": "command_re_roll"
+        }
+      },
+      {
+        "seq": 83,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "order:b-lead",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-lead",
+          "kind": "activate",
+          "actorId": "b-lead",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 84,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "endAct:b-lead",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-lead",
+          "kind": "end_activation",
+          "actorId": "b-lead"
+        }
+      },
+      {
+        "seq": 85,
+        "phase": "turning_point",
+        "actorId": "a-anointed",
+        "actionId": "order:a-anointed",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-anointed",
+          "kind": "activate",
+          "actorId": "a-anointed",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 86,
+        "phase": "turning_point",
+        "actorId": "a-anointed",
+        "actionId": "endAct:a-anointed",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-anointed",
+          "kind": "end_activation",
+          "actorId": "a-anointed"
+        }
+      },
+      {
+        "seq": 87,
+        "phase": "turning_point",
+        "actorId": "b-shrivetalon",
+        "actionId": "order:b-shrivetalon",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-shrivetalon",
+          "kind": "activate",
+          "actorId": "b-shrivetalon",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 88,
+        "phase": "turning_point",
+        "actorId": "b-shrivetalon",
+        "actionId": "endAct:b-shrivetalon",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-shrivetalon",
+          "kind": "end_activation",
+          "actorId": "b-shrivetalon"
+        }
+      },
+      {
+        "seq": 89,
+        "phase": "turning_point",
+        "actorId": "a-balefire",
+        "actionId": "order:a-balefire",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-balefire",
+          "kind": "activate",
+          "actorId": "a-balefire",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 90,
+        "phase": "turning_point",
+        "actorId": "a-balefire",
+        "actionId": "endAct:a-balefire",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-balefire",
+          "kind": "end_activation",
+          "actorId": "a-balefire"
+        }
+      },
+      {
+        "seq": 91,
+        "phase": "turning_point",
+        "actorId": "b-icon",
+        "actionId": "order:b-icon",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-icon",
+          "kind": "activate",
+          "actorId": "b-icon",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 92,
+        "phase": "turning_point",
+        "actorId": "b-icon",
+        "actionId": "endAct:b-icon",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-icon",
+          "kind": "end_activation",
+          "actorId": "b-icon"
+        }
+      },
+      {
+        "seq": 93,
+        "phase": "turning_point",
+        "actorId": "a-butcher",
+        "actionId": "order:a-butcher",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-butcher",
+          "kind": "activate",
+          "actorId": "a-butcher",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 94,
+        "phase": "turning_point",
+        "actorId": "a-butcher",
+        "actionId": "endAct:a-butcher",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-butcher",
+          "kind": "end_activation",
+          "actorId": "a-butcher"
+        }
+      },
+      {
+        "seq": 95,
+        "phase": "turning_point",
+        "actorId": "b-heavy",
+        "actionId": "order:b-heavy",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-heavy",
+          "kind": "activate",
+          "actorId": "b-heavy",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 96,
+        "phase": "turning_point",
+        "actorId": "b-heavy",
+        "actionId": "endAct:b-heavy",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-heavy",
+          "kind": "end_activation",
+          "actorId": "b-heavy"
+        }
+      },
+      {
+        "seq": 97,
+        "phase": "turning_point",
+        "actorId": "a-gunner",
+        "actionId": "order:a-gunner",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-gunner",
+          "kind": "activate",
+          "actorId": "a-gunner",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 98,
+        "phase": "turning_point",
+        "actorId": "a-gunner",
+        "actionId": "endAct:a-gunner",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-gunner",
+          "kind": "end_activation",
+          "actorId": "a-gunner"
+        }
+      },
+      {
+        "seq": 99,
+        "phase": "turning_point",
+        "actorId": "b-gunner",
+        "actionId": "order:b-gunner",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-gunner",
+          "kind": "activate",
+          "actorId": "b-gunner",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 100,
+        "phase": "turning_point",
+        "actorId": "b-gunner",
+        "actionId": "endAct:b-gunner",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-gunner",
+          "kind": "end_activation",
+          "actorId": "b-gunner"
+        }
+      },
+      {
+        "seq": 101,
+        "phase": "turning_point",
+        "actorId": "a-warrior",
+        "actionId": "order:a-warrior",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-warrior",
+          "kind": "activate",
+          "actorId": "a-warrior",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 102,
+        "phase": "turning_point",
+        "actorId": "a-warrior",
+        "actionId": "endAct:a-warrior",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-warrior",
+          "kind": "end_activation",
+          "actorId": "a-warrior"
+        }
+      },
+      {
+        "seq": 103,
+        "phase": "turning_point",
+        "actorId": "b-warrior",
+        "actionId": "order:b-warrior",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-warrior",
+          "kind": "activate",
+          "actorId": "b-warrior",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 104,
+        "phase": "turning_point",
+        "actorId": "b-warrior",
+        "actionId": "endAct:b-warrior",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-warrior",
+          "kind": "end_activation",
+          "actorId": "b-warrior"
+        }
+      },
+      {
+        "seq": 105,
+        "phase": "turning_point",
+        "actorId": "system",
+        "actionId": "flow:rollInitiative",
+        "actionKind": "roll_initiative",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 2,
+        "action": {
+          "id": "flow:rollInitiative",
+          "kind": "roll_initiative",
+          "actorId": "system"
+        }
+      },
+      {
+        "seq": 106,
+        "phase": "turning_point",
+        "actorId": "alpha",
+        "actionId": "flow:chooseInitiative:alpha",
+        "actionKind": "choose_initiative",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:chooseInitiative:alpha",
+          "kind": "choose_initiative",
+          "actorId": "alpha",
+          "chosenTeam": "alpha"
+        }
+      },
+      {
+        "seq": 107,
+        "phase": "turning_point",
+        "actorId": "alpha",
+        "actionId": "flow:passGambit:alpha",
+        "actionKind": "pass_gambit",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:passGambit:alpha",
+          "kind": "pass_gambit",
+          "actorId": "alpha"
+        }
+      },
+      {
+        "seq": 108,
+        "phase": "turning_point",
+        "actorId": "beta",
+        "actionId": "flow:passGambit:beta",
+        "actionKind": "pass_gambit",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "flow:passGambit:beta",
+          "kind": "pass_gambit",
+          "actorId": "beta"
+        }
+      },
+      {
+        "seq": 109,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "order:a-lead",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-lead",
+          "kind": "activate",
+          "actorId": "a-lead",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 110,
+        "phase": "turning_point",
+        "actorId": "a-lead",
+        "actionId": "endAct:a-lead",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-lead",
+          "kind": "end_activation",
+          "actorId": "a-lead"
+        }
+      },
+      {
+        "seq": 111,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "order:b-lead",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-lead",
+          "kind": "activate",
+          "actorId": "b-lead",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 112,
+        "phase": "turning_point",
+        "actorId": "b-lead",
+        "actionId": "endAct:b-lead",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-lead",
+          "kind": "end_activation",
+          "actorId": "b-lead"
+        }
+      },
+      {
+        "seq": 113,
+        "phase": "turning_point",
+        "actorId": "a-anointed",
+        "actionId": "order:a-anointed",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-anointed",
+          "kind": "activate",
+          "actorId": "a-anointed",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 114,
+        "phase": "turning_point",
+        "actorId": "a-anointed",
+        "actionId": "endAct:a-anointed",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-anointed",
+          "kind": "end_activation",
+          "actorId": "a-anointed"
+        }
+      },
+      {
+        "seq": 115,
+        "phase": "turning_point",
+        "actorId": "b-shrivetalon",
+        "actionId": "order:b-shrivetalon",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-shrivetalon",
+          "kind": "activate",
+          "actorId": "b-shrivetalon",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 116,
+        "phase": "turning_point",
+        "actorId": "b-shrivetalon",
+        "actionId": "endAct:b-shrivetalon",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-shrivetalon",
+          "kind": "end_activation",
+          "actorId": "b-shrivetalon"
+        }
+      },
+      {
+        "seq": 117,
+        "phase": "turning_point",
+        "actorId": "a-balefire",
+        "actionId": "order:a-balefire",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-balefire",
+          "kind": "activate",
+          "actorId": "a-balefire",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 118,
+        "phase": "turning_point",
+        "actorId": "a-balefire",
+        "actionId": "endAct:a-balefire",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-balefire",
+          "kind": "end_activation",
+          "actorId": "a-balefire"
+        }
+      },
+      {
+        "seq": 119,
+        "phase": "turning_point",
+        "actorId": "b-icon",
+        "actionId": "order:b-icon",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-icon",
+          "kind": "activate",
+          "actorId": "b-icon",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 120,
+        "phase": "turning_point",
+        "actorId": "b-icon",
+        "actionId": "endAct:b-icon",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-icon",
+          "kind": "end_activation",
+          "actorId": "b-icon"
+        }
+      },
+      {
+        "seq": 121,
+        "phase": "turning_point",
+        "actorId": "a-butcher",
+        "actionId": "order:a-butcher",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-butcher",
+          "kind": "activate",
+          "actorId": "a-butcher",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 122,
+        "phase": "turning_point",
+        "actorId": "a-butcher",
+        "actionId": "endAct:a-butcher",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-butcher",
+          "kind": "end_activation",
+          "actorId": "a-butcher"
+        }
+      },
+      {
+        "seq": 123,
+        "phase": "turning_point",
+        "actorId": "b-heavy",
+        "actionId": "order:b-heavy",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-heavy",
+          "kind": "activate",
+          "actorId": "b-heavy",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 124,
+        "phase": "turning_point",
+        "actorId": "b-heavy",
+        "actionId": "endAct:b-heavy",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-heavy",
+          "kind": "end_activation",
+          "actorId": "b-heavy"
+        }
+      },
+      {
+        "seq": 125,
+        "phase": "turning_point",
+        "actorId": "a-gunner",
+        "actionId": "order:a-gunner",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-gunner",
+          "kind": "activate",
+          "actorId": "a-gunner",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 126,
+        "phase": "turning_point",
+        "actorId": "a-gunner",
+        "actionId": "endAct:a-gunner",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-gunner",
+          "kind": "end_activation",
+          "actorId": "a-gunner"
+        }
+      },
+      {
+        "seq": 127,
+        "phase": "turning_point",
+        "actorId": "b-gunner",
+        "actionId": "order:b-gunner",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-gunner",
+          "kind": "activate",
+          "actorId": "b-gunner",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 128,
+        "phase": "turning_point",
+        "actorId": "b-gunner",
+        "actionId": "endAct:b-gunner",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-gunner",
+          "kind": "end_activation",
+          "actorId": "b-gunner"
+        }
+      },
+      {
+        "seq": 129,
+        "phase": "turning_point",
+        "actorId": "a-warrior",
+        "actionId": "order:a-warrior",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:a-warrior",
+          "kind": "activate",
+          "actorId": "a-warrior",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 130,
+        "phase": "turning_point",
+        "actorId": "a-warrior",
+        "actionId": "endAct:a-warrior",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:a-warrior",
+          "kind": "end_activation",
+          "actorId": "a-warrior"
+        }
+      },
+      {
+        "seq": 131,
+        "phase": "turning_point",
+        "actorId": "b-warrior",
+        "actionId": "order:b-warrior",
+        "actionKind": "activate",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "order:b-warrior",
+          "kind": "activate",
+          "actorId": "b-warrior",
+          "order": "conceal"
+        }
+      },
+      {
+        "seq": 132,
+        "phase": "turning_point",
+        "actorId": "b-warrior",
+        "actionId": "endAct:b-warrior",
+        "actionKind": "end_activation",
+        "cost": {
+          "ap": 0
+        },
+        "rngDraws": 0,
+        "action": {
+          "id": "endAct:b-warrior",
+          "kind": "end_activation",
+          "actorId": "b-warrior"
+        }
+      }
+    ],
+    "llmWeights": {}
+  }
+}

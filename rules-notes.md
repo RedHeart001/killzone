@@ -483,6 +483,7 @@
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
 | M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique`、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验信念分布，不读真实 order；`updateOrderBelief` 历史更新未接入）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
+| 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
 
@@ -833,3 +834,35 @@
 - 校验台 UI 未提供手工编辑 probes/manifest 的表单，也没有候选差异勾选批量采纳（当前为逐条采纳）；`.ros` 导入/重建尚未接入校验台，军表源与引用台账通过服务层 `registerSource` 登记；`parsed/` 可重建缓存本阶段未实现（无需重建）。
 - 采纳生成的知识快照不会被引擎运行时自动加载（`src/data/legionaries.ts` 为编译期数据，历史回放与 `edition` 不接受跨版本知识变更，N6）；把采纳结果落到引擎数据/代码与回放兼容性验证属于 M9 数据扩充阶段。规则/任务包/背景书只做版本与台账提示，不含 OCR/全文语义比对（符合 v4「细读必须人来」）。
 - 背景书未内置种子源（本地无背景书 PDF）；任务包本地免费 PDF 无任务图/计分（`missionCount = 0`，§12/§18 缺口不变）；多用户/权限/并发编辑未做（本地单用户）；`node:sqlite` 在当前 Node 26 可用但属 Node 内置较新 API，升级 Node 时需回归验证。
+
+## 20. M9 首切片：数据驱动队伍注册表与旧回放回归实现口径（Stage 16，已实现）
+
+依据：v4 表 6-1 M9「数据扩充与打磨」（持续型）验收「**每加一支队伍 / 任务包，引擎单测全绿、旧回放不破**」。本地官方 PDF 只有 Legionaries 一支队伍、且 [KA]/[TW] 没有任务数据（§12），本阶段不编造第二支官方队伍或任务包，而是先落地「数据扩充」的工程基础：把队伍从硬编码改为注册表驱动，并用**仅测试用**的合成队伍与冻结的旧回放验证验收口径。本阶段**不新增任何 Kill Team 规则取值**：合成队伍只存在于 `tests/m9.test.ts` 夹具，不进入生产注册表；Legionaries 的数值、武器、编成与 Mark 规则仍逐条来自既有 [LG] 数据（§13）。
+
+### 20.1 通用队伍模型与注册表（`src/data/team.ts`、`src/data/teams.ts`、`src/data/roster.ts`）
+
+- **Schema**：`TeamDefinition { id, name, aliases?, killTeamSize, leaderCount, operativeChoice, datasheets, weapons, weaponOptions, archetypes?, factionRules?, source? }`；`TeamDatasheet` 含 `role/name/aliases?/apl/moveIn/save/wounds/keywords/abilities/allowedLoadouts/leader/unique/forbiddenChoices?/source?`；`TeamChoiceSystem { name, choices } | null` 表示干员级阵营选项系统（Legionaries 为 `{ name: "Mark of Chaos", choices: LEGIONARY_MARKS }`，无该系统的队伍为 `null`）；`TeamWeaponOption { id, name, weaponIds }`。`RosterTeam` 放宽为 `string`，`Roster<R extends string = LegionaryRole>` / `RosterOperative<R extends string = LegionaryRole>` 以默认泛型参数保持既有 Legionaries 调用与测试的类型兼容；`mark` 字段通用化解释为「队伍阵营选项 id」（Legionaries 为 Mark of Chaos；无选项系统的队伍应省略，填了即报错）。
+- **定义完整性校验 `validateTeamDefinition`**：校验必填字段、id 与键一致、killTeamSize/leaderCount 合法且可编满（Leader 数据卡数量足够；非 Leader 若无重复可编入的数据卡则 unique 数据卡数量必须够）、`operativeChoice` 名称与非空且不重复、每张数据卡 `allowedLoadouts` 非空/无重复选项且引用的 `weaponOptions` 存在、每个 `weaponOptions.weaponIds` 非空/无重复且引用的 `weapons` 存在、禁止选项必须在 `choices` 内、武器基本形状（id/name/kind/atk/hit/dmg/rangeIn/rules）、数据卡名称与别名规范化后不得冲突。`buildTeamRegistry(teams)` 组装并校验注册表，拒绝重复 id 并冻结返回值；`getTeamDefinition` 只查自有属性（`constructor`/`__proto__` 等原型键不会命中）。不核对官方数值本身（那属于人工读官方 PDF 的职责）。
+- **Legionaries 注册**：`LEGIONARY_TEAM_DATASHEETS` 由 `LEGIONARY_DATASHEETS` 派生（保留原文 `[LG]` source，去掉 `Legionary ` 前缀生成 `.ros` 短名别名，`forbiddenMarks` 映射为 `forbiddenChoices`）；`LEGIONARIES_TEAM` 直接引用 `LEGIONARY_WEAPONS`/`LEGIONARY_WEAPON_OPTIONS`/`LEGIONARY_MARKS`；`TEAM_REGISTRY = buildTeamRegistry([LEGIONARIES_TEAM])` 只注册这支官方队伍。
+- **军表层改造（`roster.ts`）**：`validateRoster(roster, registry = TEAM_REGISTRY)` 按 `roster.team` 解析队伍并做全部编成校验（人数、Leader 数、unique、装备组合、阵营选项/禁用项、非负点数、id 唯一）；错误文案保留既有可读关键词（不支持/恰好 N/Leader/未知/装备组合/Mark of Chaos 等）。新增通用导出 `canonicalTeamLoadout` / `teamLoadoutWeapons` / `teamOperativeToEngine`；既有 `canonicalLoadout` / `loadoutWeapons` / `rosterOperativeToEngine` 作为 Legionaries 兼容入口保留（默认按 `LEGIONARIES_TEAM` 解析，行为与旧测试一致）；`rosterToOperatives(roster, teamId, { teams })` 按注册表转换并把阵营选项追加到 `keywords`（无选项队伍不加）。`LEGIONARY_KILL_TEAM_SIZE` 仍从 `roster.ts` 导出（定义移到 `teams.ts`）。
+- **开局接入（`openPlay.ts`）**：`OpenPlaySetup` 泛型化并增加可选 `teams?: TeamRegistry`（默认 `TEAM_REGISTRY`），双方军表校验与转换均使用同一注册表；若队伍未注册则在开局前以「不支持的队伍」拒绝。引擎（`src/engine/**`）与界面（`src/ui/**`）**零改动**。
+
+### 20.2 旧回放冻结回归（`tests/fixtures/legacy-open-play-replay.json`）
+
+- 在 Stage 16 改代码之前，用既有 Stage 11–15 代码生成一份完整开放对战（6+6 Legionaries、4 TP、`game_end`）的 `ReplayLog` 冻结为 JSON fixture：seed `legacy-m7-open-play-baseline`、edition `kt3-ulog-2026-11`、133 步、`rngDrawn = 16`、终局 `stateHash = 2f274979…f86f32`。
+- 测试用当前代码按同一 seed + 既有 `alphaRoster()`/`betaRoster()` 重建初始状态，`parse` 读回冻结日志后 `replayGame` 逐步重放：校验步数、终局 phase/tp/rngDraws 与终局哈希全部吻合；重放两次逐点 `hashes` 相同；`createReplaySession` 单步跑到末尾同样得到该终局哈希。任何未来改动若破坏旧日志的 Actions 重建、队伍转换或状态哈希，该回归会立刻失败。
+
+### 20.3 测试与 M9 验收对照（`tests/m9.test.ts`，6 项）
+
+- 注册表/定义校验：Legionaries 与合成队伍 `validateTeamDefinition` 为空；`TEAM_REGISTRY` 仅 `legionaries`、冻结、原型键返回 null；漏引用装备/武器、名称别名冲突、Leader 数不足、无法编满、选项重复、禁止未知选项、重复队伍 id 均被拒绝。
+- 合成队伍军表校验：合法 2 人军表通过；未注册队伍、人数不符、缺/多 Leader、unique 重复、装备组合非法、未知角色、无选项队伍填写 mark 均给出对应错误。
+- 合成队伍转换：属性/武器档案/关键词正确带入引擎，武器为独立副本不污染定义；未知角色抛 `RosterValidationError`。
+- M9 核心验收：仅加一份 `TeamDefinition` + 注册表覆盖，不改引擎即可开局并打完 4 TP（部署选边 → 双方部署 → 每 TP Strategy/Firefight → `game_end` 0–0 平局），`replayGame` 与 `createReplaySession` 复现同一终局哈希——对应「每加一支队伍，引擎单测全绿」；冻结旧回放回归对应「旧回放不破」。
+- 全量：`pnpm typecheck`、`pnpm test`（25 文件 363 项，其中 M9 6 项）通过。
+
+### 20.4 缺口与未做项（截至 Stage 16）
+
+- 仍无第二支官方队伍数据（本地官方 PDF 仅 Legionaries）与任务包数据（[KA]/[TW] 无任务图/objective/VP）；下一支持续切片可补任务包数据模型/校验与合成任务包回归，或在获得官方 PDF 后按同一注册表接入真实队伍与任务包。
+- `.ros` 导入导出仍按 Legionaries 单 force 实现（§13.2/§13.4）；新增队伍需同步扩展 `.ros` 队伍识别与字段映射（或后续改为按 `TeamDefinition` 通用解析）。
+- 知识库采纳结果与编译期 `src/data/legionaries.ts` / `TEAM_REGISTRY` 仍未自动同步（§19.5 口径不变：采纳后按变更内容人工改数据并跑全量测试）。
+- M9 其他打磨项（引擎层棋盘边界统一 §18.6、战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage。
