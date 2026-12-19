@@ -482,7 +482,7 @@
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
-| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
+| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分；Stage 24（§28）补 LLM 提供商配置/密钥台账（密文+尾号+指纹）/连通性测试按类别回传的**纯领域层**（设置页 UI 与存盘未做）。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
 | 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。Stage 17（§21）将 30×22″ 棋盘边界校验统一到引擎层 `src/engine/board.ts`（`pointOnBoard` / `circleFitsOnBoard`），移动/部署/传送与界面预览共用同一口径，旧回放冻结回归仍通过。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
@@ -1094,7 +1094,48 @@
 - 信念更新是**工程启发式**，不是官方规则；规则书没有概率模型，权重（0.95 / 0.4 与夹取区间）是调参数，未经对局校准。
 - 只使用「Engage 专属动作」这一类公开线索；未使用「敌方本 TP 结束激活却没开枪」「与 objective 的相对位置」「曾进入掩体」等更细线索（v4 示意里提到 objective 附近未开枪，暂无任务数据可用）。
 - `updateOrderBelief` 不改变候选枚举与合法动作（引擎闸门不看信念）；也不写入 `ReplayLog`/`GameState`（纯派生数据，重放不需要）。
-- 前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5）与任务计分仍待后续 Stage。
+- 前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5）与任务计分仍待后续 Stage。（LLM 提供商配置/密钥台账/连通性测试领域层已在 Stage 24 完成，见 §28。）
+
+## 28. M9 打磨切片：LLM 提供商配置、密钥台账与连通性测试领域层（Stage 24，已实现）
+
+依据：v4 §5「模型配置入口」——「设置页上半是提供商列表，每张卡片显示名称、协议、地址、密钥尾号、最后一次连通性测试的结果和时间；点开表单能改地址、换密钥、跑测试」「密钥单独存表：一个密文、一个尾号、一个指纹。指纹用于判断这次提交的和库里的是不是同一把，相同就跳过重写」「连通性测试按类别回传：连得上 / 密钥不对 / 模型名不存在 / 被限流 / 网络不通 / 超时」。本阶段只做**纯领域层**（`src/ai/providerConfig.ts`）：不做 I/O、不联网、不内置加密算法、不读环境变量；设置页 UI 与真实密钥存盘留给后续 Stage。
+
+### 28.1 配置与脱敏视图
+
+- **`LlmProviderConfig`**：`{ id, name, protocol: "openai_compatible" | "anthropic", baseUrl, model, timeoutMs, keyTail }`。`validateLlmProviderConfig` 校验 id 格式、name/baseUrl/model 非空、baseUrl 是 http/https URL、timeoutMs 为正整数、keyTail 为 1..4 位字母数字或 null（不联网、不验密钥）。
+- **`buildProviderView(config, secret, lastTest)`** 产出设置页卡片视图：`{ id, name, protocol, baseUrl, model, timeoutMs, secret: { tail, fingerprint, fingerprintShort } | null, lastTest: { category, label, ok, testedAt, elapsedMs, message } | null }`——**永不含明文密钥与密文**（`redactSecret` 同）。`lastTest.label` 用 `CONNECTIVITY_LABELS` 中文类别名。
+
+### 28.2 密钥台账（一个密文 / 一个尾号 / 一个指纹）
+
+- **`SecretRecord = { ciphertext, tail, fingerprint }`**；`keyTailOf(apiKey)` 取末尾 4 位（空串 → null）；`keyFingerprint(apiKey) = hashJson({ apiKey })`（与快照/状态哈希同规范，SHA-256）。
+- **`buildSecretRecord(apiKey, cipher)`**：明文字符串不能为空；`ciphertext` 由调用方注入的 `SecretCipher { encrypt, decrypt }` 生成（算法与密钥材料由调用方/服务端决定，本模块不内置、不读环境变量）；尾号与指纹一并算出。
+- **`secretMatches(record, apiKey)`**：指纹相同 ⇒ 同一把密钥（v4「相同就跳过重写」）。尾号相同但指纹不同的新密钥视为不同（测试覆盖）。
+
+### 28.3 连通性测试按类别回传
+
+- **`classifyProviderError(error)`**：把 `LlmProviderErrorKind` 一一映射为 `ConnectivityCategory`（`auth→auth_failed`、`model_not_found→model_not_found`、`rate_limited→rate_limited`、`timeout→timed_out`、`network→network_error`、`bad_response→bad_response`、`unknown→unknown_error`；`AbortError` ⇒ `timed_out`；其他 ⇒ `unknown_error`）——**不吞类别**。
+- **`testConnectivity({ complete, timeoutMs, now? })`**：丢一次最小探测（system/user 各一句），用 `AbortController` + 计时器控制超时；成功 ⇒ `{ category: "ok", ok: true }`；非字符串返回 ⇒ `bad_response`；错误按 `classifyProviderError` 归类；**从不抛错**，返回 `{ category, ok, message, elapsedMs }`。
+- **`resolveFallbackOrder(providers, primaryId, fallbackIds)`**：主模型优先、按 id 去重、忽略 null、报告未知 id，不修改入参——供设置页「任务指派表（主模型 / 备选链）」使用。
+
+### 28.4 测试（`tests/m9ProviderConfig.test.ts`，10 项）
+
+- 配置校验：合法配置通过（含 `keyTail: null`、`anthropic` + `http://localhost`）；id 非法/空、缺 name/baseUrl/model、baseUrl 非 URL、非 http(s)、timeoutMs 为 0 或小数、keyTail 非 1..4 位均给出对应错误。
+- 密钥台账：尾号取末 4 位/短串/空串；指纹 64 位十六进制且同密钥相同、异密钥不同；`buildSecretRecord` 密文不含明文、可逆；`secretMatches` 判同一把；空密钥抛 `LlmConfigError`。
+- 脱敏：`redactSecret` 与 `buildProviderView` 序列化后都不含明文密钥与密文；无密钥/无测试记录时为 null。
+- 错误归类：七种 `LlmProviderErrorKind` 全部映射正确 + `AbortError` + 普通错误/字符串；`CONNECTIVITY_LABELS` 中文标签齐全且对应「密钥不对 / 模型名不存在 / 被限流 / 网络不通 / 超时」。
+- 备选链顺序：主模型优先、去重、未知 id 报告、null 主模型、空列表；入参不被修改。
+- 连通性：成功文本 ⇒ `ok`；非字符串 ⇒ `bad_response`；六种错误类别原样回传并带 message；超时 ⇒ `timed_out` 且 `AbortSignal` 被触发（不悬挂）。
+- 真实 `createOpenAiCompatibleProvider` + 注入 `fetchImpl`（**不联网**）：HTTP 200/401/404/429/503/畸形响应分别归到 `ok / auth_failed / model_not_found / rate_limited / network_error / bad_response`，fetch 抛错归 `network_error`。
+- 台账记录 JSON 往返形状一致；同尾号新密钥指纹不同 ⇒ 判为新密钥。
+- 全量：`pnpm typecheck`、`pnpm test`（34 文件 422 项，其中 Stage 24 新增 10 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 28.5 缺口与未做项（截至 Stage 24）
+
+- **未做设置页 UI**：`/settings` 页面、提供商卡片、表单与连通性测试按钮尚未实现（本阶段只有领域层）；
+- **未做持久化**：没有 SQLite 表（`llm_provider` / `llm_secret`）与 API 路由；`SecretCipher` 只有接口，没有内置实现（真实加密算法与密钥材料待服务端阶段确定）；
+- **未做任务指派落盘与 AI 接管**：`assignments` 只有视图结构与 `resolveFallbackOrder` 解析，未接 `runAiGameAsync` 的 provider 装配；
+- 连通性测试只做最小探测（发一句 ping 看 HTTP 是否成功/类别），不验证模型是否按意图 JSON 格式输出；
+- 设置页不存在的现状下，AI 仍走 `runAiGame`（无 LLM）或由测试注入 provider（§17 口径不变）。
 
 ## 26. M9 打磨切片：`.rosz`（ZIP）只读导入（Stage 22，已实现）
 
