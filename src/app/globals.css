@@ -1576,6 +1576,75 @@ input {
   }
 }
 
+/* ---------------- report panel ---------------- */
+
+.report-panel .report-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.report-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.report-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.report-key {
+  flex: 0 0 72px;
+  color: var(--muted);
+}
+
+.replay-controls,
+.snapshot-controls {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.replay-row,
+.snapshot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.replay-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.replay-survivors {
+  color: var(--muted);
+}
+
+.snapshot-text {
+  width: 100%;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px;
+  resize: vertical;
+}
+
 /* ---------------- responsive ---------------- */
 
 @media (max-width: 1280px) {

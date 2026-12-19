@@ -1,0 +1,288 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { replayLength, replayStepLabel, type BattleReport } from "./engineBridge";
+import { useGameStore } from "./gameStore";
+import { operativeLabel, teamLabel } from "./viewModel";
+
+/**
+ * 复盘面板（M9 打磨 Stage 19）：战报、逐步回放查看与快照导出/导入。
+ *
+ * 只做展示与调用 controller 的只读查询 / 快照入口，不做任何规则判定：
+ * - 战报来自 `engineBridge.reportForSession`（有 initial 时重放统计存活与伤害，§22）；
+ * - 回放查看是只读重放到第 N 步（不改对局状态）；
+ * - 快照导出/导入走 `engineBridge` 的确定性 JSON（无自动写文件、无网络）。
+ */
+
+function perTeam(record: Record<string, number>, teams: string[]): string {
+  return teams.map((t) => `${teamLabel(t)} ${record[t] ?? 0}`).join(" · ");
+}
+
+function ReportBody({ report }: { report: BattleReport }) {
+  const teams = report.teams;
+  return (
+    <div className="report-body" data-testid="report-body">
+      <div className="report-row" data-testid="report-summary">
+        <span className="report-key">终局</span>
+        <span>
+          {report.result
+            ? report.result.outcome === "win"
+              ? `${teamLabel(report.result.winner)} 获胜（${report.result.basis}）`
+              : `平局（${report.result.basis}）`
+            : `未终局（${report.phase}${report.tp > 0 ? ` · TP${report.tp}` : ""}）`}
+          {" · "}回放步数 {report.steps ?? "—"} · 存活来源 {report.survivalSource}
+        </span>
+      </div>
+      <div className="report-row" data-testid="report-vp-cp">
+        <span className="report-key">VP / CP</span>
+        <span>
+          VP {perTeam(report.vp, teams)} ｜ CP 结余 {perTeam(report.cpTotals.closing, teams)}
+          {" ｜ "}累计获得 {perTeam(report.cpTotals.gained, teams)} · 累计花费{" "}
+          {perTeam(report.cpTotals.spent, teams)}
+        </span>
+      </div>
+      <div className="report-row" data-testid="report-damage">
+        <span className="report-key">伤害</span>
+        <span>
+          {report.damageSource === "replay"
+            ? `输出 ${perTeam(report.damageOutput, teams)} ｜ 承伤 ${perTeam(report.damageTaken, teams)} ｜ 友军误伤 ${perTeam(report.friendlyFire, teams)} ｜ Hot 自伤 ${perTeam(report.selfDamage, teams)}`
+            : "不可用（无回放日志，不臆造）"}
+        </span>
+      </div>
+      <div className="report-row" data-testid="report-objectives">
+        <span className="report-key">Objective</span>
+        <span>
+          {report.objectives.length === 0
+            ? "无（开放对战不结算任务控制）"
+            : report.objectives
+                .map((o) => `${o.id}:${perTeam(o.controlledTps, teams)}`)
+                .join(" ｜ ")}
+          {" · "}合计 {perTeam(report.objectiveControlTotals, teams)}
+        </span>
+      </div>
+      <div className="report-row" data-testid="report-operatives">
+        <span className="report-key">干员</span>
+        <span>
+          {report.operatives
+            .map(
+              (o) =>
+                `${operativeLabel(o.id)}（${teamLabel(o.team)}）存活 ${o.survivedTps} TP${o.alive ? "" : " · 已失能"}`,
+            )
+            .join(" ｜ ")}
+        </span>
+      </div>
+      <div className="report-row" data-testid="report-cp-curve">
+        <span className="report-key">CP 曲线</span>
+        <span>
+          {report.cpCurve
+            .map(
+              (p) =>
+                `TP${p.tp} +${p.gained[teams[0] ?? "alpha"] ?? 0}/${p.gained[teams[1] ?? "beta"] ?? 0} −${p.spent[teams[0] ?? "alpha"] ?? 0}/${p.spent[teams[1] ?? "beta"] ?? 0}`,
+            )
+            .join(" ｜ ")}
+        </span>
+      </div>
+      {report.casualties.length > 0 && (
+        <div className="report-row" data-testid="report-casualties">
+          <span className="report-key">失能</span>
+          <span>
+            {report.casualties
+              .map((c) => `${operativeLabel(c.id)}（${c.team ? teamLabel(c.team) : "未知阵营"}）`)
+              .join(" ｜ ")}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ReportPanel() {
+  const session = useGameStore((s) => s.session);
+  const reportPanel = useGameStore((s) => s.report);
+  const toggleReportPanel = useGameStore((s) => s.toggleReportPanel);
+  const refreshReport = useGameStore((s) => s.refreshReport);
+  const seekReplay = useGameStore((s) => s.seekReplay);
+  const replayStepBy = useGameStore((s) => s.replayStepBy);
+  const exportSnapshotText = useGameStore((s) => s.exportSnapshotText);
+  const importSnapshotText = useGameStore((s) => s.importSnapshotText);
+  const [snapshotDraft, setSnapshotDraft] = useState("");
+
+  const total = replayLength(session);
+  const currentIndex = reportPanel.replayFrame?.index ?? reportPanel.replayIndex ?? 0;
+  const frame = reportPanel.replayFrame;
+  const stepLabels = useMemo(() => {
+    if (!reportPanel.open) return [];
+    const out: string[] = [];
+    for (let i = 0; i < total; i++) out.push(replayStepLabel(session, i) ?? `#${i}`);
+    return out;
+  }, [reportPanel.open, session, total]);
+
+  return (
+    <section className="panel report-panel" aria-label="战报与回放" data-testid="report-panel">
+      <div className="panel-head">
+        <h3>战报 · 回放 · 快照</h3>
+        <button
+          type="button"
+          className="btn btn-small"
+          data-testid="report-toggle"
+          onClick={() => toggleReportPanel()}
+        >
+          {reportPanel.open ? "收起" : "展开"}
+        </button>
+      </div>
+
+      {!reportPanel.open ? (
+        <p className="empty-hint">
+          展开后可查看战报（CP 曲线、伤害输出、存活回合）、逐步回放与快照导出/导入。
+        </p>
+      ) : (
+        <>
+          <div className="report-actions">
+            <button
+              type="button"
+              className="btn btn-small"
+              data-testid="report-refresh"
+              onClick={() => refreshReport()}
+            >
+              刷新战报（按回放重放统计）
+            </button>
+            <span className="panel-hint">回放 {total} 步</span>
+          </div>
+
+          {reportPanel.report ? (
+            <>
+              {reportPanel.report.error && (
+                <div className="banner banner-error" data-testid="report-error">
+                  {reportPanel.report.error}
+                </div>
+              )}
+              <ReportBody report={reportPanel.report.report} />
+            </>
+          ) : (
+            <p className="empty-hint" data-testid="report-empty">
+              尚未刷新战报：点击「刷新战报」。
+            </p>
+          )}
+
+          <div className="replay-controls" data-testid="replay-controls">
+            <div className="replay-row">
+              <strong>回放查看</strong>
+              <button
+                type="button"
+                className="btn btn-small"
+                data-testid="replay-first"
+                onClick={() => seekReplay(0)}
+              >
+                ⏮ 初始
+              </button>
+              <button
+                type="button"
+                className="btn btn-small"
+                data-testid="replay-prev"
+                onClick={() => replayStepBy(-1)}
+              >
+                ◀ 上一步
+              </button>
+              <button
+                type="button"
+                className="btn btn-small"
+                data-testid="replay-next"
+                onClick={() => replayStepBy(1)}
+              >
+                下一步 ▶
+              </button>
+              <button
+                type="button"
+                className="btn btn-small"
+                data-testid="replay-last"
+                onClick={() => seekReplay(total)}
+              >
+                末尾 ⏭
+              </button>
+              <span className="panel-hint" data-testid="replay-position">
+                {currentIndex} / {total}
+              </span>
+            </div>
+            {frame ? (
+              <div className="replay-frame" data-testid="replay-frame">
+                <span>
+                  第 {frame.index} 步后：{frame.phase}
+                  {frame.tp > 0 ? ` · TP${frame.tp}` : ""}
+                  {frame.subPhase ? ` · ${frame.subPhase}` : ""}
+                  {frame.activeTeam ? ` · 行动方 ${teamLabel(frame.activeTeam)}` : ""}
+                  {frame.activeOperativeId ? ` · 激活 ${operativeLabel(frame.activeOperativeId)}` : ""}
+                </span>
+                <span className="replay-survivors">
+                  在场：
+                  {frame.operatives
+                    .filter((o) => o.deployed && o.woundsCurrent > 0)
+                    .map((o) => `${operativeLabel(o.id)}=${o.woundsCurrent}`)
+                    .join("、") || "无"}
+                  {frame.casualties.length > 0
+                    ? ` ｜ 失能：${frame.casualties.map((id) => operativeLabel(id)).join("、")}`
+                    : ""}
+                </span>
+              </div>
+            ) : (
+              <p className="empty-hint" data-testid="replay-empty">
+                点击上一步/下一步查看该步后的局面摘要（只读重放，不改对局状态）。
+              </p>
+            )}
+            {frame && stepLabels[frame.index] && (
+              <div className="replay-next-step" data-testid="replay-next-step">
+                下一步为：{stepLabels[frame.index]}
+              </div>
+            )}
+          </div>
+
+          <div className="snapshot-controls" data-testid="snapshot-controls">
+            <div className="snapshot-row">
+              <strong>快照</strong>
+              <button
+                type="button"
+                className="btn btn-small"
+                data-testid="snapshot-export"
+                onClick={() => exportSnapshotText()}
+              >
+                导出快照 JSON
+              </button>
+            </div>
+            {reportPanel.snapshotNote && (
+              <p className="panel-hint" data-testid="snapshot-note">
+                {reportPanel.snapshotNote}
+              </p>
+            )}
+            {reportPanel.snapshotText && (
+              <textarea
+                className="snapshot-text"
+                data-testid="snapshot-output"
+                readOnly
+                value={reportPanel.snapshotText}
+                rows={3}
+              />
+            )}
+            <div className="snapshot-row">
+              <textarea
+                className="snapshot-text"
+                data-testid="snapshot-input"
+                placeholder="粘贴快照 JSON 后点击导入（N6：跨版本拒绝）"
+                value={snapshotDraft}
+                rows={2}
+                spellCheck={false}
+                onChange={(e) => setSnapshotDraft(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-small"
+                data-testid="snapshot-import"
+                onClick={() => importSnapshotText(snapshotDraft)}
+              >
+                导入快照
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

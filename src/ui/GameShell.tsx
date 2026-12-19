@@ -8,6 +8,7 @@ import { EventLog } from "./EventLog";
 import { useGameStore } from "./gameStore";
 import { MeasurePanel } from "./MeasurePanel";
 import { OperativePanel } from "./OperativePanel";
+import { ReportPanel } from "./ReportPanel";
 import { PhaseBar, ScoreBar } from "./StatusBars";
 import { buildGameView, type ActivationQueueVM, type GameView } from "./viewModel";
 
@@ -185,6 +186,7 @@ export function GameShell() {
         <div className="side-column">
           <ActionPanel view={view} />
           <ActivationQueue queue={view.activationQueue} />
+          <ReportPanel />
           <EventLog log={log} />
         </div>
       </main>

@@ -4,11 +4,16 @@ import {
   applyAction,
   createUiGame,
   edgeForPoint,
+  exportSessionSnapshot,
   inCounteractWindow,
   legalActionsFor,
   measureLine,
   previewDeploy,
   previewMove,
+  replayFrameAt,
+  replayLength,
+  reportForSession,
+  restoreSessionSnapshot,
   type Action,
   type ActionSpec,
   type DeployPreview,
@@ -17,7 +22,9 @@ import {
   type MovePreview,
   type MovePreviewKind,
   type Point,
+  type ReplayFrame,
   type RuleParams,
+  type SessionReportResult,
   type UiGameSession,
 } from "./engineBridge";
 import {
@@ -61,6 +68,33 @@ export interface UiState {
   seedDraft: string;
   log: UiLogEntry[];
   nextLogId: number;
+  /** 复盘面板（战报 / 回放游标 / 快照导出导入）；只读查询，不改对局状态。 */
+  report: ReportPanelState;
+}
+
+/**
+ * 复盘面板状态（M9 打磨 Stage 19）。
+ * - `report` / `replayFrame` 都是「上次刷新」的结果：对局状态推进后会被清空为 null（提示重新刷新），
+ *   避免界面展示过期统计；不做每次动作自动重放（重放成本高）。
+ */
+export interface ReportPanelState {
+  open: boolean;
+  report: SessionReportResult | null;
+  replayIndex: number | null;
+  replayFrame: ReplayFrame | null;
+  snapshotText: string | null;
+  snapshotNote: string | null;
+}
+
+function initialReportPanel(): ReportPanelState {
+  return {
+    open: false,
+    report: null,
+    replayIndex: null,
+    replayFrame: null,
+    snapshotText: null,
+    snapshotNote: null,
+  };
 }
 
 const MAX_LOG_ENTRIES = 500;
@@ -92,6 +126,10 @@ function rejectWithLog(state: UiState, text: string, detail: string): UiState {
 export function createInitialUiState(seed: string = DEFAULT_GAME_SEED): UiState {
   const trimmed = seed.trim();
   const session = createUiGame({ seed: trimmed });
+  return uiStateForSession(session, trimmed);
+}
+
+function uiStateForSession(session: UiGameSession, seedDraft: string): UiState {
   return {
     session,
     selectedOperativeId: null,
@@ -103,15 +141,16 @@ export function createInitialUiState(seed: string = DEFAULT_GAME_SEED): UiState 
     movePreview: null,
     error: null,
     notice: null,
-    seedDraft: trimmed,
+    seedDraft,
     log: [
       {
         id: 1,
         kind: "info",
-        text: `新局开始：种子 ${trimmed} · 无任务开放对战（双方 Legionaries）`,
+        text: `新局开始：种子 ${seedDraft.trim()} · 无任务开放对战（双方 Legionaries）`,
       },
     ],
     nextLogId: 2,
+    report: initialReportPanel(),
   };
 }
 
@@ -256,7 +295,179 @@ export function dispatchAction(state: UiState, action: Action): UiState {
     movePreview: null,
     error: null,
     notice: notes.length > 0 ? notes[notes.length - 1]! : null,
+    // 对局状态变了：复盘面板里已算出的战报/回放帧/快照文本都已过期，清空待重新刷新。
+    report: { ...initialReportPanel(), open: state.report.open },
   };
+}
+
+/** 复盘面板：展开/收起（展开不自动重放，按需点刷新）。 */
+export function toggleReportPanel(state: UiState): UiState {
+  return {
+    ...state,
+    report: {
+      ...state.report,
+      open: !state.report.open,
+    },
+  };
+}
+
+/**
+ * 刷新战报（只读）：有 initial 时按回放重放统计存活/伤害，否则退化为终局快照口径。
+ * 失败不抛错，明确提示错误并把面板置为未刷新。
+ */
+export function refreshReport(state: UiState): UiState {
+  const result = reportForSession(state.session);
+  const detail =
+    result.error !== null
+      ? `重放统计失败，已退化为终局快照口径：${result.error}`
+      : result.replayed
+        ? `已按重放统计 ${replayLength(state.session)} 步（存活与伤害来自重放）`
+        : "当前会话没有可重放的初始状态：战报退化为终局快照口径（伤害标记为不可用）";
+  const patch = appendLog(state, result.error !== null ? "error" : "info", "刷新战报", detail);
+  return {
+    ...state,
+    ...patch,
+    error: result.error,
+    notice: result.error === null ? detail : null,
+    report: {
+      ...state.report,
+      open: true,
+      report: result,
+      snapshotNote: null,
+    },
+  };
+}
+
+/**
+ * 跳到回放某个步数（0 = 初始状态，total = 末尾），只读查看该步之后的状态摘要。
+ * 缺少 initial、序号越界或重放校验失败时不改对局状态，返回 error + 日志。
+ */
+export function seekReplay(state: UiState, index: number): UiState {
+  const total = replayLength(state.session);
+  if (!Number.isInteger(index) || index < 0 || index > total) {
+    const detail = `回放步数越界：${String(index)} 不在 0..${total}`;
+    return {
+      ...state,
+      error: detail,
+      notice: null,
+      ...appendLog(state, "error", "回放跳转被拒绝", detail),
+    };
+  }
+  if (!state.session.initial) {
+    const detail = "当前会话缺少可重放的初始状态，无法逐步查看回放";
+    return {
+      ...state,
+      error: detail,
+      notice: null,
+      ...appendLog(state, "error", "回放跳转被拒绝", detail),
+    };
+  }
+  const frame = replayFrameAt(state.session, index);
+  if (!frame) {
+    const detail = `回放第 ${index} 步重放校验失败（日志与初始状态不一致）`;
+    return {
+      ...state,
+      error: detail,
+      notice: null,
+      ...appendLog(state, "error", "回放跳转被拒绝", detail),
+    };
+  }
+  return {
+    ...state,
+    error: null,
+    notice: `已重放到第 ${frame.index} / ${frame.total} 步（${frame.phase}${frame.tp > 0 ? ` · TP${frame.tp}` : ""}）`,
+    report: {
+      ...state.report,
+      open: true,
+      replayIndex: frame.index,
+      replayFrame: frame,
+    },
+  };
+}
+
+export function replayStepBy(state: UiState, delta: number): UiState {
+  const total = replayLength(state.session);
+  const current = state.report.replayFrame?.index ?? state.report.replayIndex ?? 0;
+  return seekReplay(state, current + delta);
+}
+
+/** 生成当前状态的快照 JSON 文本（只读，不下载、不写文件）。 */
+export function exportSnapshotText(state: UiState): UiState {
+  try {
+    const text = exportSessionSnapshot(state.session);
+    const patch = appendLog(state, "info", "导出会话快照", `${text.length} 字符 · 未写文件`);
+    return {
+      ...state,
+      ...patch,
+      error: null,
+      notice: `快照已生成（${text.length} 字符，请复制保存；不自动写盘）`,
+      report: {
+        ...state.report,
+        open: true,
+        snapshotText: text,
+        snapshotNote: `导出成功：${text.length} 字符（确定性 JSON，同状态同回放逐字符一致）`,
+      },
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    const patch = appendLog(state, "error", "导出会话快照失败", detail);
+    return {
+      ...state,
+      ...patch,
+      error: detail,
+      notice: null,
+      report: { ...state.report, open: true, snapshotNote: `导出失败：${detail}` },
+    };
+  }
+}
+
+/**
+ * 从快照文本恢复会话（N6 跨版本/篡改由引擎拒绝）。
+ * 成功则替换 session 并清空选择/预览，保留复盘面板为收起状态；失败原样保留当前对局。
+ */
+export function importSnapshotText(state: UiState, raw: string): UiState {
+  if (raw.trim() === "") {
+    const detail = "请先粘贴快照 JSON";
+    return {
+      ...state,
+      error: detail,
+      notice: null,
+      ...appendLog(state, "error", "导入快照被拒绝", detail),
+    };
+  }
+  try {
+    const session = restoreSessionSnapshot(raw, state.session.params);
+    const patch = appendLog(
+      state,
+      "info",
+      "导入会话快照",
+      `种子 ${session.seed} · 已重放 ${session.replay.steps.length} 步`,
+    );
+    return {
+      ...state,
+      ...patch,
+      session,
+      selectedOperativeId: null,
+      selectedTargetId: null,
+      moveMode: null,
+      measureResult: null,
+      deployPreview: null,
+      movePreview: null,
+      error: null,
+      notice: `快照已恢复：种子 ${session.seed} · ${session.replay.steps.length} 步回放`,
+      // 面板保持当前展开状态（用户正在面板里操作），但内容清空待重新刷新。
+      report: { ...initialReportPanel(), open: state.report.open },
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    const patch = appendLog(state, "error", "导入快照被拒绝", detail);
+    return {
+      ...state,
+      ...patch,
+      error: detail,
+      notice: null,
+    };
+  }
 }
 
 export function resetGame(state: UiState, seed?: string): UiState {

@@ -34,7 +34,10 @@ import {
   overlapsAt,
 } from "../engine/engine";
 import { KT3_PARAMS, type RuleParams } from "../engine/params";
-import { appendStep, createReplay } from "../engine/replay";
+import { appendStep, createReplay, createReplaySession, replayGame } from "../engine/replay";
+import { buildReport, type BattleReport } from "../engine/report";
+import { exportSnapshot, importSnapshot } from "../engine/snapshot";
+import { stateHash } from "../engine/canonical";
 import type {
   Action,
   ActionKind,
@@ -76,6 +79,7 @@ export type {
   Action,
   ActionKind,
   ActionSpec,
+  BattleReport,
   GameState,
   Operative,
   Point,
@@ -92,6 +96,11 @@ export interface UiGameSession {
   replay: ReplayLog;
   params: RuleParams;
   seed: string;
+  /**
+   * 对局初始状态（M9：战报伤害输出/存活统计与回放查看需要从中重放）。
+   * 由 createUiGame 或导入快照时（可复现时）填充；缺省时退化为只读终局快照口径。
+   */
+  initial?: GameState;
 }
 
 export interface CreateUiGameOptions {
@@ -113,7 +122,7 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
     params,
   });
   const replay = createReplay(seed, params.edition);
-  return { state, replay, params, seed };
+  return { state, replay, params, seed, initial: state };
 }
 
 /** 当前状态下引擎过滤后的合法动作（人类与 AI 共用同一套引擎闸门，AI 候选枚举器只做候选）。 */
@@ -675,4 +684,147 @@ export function edgeForPoint(point: Point, params: RuleParams): BoardEdge | null
     if (pointInPolygon(point, zones[edge])) return edge;
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// 只读查询：战报 / 回放逐步查看 / 快照导出导入（M9，UI 接入）
+// ---------------------------------------------------------------------------
+
+export interface SessionReportResult {
+  /** 战报本体（buildReport 产物）。 */
+  report: BattleReport;
+  /** true = 用 initial + replay 完整重放统计（存活与伤害来自重放，§22）；false = 退化为终局快照口径。 */
+  replayed: boolean;
+  /** 重放校验失败时的降级原因；正常为 null。 */
+  error: string | null;
+}
+
+/**
+ * 生成当前会话的战报（只读）。有 `initial` 时先重放整段回放校验并统计存活/伤害；
+ * 重放不合法（例如日志与初始状态不匹配）不抛错，改为退化为终局快照口径并带上 error，
+ * 让界面显式提示而不是悄悄给出不可信统计。
+ */
+export function reportForSession(session: UiGameSession): SessionReportResult {
+  const params = session.params;
+  if (session.initial) {
+    try {
+      const report = buildReport(session.state, {
+        initial: session.initial,
+        log: session.replay,
+        params,
+      });
+      return { report, replayed: true, error: null };
+    } catch (error) {
+      return {
+        report: buildReport(session.state, { params }),
+        replayed: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+  return { report: buildReport(session.state, { params }), replayed: false, error: null };
+}
+
+/** 导出会话快照（确定性 JSON；与引擎 snapshot.exportSnapshot 同一口径）。 */
+export function exportSessionSnapshot(session: UiGameSession): string {
+  return exportSnapshot(session.state, session.replay, session.params);
+}
+
+/**
+ * 从快照 JSON 恢复会话（N6：跨版本拒绝；篡改由引擎 importSnapshot 抛 SnapshotError）。
+ * 若能按同种子重建初始状态并完整重放回放日志得到同一终局哈希，则带上 `initial`，
+ * 使恢复后的会话也能出战报/逐步回放；否则不带 `initial`（战报退化为终局快照口径）。
+ */
+export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PARAMS): UiGameSession {
+  const restored = importSnapshot(raw, params.edition, params);
+  const seed = restored.state.rng.seed;
+  let initial: GameState | undefined;
+  try {
+    const candidate = createUiGame({ seed, params }).state;
+    const replayed = replayGame(candidate, restored.replay, params);
+    if (stateHash(replayed.state) === stateHash(restored.state)) initial = candidate;
+  } catch {
+    initial = undefined;
+  }
+  return {
+    state: restored.state,
+    replay: restored.replay,
+    params,
+    seed,
+    ...(initial ? { initial } : {}),
+  };
+}
+
+export interface ReplayFrameOperative {
+  id: string;
+  woundsCurrent: number;
+  position: Point;
+  deployed: boolean;
+  activationState: "ready" | "expended";
+  order: "engage" | "conceal" | null;
+}
+
+export interface ReplayFrame {
+  /** 已重放的步数（0 = 初始状态，total = 回放末尾）。 */
+  index: number;
+  total: number;
+  phase: GameState["phase"];
+  tp: number;
+  subPhase: GameState["subPhase"];
+  activeTeam: TeamId | null;
+  activeOperativeId: string | null;
+  stateHash: string;
+  casualties: string[];
+  operatives: ReplayFrameOperative[];
+}
+
+/**
+ * 查看回放到第 index 步的状态（只读，不改会话状态）。
+ * 缺 initial、序号非法或重放校验失败时返回 null（不抛错）。
+ */
+export function replayFrameAt(session: UiGameSession, index: number): ReplayFrame | null {
+  if (!session.initial) return null;
+  const total = session.replay.steps.length;
+  if (!Number.isInteger(index) || index < 0 || index > total) return null;
+  try {
+    const frameState = createReplaySession(session.initial, session.replay, session.params).runTo(index);
+    return {
+      index,
+      total,
+      phase: frameState.phase,
+      tp: frameState.tp,
+      subPhase: frameState.subPhase,
+      activeTeam: frameState.activeTeam,
+      activeOperativeId: frameState.activeOperativeId,
+      stateHash: stateHash(frameState),
+      casualties: [...frameState.casualties],
+      operatives: frameState.operatives.map((op) => ({
+        id: op.id,
+        woundsCurrent: op.woundsCurrent,
+        position: { ...op.position },
+        deployed: op.deployed,
+        activationState: op.activationState,
+        order: op.order,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 回放列表中某一步的中文可读摘要（动作类型 + 行动者 + 成本），供回放查看面板使用。 */
+export function replayStepLabel(session: UiGameSession, index: number): string | null {
+  const step = session.replay.steps[index];
+  if (!step) return null;
+  const cost = step.cost.cp
+    ? `${step.cost.ap}AP + ${step.cost.cp}CP`
+    : step.cost.ap > 0
+      ? `${step.cost.ap}AP`
+      : "免费";
+  return `#${step.seq} ${step.phase} · ${step.actionKind}（${step.actorId} · ${cost}）`;
+}
+
+/** 回放总步数（供界面显示进度而不用碰 engine 类型）。 */
+export function replayLength(session: UiGameSession): number {
+  return session.replay.steps.length;
 }

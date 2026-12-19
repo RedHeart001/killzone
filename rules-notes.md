@@ -466,7 +466,7 @@
 | 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13、§14） |
 | 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14） |
 | 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）。仍缺：`unique`（数据卡专属动作）无重建工厂；快照导入只校验载荷形状与步骤头，未在导入时重放全量动作 |
-| 战报统计边界 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。Stage 18（§22）补齐**双方伤害输出**（经可选 `DamageObserver` 在重放期间统计实际扣伤，区分对敌输出/承伤、友军误伤与 Hot 自伤；`GameState` 仍不存战斗流水，无回放时 `damageSource = "unavailable"`）并修复中途 `initial` 的 `survivedTps`（以 `completedTps(initial)` 为基数）。仍缺：实时 `commit` 不落伤害流水；overkill 名义伤害与非伤害效果未统计 |
+| 战报统计边界 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。Stage 18（§22）补齐**双方伤害输出**（经可选 `DamageObserver` 在重放期间统计实际扣伤，区分对敌输出/承伤、友军误伤与 Hot 自伤；`GameState` 仍不存战斗流水，无回放时 `damageSource = "unavailable"`）并修复中途 `initial` 的 `survivedTps`（以 `completedTps(initial)` 为基数）；Stage 19（§23）把战报刷新、只读逐步回放查看与快照导入导出接入界面（右侧栏复盘面板）。仍缺：实时 `commit` 不落伤害流水；overkill 名义伤害与非伤害效果未统计 |
 | Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
@@ -757,7 +757,7 @@
 - 无 ploy 数据：Strategy gambits 只能 Pass；数据卡专属动作 `unique` 无重建工厂；`spend_cp`/战略诡计效果与任务数据相关能力保持 §12/§15/§16 的缺口。
 - LLM：可插拔 provider、备选链、意图解析与行为树在库层已由 §17 完成；M6 界面只提供本地开放对战操作，未做 LLM 设置页（提供商/地址/密钥/模型配置）、密钥加密存储、连通性测试 UI 或界面内 AI 接管/自动推演控制（v4 §5 的界面配置项待后续阶段）；不写死任何密钥，测试不联网。
 - 3D 棋盘是 v4 可选项，本阶段未做；仅 Canvas 2D 主形态。
-- 界面回放/战报导出、快照导入导出尚未接到 UI（引擎/重放/战报/快照能力已分别在 Stage 10/11 完成），整局回放仅保存在内存 store。
+- 界面回放/战报导出、快照导入导出尚未接到 UI（引擎/重放/战报/快照能力已分别在 Stage 10/11 完成），整局回放仅保存在内存 store。——**已于 Stage 19（§23）接入**：右侧栏新增复盘面板（战报刷新、只读逐步回放查看、快照导出文本/粘贴导入），`UiGameSession.initial` 记录初始状态供重放统计；覆盖范围与未做项见 §23.5。
 - 引擎层棋盘边界校验未统一（§18.6）——已于 Stage 17（§21）关闭；`survivedTps`、伤害输出统计等 §15 既有缺口不变。
 
 ## 19. M8 切片：知识库校验台实现口径（Stage 15，已实现）
@@ -866,7 +866,7 @@
 - 仍无第二支官方队伍数据（本地官方 PDF 仅 Legionaries）与任务包数据（[KA]/[TW] 无任务图/objective/VP）；下一支持续切片可补任务包数据模型/校验与合成任务包回归，或在获得官方 PDF 后按同一注册表接入真实队伍与任务包。
 - `.ros` 导入导出仍按 Legionaries 单 force 实现（§13.2/§13.4）；新增队伍需同步扩展 `.ros` 队伍识别与字段映射（或后续改为按 `TeamDefinition` 通用解析）。
 - 知识库采纳结果与编译期 `src/data/legionaries.ts` / `TEAM_REGISTRY` 仍未自动同步（§19.5 口径不变：采纳后按变更内容人工改数据并跑全量测试）。
-- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成。
+- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成，UI 回放/战报/快照接入已在 Stage 19（§23）完成。
 
 ## 21. M9 打磨切片：引擎层棋盘边界统一实现口径（Stage 17，已实现）
 
@@ -937,4 +937,46 @@
 - 伤害事件只由**回放重放**产生（`onDamage`）；实时对局中 `commit` 未自动记录流水，因此战报必须先有 `initial + log` 才能统计伤害，`GameState` 保持无战斗流水形状。
 - 无 `initial` 时 `operativeDamage` 只列当前仍在场干员（失能者已不在 `state.operatives`），与 `operatives` 的 `final_state` 口径一致。
 - 伤害统计不含被超杀（overkill）的名义伤害、护盾类减伤（规则中无）、`stun`/`aplPenalty` 等非伤害效果；`rawAmount` 仅随事件给出，未进战报字段。
-- §20.4 所列其余 M9 打磨项（`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz`、任务包数据模型）仍待后续 Stage。
+- §20.4 所列其余 M9 打磨项（`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz`、任务包数据模型）仍待后续 Stage。（UI 回放/战报/快照接入已在 Stage 19 完成，见 §23。）
+
+## 23. M9 打磨切片：战报 / 回放查看 / 快照接入界面（Stage 19，已实现）
+
+依据：v4 §4.7（战报与回放）与 §4.6（界面必须给到的信息）延伸出的 M9 打磨项；§18.8 记录的「界面回放/战报导出、快照导入导出尚未接到 UI」。本阶段**不新增任何规则取值**，也不改任何动作结算；界面只调用引擎已有的只读查询与快照/重放入口，仍保持「UI 与引擎之间只有 Action 一个入口」（`commit` 只在 `engineBridge.applyAction` 出现一次，静态断言见 §18.2）。
+
+### 23.1 桥接层只读查询（`src/ui/engineBridge.ts`）
+
+- **`UiGameSession.initial?: GameState`**：`createUiGame` 现在记录对局初始状态，供战报重放统计（§22）与逐步回放查看；缺省时所有查询自动退化到只读终局口径，不抛错。
+- **`reportForSession(session)`**：有 `initial` 时调用 `buildReport(state, { initial, log, params })`（重放校验 + 存活/伤害统计）；重放校验失败（日志与初始状态不符等）不抛错，改为退化为 `buildReport(state, { params })` 并在 `error` 返回原因，让界面显式提示而非展示不可信统计。返回 `{ report, replayed, error }`。
+- **`exportSessionSnapshot(session)` / `restoreSessionSnapshot(raw, params)`**：包一层引擎 `snapshot.exportSnapshot` / `importSnapshot`（N6 跨版本与篡改仍由引擎抛 `SnapshotError`）。恢复时尝试用同一种子重建开放对战初始状态、用 `replayGame` 重放到终局并与恢复状态哈希比对：一致则带上 `initial`（恢复后可继续出重放战报/逐步回放），不一致则不带 `initial`（战报退化终局口径）。
+- **`replayFrameAt(session, index)`**：只读重放到第 `index` 步（`createReplaySession(...).runTo(index)`），返回 `{ index, total, phase, tp, subPhase, activeTeam, activeOperativeId, stateHash, casualties, operatives }` 摘要；缺 `initial`、序号非整数/越界或重放校验失败返回 `null`（不抛错，不改会话状态）。`replayStepLabel(session, index)` / `replayLength(session)` 供列表展示。
+
+### 23.2 控制器与 store（`src/ui/gameController.ts`、`src/ui/gameStore.ts`）
+
+- `UiState` 增加 `report: ReportPanelState`（`open / report / replayIndex / replayFrame / snapshotText / snapshotNote`），初值均为空（未展开）。
+- 新增纯状态机函数（全部经 `engineBridge` 只读查询，除快照导入外不改会话）：
+  - `toggleReportPanel`：展开/收起（展开不自动重放，按需刷新）；
+  - `refreshReport`：调 `reportForSession` 填面板，记 info 日志；失败时置 `error` 并记 error 日志；
+  - `seekReplay(index)` / `replayStepBy(delta)`：只读重放到某步，越界/缺 initial/重放失败均返回 `error` 与 error 日志且**不改对局状态**；
+  - `exportSnapshotText`：生成确定性快照文本到面板（**不写文件、不下载**，仅提示复制保存）；
+  - `importSnapshotText(raw)`：空文本/非法 JSON/跨版本/篡改被拒时原样保留当前对局并记 error；成功则替换会话、清空选择与预览（面板保持当前展开状态、内容清空待刷新）。
+- `dispatchAction` 成功后把复盘面板的 `report / replayIndex / replayFrame / snapshotText` 清空（保留 `open`），避免展示过期统计；不做每次动作自动重放（重放成本高）。
+- store 只把上述函数接成 action（与既有 `dispatch` 同形），不新增任何引擎写入口。
+
+### 23.3 复盘面板组件（`src/ui/ReportPanel.tsx`、`GameShell.tsx`、`globals.css`）
+
+- 面板位于右侧栏（激活序列与对局日志之间）：折叠时一行提示；展开后分三块——战报（终局/VP/CP 结余与曲线/伤害输出/承伤/友军误伤/Hot 自伤/objective/干员存活/失能名单，`damageSource = "unavailable"` 时显式写「不可用，不臆造」）、回放查看（⏮ 初始 / ◀ 上一步 / 下一步 ▶ / 末尾 ⏭ + 当前步数 + 该步后摘要与下一步标签）、快照（导出文本 + 粘贴导入）。组件只读 `useGameStore` 与 `operativeLabel/teamLabel`，不 import 引擎/数据层（`tests/m6Architecture.test.ts` 白名单加入 `ReportPanel`）。
+
+### 23.4 测试与验收对照（`tests/m9ReportUi.test.ts` 5 项、`tests/m9ReportUi.test.tsx` 3 项）
+
+- 桥接：完整开放对战会话 `reportForSession` 走 replay 口径（12 枚 `alive && survivedTps === 4`、`damageSource = "replay"`、`steps` 等于回放步数）；无 `initial` 退化 `final_state / unavailable`；用错种子初始状态时 `replayed = false` 且 `error` 提示、不抛错。
+- 回放帧：第 0 步哈希等于初始状态哈希、末步等于终局哈希；中间步为 `turning_point`；负数/越界/非整数/缺 `initial` 均返回 `null`；`replayStepLabel` 边界。
+- 快照：导出确定性（再导出逐字符一致）→ 导入恢复后仍能重放战报与回放帧；跨版本（N6）抛 `SnapshotError`。
+- 控制器：展开/刷新/回放跳转/导出/导入全链路；越界与非法输入只记 error 不改会话；推进对局后面板统计清空；回放第 1 步状态哈希与实战一致；导入恢复会话并重置面板内容。
+- 组件（jsdom）：面板展开提示→刷新出 `report-body`→点 `开始部署` 后统计清空→重新刷新显示「回放步数 1」→下一步显示 `deploy` 帧且对局状态不被回放查看改动；快照导出文本含 `killzone-local/session` 与 edition、导入恢复回 `setup`、空/非法文本被拒且会话对象不变、拒绝进日志；折叠后面板只余提示。
+- 全量：`pnpm typecheck`、`pnpm test`（29 文件 385 项，其中 Stage 19 新增 8 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 23.5 缺口与未做项（截至 Stage 19）
+
+- 界面回放是「只读跳到第 N 步看摘要」，不把历史状态渲染回棋盘/不提供播放器式的对象动画；也不支持从该历史帧分叉重写对局（分支对局）。
+- 快照导出/导入只走界面内的文本框（无浏览器文件下载/上传对话框，也不自动写盘）；导入后是否带回放 `initial` 取决于能否用同种子重建开放对战初始状态（非默认军表/任务模式对局会退化终局口径）。
+- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、`unique` 动作无重建工厂、前端 LLM 设置页未做、`.rosz` 未支持）——与 §18.8/§12 一致。

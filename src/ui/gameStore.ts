@@ -9,15 +9,21 @@ import {
   commitMovePreview,
   createInitialUiState,
   dispatchAction,
+  exportSnapshotText,
+  importSnapshotText,
   measureAt,
   previewDeployAt,
   previewMoveAt,
+  refreshReport,
+  replayStepBy,
   resetGame,
+  seekReplay,
   selectOperative,
   selectTarget,
   setActiveTool,
   setMoveMode,
   setSeedDraft,
+  toggleReportPanel,
   type MeasureOptions,
   type UiState,
 } from "./gameController";
@@ -41,6 +47,12 @@ export interface GameActions {
   clearMeasure: () => void;
   boardClick: (point: Point) => void;
   dismiss: () => void;
+  toggleReportPanel: () => void;
+  refreshReport: () => void;
+  seekReplay: (index: number) => void;
+  replayStepBy: (delta: number) => void;
+  exportSnapshotText: () => void;
+  importSnapshotText: (raw: string) => void;
 }
 
 export type GameStore = UiState & GameActions;
@@ -68,4 +80,10 @@ export const useGameStore = create<GameStore>()((set) => ({
   clearMeasure: () => set((s) => clearMeasure(s)),
   boardClick: (point) => set((s) => boardClick(s, point)),
   dismiss: () => set({ error: null, notice: null }),
+  toggleReportPanel: () => set((s) => toggleReportPanel(s)),
+  refreshReport: () => set((s) => refreshReport(s)),
+  seekReplay: (index) => set((s) => seekReplay(s, index)),
+  replayStepBy: (delta) => set((s) => replayStepBy(s, delta)),
+  exportSnapshotText: () => set((s) => exportSnapshotText(s)),
+  importSnapshotText: (raw) => set((s) => importSnapshotText(s, raw)),
 }));
