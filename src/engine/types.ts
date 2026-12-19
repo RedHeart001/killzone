@@ -413,12 +413,34 @@ export interface ActionCost {
   cp?: number;
 }
 
+/** 伤害来源类别（战报统计用；不写入 GameState，不改变状态哈希）。 */
+export type DamageKind = "shoot" | "fight" | "devastating" | "breach" | "hot";
+
+/**
+ * 一次实际扣除伤口的记录（`amount` 为实际扣除数，`rawAmount` 为规则名义伤害）。
+ * 由可选 `DamageObserver` 在动作 apply 期间回调，供战报统计双方伤害输出；
+ * 不强制记录、不改变任何纯函数状态与回放哈希（N2）。
+ */
+export interface DamageEvent {
+  kind: DamageKind;
+  sourceOperativeId: string;
+  sourceTeam: TeamId;
+  targetOperativeId: string;
+  targetTeam: TeamId;
+  amount: number;
+  rawAmount: number;
+  weaponId?: string;
+}
+
+export type DamageObserver = (event: DamageEvent) => void;
+
 /**
  * v4 在 Action 签名里引用了 Context 却没定义它。此处补上：
- * 动作需要、但不属于对局状态的东西——目前是规则参数。
+ * 动作需要、但不属于对局状态的东西——规则参数，以及可选的伤害观察者（战报统计用）。
  */
 export interface Context {
   readonly params: RuleParams;
+  readonly damageObserver?: DamageObserver;
 }
 
 /**

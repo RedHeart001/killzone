@@ -466,7 +466,7 @@
 | 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13、§14） |
 | 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14） |
 | 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）。仍缺：`unique`（数据卡专属动作）无重建工厂；快照导入只校验载荷形状与步骤头，未在导入时重放全量动作 |
-| 战报尚未统计项 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。**双方伤害输出未统计**：`GameState` 不保存逐次攻击过程，无法从状态差区分己方伤害与 Hot 自伤等；`survivedTps` 只在重放覆盖到的 TP 边界计数，中途起步的 initial 会少算此前 TP |
+| 战报统计边界 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。Stage 18（§22）补齐**双方伤害输出**（经可选 `DamageObserver` 在重放期间统计实际扣伤，区分对敌输出/承伤、友军误伤与 Hot 自伤；`GameState` 仍不存战斗流水，无回放时 `damageSource = "unavailable"`）并修复中途 `initial` 的 `survivedTps`（以 `completedTps(initial)` 为基数）。仍缺：实时 `commit` 不落伤害流水；overkill 名义伤害与非伤害效果未统计 |
 | Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
@@ -575,7 +575,7 @@
   - `result`（`auditBattleResult`；非 `game_end` 为 `null`）、`vp`、`teams`、`phase`、`tp`、`mode`、`seed`、`edition`；
   - `casualties`：按 `state.casualties` 顺序列出 `{ id, team }`（无初始名单可反查时 `team` 为 `null`）；
   - `operatives`：每枚干员的 `alive` 与 `survivedTps`。提供 `initial + log` 时用 `replayGame` 逐步重放，在「TP 结束边界」（`prev.phase === "turning_point"` 且下一步进入下一 TP 或 `game_end`）统计仍在场的干员数，`survivalSource = "replay"`、`steps` 为实际重放步数；没有回放日志时退化为终局快照口径（当前在场干员按当前 `tp` 计），`survivalSource = "final_state"`、`steps = null`。
-- **未统计**：双方伤害输出（`GameState` 无逐次攻击记录，无法区分己方伤害与 Hot 自伤等）；`survivedTps` 只覆盖重放到的 TP 边界（`initial.tp > 0` 会少算此前 TP）。
+- **本阶段未统计（已于 Stage 18 补齐，见 §22）**：双方伤害输出（原 `GameState` 无逐次攻击记录，无法区分己方伤害与 Hot 自伤等）；`survivedTps` 只覆盖重放到的 TP 边界（`initial.tp > 0` 曾少算此前 TP）。Stage 18 以可选 `DamageObserver` 在重放期间统计伤害（不写入 `GameState`），并以 `completedTps(initial)` 为存活回合数基数。
 
 ### 15.4 M7 验收对照与测试覆盖（`tests/m7.test.ts`；共用脚本 `tests/openPlayScript.ts`）
 
@@ -859,14 +859,14 @@
 - 合成队伍军表校验：合法 2 人军表通过；未注册队伍、人数不符、缺/多 Leader、unique 重复、装备组合非法、未知角色、无选项队伍填写 mark 均给出对应错误。
 - 合成队伍转换：属性/武器档案/关键词正确带入引擎，武器为独立副本不污染定义；未知角色抛 `RosterValidationError`。
 - M9 核心验收：仅加一份 `TeamDefinition` + 注册表覆盖，不改引擎即可开局并打完 4 TP（部署选边 → 双方部署 → 每 TP Strategy/Firefight → `game_end` 0–0 平局），`replayGame` 与 `createReplaySession` 复现同一终局哈希——对应「每加一支队伍，引擎单测全绿」；冻结旧回放回归对应「旧回放不破」。
-- 全量：`pnpm typecheck`、`pnpm test`（25 文件 363 项，其中 M9 6 项）通过。
+- 全量：`pnpm typecheck`、`pnpm test`（25 文件 363 项，其中 M9 6 项）通过。（Stage 17/18 后为 27 文件 377 项。）
 
 ### 20.4 缺口与未做项（截至 Stage 16）
 
 - 仍无第二支官方队伍数据（本地官方 PDF 仅 Legionaries）与任务包数据（[KA]/[TW] 无任务图/objective/VP）；下一支持续切片可补任务包数据模型/校验与合成任务包回归，或在获得官方 PDF 后按同一注册表接入真实队伍与任务包。
 - `.ros` 导入导出仍按 Legionaries 单 force 实现（§13.2/§13.4）；新增队伍需同步扩展 `.ros` 队伍识别与字段映射（或后续改为按 `TeamDefinition` 通用解析）。
 - 知识库采纳结果与编译期 `src/data/legionaries.ts` / `TEAM_REGISTRY` 仍未自动同步（§19.5 口径不变：采纳后按变更内容人工改数据并跑全量测试）。
-- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成。
+- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成。
 
 ## 21. M9 打磨切片：引擎层棋盘边界统一实现口径（Stage 17，已实现）
 
@@ -902,3 +902,39 @@
 - 快照导入/外部直接构造的 `GameState` 不按棋盘边界重校验点位（快照 schema 仅校验字段形状）；边界约束作用于所有 Action 落点、部署与传送。若后续需要快照层拒绝越界点位，可在不改变合法回放的前提下追加。
 - 传送 pad 自身坐标/半径仍可落在棋盘外（只校验传送落点基座完整在棋盘内）；地形、部署区自定义坐标为数据/夹具职责。
 - §20.4 所列其余 M9 打磨项仍待后续 Stage。
+
+## 22. M9 打磨切片：战报伤害输出统计与中途 `survivedTps` 修复（Stage 18，已实现）
+
+依据：v4 §4.7「战报在此之上做统计：双方伤害输出、objective 控制时长、CP 消耗曲线、每枚干员的存活回合数」与 §15.3 记录的未统计项。本阶段**不新增任何规则取值**，也不改变任何动作的结算与 `GameState` 形状（旧回放终局哈希必须不变，M9「旧回放不破」）。
+
+### 22.1 伤害观察者（`src/engine/types.ts`、`combat.ts`、`actions.ts`）
+
+- **`DamageEvent`**：`{ kind: "shoot" | "fight" | "devastating" | "breach" | "hot"; sourceOperativeId; sourceTeam; targetOperativeId; targetTeam; amount; rawAmount; weaponId? }`。`amount` 是**实际扣除**的伤口（不超过目标当前值），`rawAmount` 是规则名义值。
+- **`Context.damageObserver?: DamageObserver`**：可选回调，动作 `apply` 期间每实际扣伤一次回调一次。缺省时 `combat.ts` 与 `actions.ts` 的全部路径走原有 `applyDamage`，行为与引入前逐字节一致（`GameState` 不新增字段 ⇒ `stateHash` 不变）。`Combat.ts` 的 `recordDamage` 仅在 `observer` 存在时读 `findOperative` 与上报，`applyDamage` 本身未改。
+- **接入点**：`resolveShootSequence`（Shoot 攻击骰伤害，主目标与 Blast/Torrent 次要目标）、`resolveShoot` 的 Hot 自伤（`kind: "hot"`，来源与目标均为攻击者）、`applyDevastating`（`kind: "devastating"`，主目标与距离内其他可见干员）、`resolveFight` 的 Strike 伤害（`kind: "fight"`，双方各自作为来源）、`actions.ts` 的 `breach` 对目标 2 区伤害（`kind: "breach"`）。`shoot` / `fight` / `hatchway_fight` / `on_guard_interrupt` / `breach` 从 `ctx.damageObserver` 透传。友军被 Blast 次要目标或 Devastating 命中时，事件按来源/目标的 `team` 原样上报（不在此层归类）。
+
+### 22.2 重放选项（`src/engine/replay.ts`）
+
+- `ReplayOptions.onDamage?: DamageObserver` 透传给每步 `commit` 的 `Context`；不传时与引入前一致。
+- **中途起步的随机数基线**：`replayGame` 的累计 `rngDraws` 现在从 `initial.rng.drawn` 起算（此前按 0 起算，导致从 `initial.rng.drawn > 0` 的中途状态回放时报「随机数序号漂移」）。对从头（`drawn = 0`）的旧回放无任何影响（冻结旧回放回归不变）。
+
+### 22.3 战报（`src/engine/report.ts`）
+
+- 新增字段：`damageOutput / damageTaken / friendlyFire / selfDamage`（`Record<TeamId, number>`）、`operativeDamage`（逐干员 `{ id, team, dealt, taken, friendlyFire, selfDamage }`）、`damageSource: "replay" | "unavailable"`。
+- 归类口径：`sourceTeam !== targetTeam` → 计入 `damageOutput[sourceTeam]` 与 `damageTaken[targetTeam]`；`sourceTeam === targetTeam` 且（`kind === "hot"` 或来源与目标同一干员）→ `selfDamage`；其余同队不同干员 → `friendlyFire`。不臆造：无 `initial + log` 时 `damageSource = "unavailable"`，各阵营与逐干员值均为 0 占位。
+- **`survivedTps` 基数修复**：新增 `completedTps(state)`（`turning_point` → `tp - 1` 下限 0；`game_end` → `tp`；`setup/deploy` → 0）。有回放日志时初始名单的存活回合数以 `completedTps(initial)` 为基数，再叠加重放中结束的 TP 边界；无回放日志时 `final_state` 口径也改用 `completedTps(state)`（此前用 `state.tp`，会把进行中的 TP 算作存活）。从中途状态继续回放不再少算 `initial` 之前的 TP。
+
+### 22.4 测试与验收对照（`tests/m9Polish.test.ts`，4 项）
+
+- 射击：扫描种子挑一枪实际扣伤，`replayGame(..., { onDamage })` 采集到一条 `kind: "shoot"` 事件，`amount` 与目标实际掉血一致；战报 `damageOutput/damageTaken` 与逐干员 `dealt/taken` 对齐，`friendlyFire` / `selfDamage` 为 0；无回放时 `damageSource = "unavailable"` 且全为 0。
+- Hot 自伤：扫描种子挑「攻击者掉血、主目标未受伤」的一枪，事件为 `kind: "hot"`（来源=目标=攻击者），战报计入 `selfDamage.alpha`，`damageOutput/damageTaken` 仍为 0。
+- Blast 次要目标命中友军：主目标与友军同时扣伤，确认 `damageOutput.alpha > 0` 与 `friendlyFire.alpha > 0` 并存且 `operativeDamage` 分别归因。
+- 中途 `initial`：TP2 策略阶段起步、只保留余下步骤的日志，`replayGame` 不再报随机数漂移且终局哈希与完整对局一致；`survivedTps` 为 4（TP1 基数 1 + 重放覆盖 3 个边界）；`final_state` 在 TP2 中途为 1、终局为 4。
+- 全量：`pnpm typecheck`、`pnpm test`（27 文件 377 项，其中 Stage 18 新增 4 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 22.5 缺口与未做项（截至 Stage 18）
+
+- 伤害事件只由**回放重放**产生（`onDamage`）；实时对局中 `commit` 未自动记录流水，因此战报必须先有 `initial + log` 才能统计伤害，`GameState` 保持无战斗流水形状。
+- 无 `initial` 时 `operativeDamage` 只列当前仍在场干员（失能者已不在 `state.operatives`），与 `operatives` 的 `final_state` 口径一致。
+- 伤害统计不含被超杀（overkill）的名义伤害、护盾类减伤（规则中无）、`stun`/`aplPenalty` 等非伤害效果；`rawAmount` 仅随事件给出，未进战报字段。
+- §20.4 所列其余 M9 打磨项（`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz`、任务包数据模型）仍待后续 Stage。

@@ -3,6 +3,7 @@ import { KT3_PARAMS, type RuleParams } from "./params";
 import { replayGame } from "./replay";
 import type {
   BattleResult,
+  DamageEvent,
   GameState,
   Phase,
   ReplayLog,
@@ -19,10 +20,13 @@ import type {
  * - CP 消耗曲线：复用 `auditCpLedger` 的逐 TP 聚合（gained / spent / closing）；
  * - VP 与终局结果：复用 `auditVpLedger` 与 `auditBattleResult`；
  * - 每枚干员的存活回合数：提供回放日志（initial + log）时逐步重放，在每个 TP 结束
- *   的边界记录仍在场的干员；没有回放日志时退化为「当前仍在场 ⇒ 存活到当前 TP」，
- *   并在报告里用 `survivalSource` 显式标注；
- * - 双方伤害输出未统计：`GameState` 不含逐次攻击记录，仅凭状态差无法区分
- *   己方伤害与 Hot 自伤等，留作后续切片（§12）。
+ *   的边界记录仍在场的干员（若 initial 为中途状态，已完成的早先 TP 计入基数）；
+ *   没有回放日志时退化为「当前仍在场 ⇒ 存活到已完成的 TP 数」，并在报告里用
+ *   `survivalSource` 显式标注；
+ * - 双方伤害输出（Stage 18 补齐）：提供回放日志时通过可选伤害观察者在每步动作
+ *   apply 期间记录实际扣除的伤口并按来源/目标阵营聚合（区分对敌输出、对敌承伤、
+ *   友军误伤与 Hot 自伤）；`GameState` 不保存战斗过程，故无回放日志时用
+ *   `damageSource = "unavailable"` 显式标注并给出零值占位，不臆造数据。
  */
 
 export interface CpCurvePoint {
@@ -57,6 +61,19 @@ export interface CasualtyRow {
   team: TeamId | null;
 }
 
+export interface OperativeDamageRow {
+  id: string;
+  team: TeamId;
+  /** 对敌方干员造成的实际伤口扣除（含 Blast/Torrent/Devastating 等次要目标；不含自伤/友军误伤）。 */
+  dealt: number;
+  /** 被敌方造成的实际伤口扣除（不含友军误伤与 Hot 自伤）。 */
+  taken: number;
+  /** 对同队其他干员造成的实际伤口扣除（如 Blast 次要目标命中友军；由该干员作为来源统计）。 */
+  friendlyFire: number;
+  /** Hot 自伤（来源与目标均为该干员）。 */
+  selfDamage: number;
+}
+
 export interface BattleReport {
   edition: string;
   mode: GameState["mode"];
@@ -84,6 +101,18 @@ export interface BattleReport {
   /** 每枚干员存活回合数；来源见 survivalSource。 */
   operatives: OperativeSurvival[];
   survivalSource: "replay" | "final_state";
+  /** 双方伤害输出（对敌方干员造成的实际伤口扣除总数）。 */
+  damageOutput: Record<TeamId, number>;
+  /** 双方承伤（被敌方干员造成的实际伤口扣除总数）。 */
+  damageTaken: Record<TeamId, number>;
+  /** 友军误伤（己方效果命中同队其他干员造成的实际伤口扣除；不含 Hot 自伤）。 */
+  friendlyFire: Record<TeamId, number>;
+  /** Hot 自伤（实际扣除伤口）。 */
+  selfDamage: Record<TeamId, number>;
+  /** 每枚干员的伤害明细（按初始名单顺序；无回放日志时为零值占位）。 */
+  operativeDamage: OperativeDamageRow[];
+  /** 伤害统计来源：replay = 回放期间观察者统计；unavailable = 无回放日志。 */
+  damageSource: "replay" | "unavailable";
   /** 实际重放的步数（无回放日志时为 null）。 */
   steps: number | null;
 }
@@ -110,11 +139,24 @@ function aliveIds(state: GameState): Set<string> {
 }
 
 /**
+ * 状态所处时刻已经完整结束的 TP 边界数：
+ * - turning_point 的 TP k 尚未结束 → k-1（下限 0）；
+ * - game_end 的 TP k 已全部结束 → k；
+ * - setup / deploy → 0。
+ */
+function completedTps(state: GameState): number {
+  if (state.phase === "turning_point") return Math.max(0, state.tp - 1);
+  if (state.phase === "game_end") return state.tp;
+  return 0;
+}
+
+/**
  * 生成战报。`state` 是终局（或任意时刻）状态；提供 `initial` + `log` 时同时
- * 重放校验并逐 TP 结束边界统计存活回合数（重放不合法会抛 ReplayError）。
+ * 重放校验并逐 TP 结束边界统计存活回合数与伤害输出（重放不合法会抛 ReplayError）。
  *
- * 注意：若 initial 本身就是中途状态（`initial.tp > 0`），重放只能覆盖
- * 从该时刻往后的 TP，`survivedTps` 只统计被重放覆盖到的 TP 边界。
+ * 若 initial 本身就是中途状态（例如 `initial.tp === 2` 的 Strategy 开始），
+ * 初始名单中的干员已完整度过 TP1，故 `survivedTps` 以 `completedTps(initial)` 为基数，
+ * 再叠加重放中结束的 TP 边界；不会少算 initial 之前的 TP。
  */
 export function buildReport(state: GameState, options: ReportOptions = {}): BattleReport {
   const params = options.params ?? KT3_PARAMS;
@@ -167,14 +209,71 @@ export function buildReport(state: GameState, options: ReportOptions = {}): Batt
 
   let operatives: OperativeSurvival[];
   let survivalSource: BattleReport["survivalSource"];
+  let operativeDamage: OperativeDamageRow[];
+  let damageSource: BattleReport["damageSource"];
   let steps: number | null = null;
+  const damageOutput = emptyTeamCounts(teams);
+  const damageTaken = emptyTeamCounts(teams);
+  const friendlyFire = emptyTeamCounts(teams);
+  const selfDamage = emptyTeamCounts(teams);
 
   if (options.initial && options.log) {
     survivalSource = "replay";
-    const roster = options.initial.operatives.map((op) => ({ id: op.id, team: op.team }));
-    const survived = new Map<string, number>(roster.map((op) => [op.id, 0]));
-    let prev: GameState = options.initial;
-    const replay = replayGame(options.initial, options.log, params, {
+    damageSource = "replay";
+    const initial = options.initial;
+    const roster = initial.operatives.map((op) => ({ id: op.id, team: op.team }));
+    const priorTps = completedTps(initial);
+    const survived = new Map<string, number>(roster.map((op) => [op.id, priorTps]));
+
+    const damageRows = new Map<string, OperativeDamageRow>();
+    for (const op of roster) {
+      damageRows.set(op.id, {
+        id: op.id,
+        team: op.team,
+        dealt: 0,
+        taken: 0,
+        friendlyFire: 0,
+        selfDamage: 0,
+      });
+    }
+    const ensureTeam = (team: TeamId): void => {
+      if (damageOutput[team] === undefined) damageOutput[team] = 0;
+      if (damageTaken[team] === undefined) damageTaken[team] = 0;
+      if (friendlyFire[team] === undefined) friendlyFire[team] = 0;
+      if (selfDamage[team] === undefined) selfDamage[team] = 0;
+    };
+    const ensureDamageRow = (id: string, team: TeamId): OperativeDamageRow => {
+      let row = damageRows.get(id);
+      if (!row) {
+        row = { id, team, dealt: 0, taken: 0, friendlyFire: 0, selfDamage: 0 };
+        damageRows.set(id, row);
+      }
+      return row;
+    };
+    const onDamage = (event: DamageEvent): void => {
+      const { sourceTeam, targetTeam, sourceOperativeId, targetOperativeId, amount, kind } = event;
+      ensureTeam(sourceTeam);
+      ensureTeam(targetTeam);
+      if (kind === "hot" || sourceOperativeId === targetOperativeId) {
+        if (sourceTeam === targetTeam) {
+          selfDamage[sourceTeam] = (selfDamage[sourceTeam] ?? 0) + amount;
+          ensureDamageRow(sourceOperativeId, sourceTeam).selfDamage += amount;
+          return;
+        }
+      }
+      if (sourceTeam === targetTeam) {
+        friendlyFire[sourceTeam] = (friendlyFire[sourceTeam] ?? 0) + amount;
+        ensureDamageRow(sourceOperativeId, sourceTeam).friendlyFire += amount;
+        return;
+      }
+      damageOutput[sourceTeam] = (damageOutput[sourceTeam] ?? 0) + amount;
+      damageTaken[targetTeam] = (damageTaken[targetTeam] ?? 0) + amount;
+      ensureDamageRow(sourceOperativeId, sourceTeam).dealt += amount;
+      ensureDamageRow(targetOperativeId, targetTeam).taken += amount;
+    };
+
+    let prev: GameState = initial;
+    const replay = replayGame(initial, options.log, params, {
       onStep(next) {
         const tpClosed =
           prev.phase === "turning_point" &&
@@ -188,6 +287,7 @@ export function buildReport(state: GameState, options: ReportOptions = {}): Batt
         }
         prev = next;
       },
+      onDamage,
     });
     steps = replay.steps.length;
     const present = new Map(state.operatives.map((op) => [op.id, op] as const));
@@ -197,14 +297,24 @@ export function buildReport(state: GameState, options: ReportOptions = {}): Batt
       alive: present.has(op.id) && present.get(op.id)!.woundsCurrent > 0,
       survivedTps: survived.get(op.id) ?? 0,
     }));
+    operativeDamage = [...damageRows.values()];
   } else {
     survivalSource = "final_state";
-    const reachedTps = state.phase === "turning_point" || state.phase === "game_end" ? state.tp : 0;
+    damageSource = "unavailable";
+    const reachedTps = completedTps(state);
     operatives = state.operatives.map((op) => ({
       id: op.id,
       team: op.team,
       alive: op.woundsCurrent > 0,
       survivedTps: reachedTps,
+    }));
+    operativeDamage = state.operatives.map((op) => ({
+      id: op.id,
+      team: op.team,
+      dealt: 0,
+      taken: 0,
+      friendlyFire: 0,
+      selfDamage: 0,
     }));
   }
 
@@ -229,6 +339,12 @@ export function buildReport(state: GameState, options: ReportOptions = {}): Batt
     casualties,
     operatives,
     survivalSource,
+    damageOutput,
+    damageTaken,
+    friendlyFire,
+    selfDamage,
+    operativeDamage,
+    damageSource,
     steps,
   };
 }

@@ -51,6 +51,7 @@ import type {
   Action,
   ActionSpec,
   AccessPointFeature,
+  DamageObserver,
   GameState,
   Operative,
   Point,
@@ -540,6 +541,7 @@ function applyFightWeapons(
   defenderWeapon: Weapon,
   params: RuleParams,
   recordAttackerWeaponUsed: boolean,
+  observer?: DamageObserver,
 ): void {
   if (recordAttackerWeaponUsed) attacker.weaponsUsed = [...attacker.weaponsUsed, attackerWeapon.id];
   attacker.weaponUses = {
@@ -552,9 +554,17 @@ function applyFightWeapons(
       [defenderWeapon.id]: (defender.weaponUses[defenderWeapon.id] ?? 0) + 1,
     };
   }
-  resolveFight(next, attacker.id, defender.id, attackerWeapon, defenderWeapon, params, stateDiceRoller(next), {
-    defenderCannotRetaliate: defender.cannotRetaliate,
-  });
+  resolveFight(
+    next,
+    attacker.id,
+    defender.id,
+    attackerWeapon,
+    defenderWeapon,
+    params,
+    stateDiceRoller(next),
+    { defenderCannotRetaliate: defender.cannotRetaliate },
+    observer,
+  );
 }
 
 /** 是否有敌方干员处于该 access point 的 control range 内（Operate Hatch 关门条件，[TW] p.3）。 */
@@ -639,7 +649,7 @@ export function shoot(
       }
       return true;
     },
-    apply(state) {
+    apply(state, ctx2) {
       const next = cloneState(state);
       const op = findOperative(next, actorId);
       const weapon = op ? chooseShootWeapon(op, opts, next.counteracting) : null;
@@ -647,9 +657,16 @@ export function shoot(
       // 武器使用记录在结算前写入：Limited 整次动作只计一次（即使 Blast/Torrent 打多个目标，[LR] p.3）
       op.weaponsUsed = [...op.weaponsUsed, weapon.id];
       op.weaponUses = { ...op.weaponUses, [weapon.id]: (op.weaponUses[weapon.id] ?? 0) + 1 };
-      resolveShoot(next, actorId, targetId, weapon, params, stateDiceRoller(next), {
-        secondaryTargetIds: opts.secondaryTargetIds ?? [],
-      });
+      resolveShoot(
+        next,
+        actorId,
+        targetId,
+        weapon,
+        params,
+        stateDiceRoller(next),
+        { secondaryTargetIds: opts.secondaryTargetIds ?? [] },
+        ctx2.damageObserver,
+      );
       return next;
     },
   };
@@ -696,7 +713,7 @@ export function fight(
       if (!attackerWeapon) return false;
       return pickWeapon(target, "melee", opts.defenderWeaponId) !== null;
     },
-    apply(state) {
+    apply(state, ctx2) {
       const next = cloneState(state);
       const attacker = findOperative(next, actorId);
       const defender = findOperative(next, targetId);
@@ -707,7 +724,16 @@ export function fight(
       }
       // 防守方（反击方）也用掉了所选近战武器的一次 Limited 次数；但这次激活不属于它，
       // 所以不写入它的 weaponsUsed（Heavy 的「本次激活移动/用过」台账只记自己的激活/反制）。
-      applyFightWeapons(next, attacker, defender, attackerWeapon, defenderWeapon, params, true);
+      applyFightWeapons(
+        next,
+        attacker,
+        defender,
+        attackerWeapon,
+        defenderWeapon,
+        params,
+        true,
+        ctx2.damageObserver,
+      );
       return next;
     },
   };
@@ -833,7 +859,7 @@ export function breach(
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
       return true;
     },
-    apply(state) {
+    apply(state, ctx2) {
       const next = cloneState(state);
       const actor = findOperative(next, actorId);
       const ap = findAccessPoint(next, accessPointId);
@@ -857,7 +883,20 @@ export function breach(
         const [roll] = roller(1);
         if (roll! >= params.breach.effectOn) {
           applyAplPenalty(next, targetId, params.breach.aplPenalty);
-          applyDamage(next, targetId, Math.ceil(roll! / 2));
+          const targetBefore = findOperative(next, targetId);
+          const rawAmount = Math.ceil(roll! / 2);
+          const actual = applyDamage(next, targetId, rawAmount);
+          if (actual > 0 && targetBefore && ctx2.damageObserver) {
+            ctx2.damageObserver({
+              kind: "breach",
+              sourceOperativeId: actorId,
+              sourceTeam: actor.team,
+              targetOperativeId: targetId,
+              targetTeam: targetBefore.team,
+              amount: actual,
+              rawAmount,
+            });
+          }
         }
       }
       removeIncapacitated(next);
@@ -906,7 +945,7 @@ export function hatchwayFight(
       if (!chooseMeleeWeapon(op, opts.weaponId, state.counteracting)) return false;
       return pickWeapon(target, "melee", opts.defenderWeaponId) !== null;
     },
-    apply(state) {
+    apply(state, ctx2) {
       const next = cloneState(state);
       const attacker = findOperative(next, actorId);
       const defender = findOperative(next, targetId);
@@ -915,7 +954,16 @@ export function hatchwayFight(
       if (!attacker || !defender || !attackerWeapon || !defenderWeapon) {
         return { aborted: true, reason: "找不到可用的近战武器" };
       }
-      applyFightWeapons(next, attacker, defender, attackerWeapon, defenderWeapon, params, true);
+      applyFightWeapons(
+        next,
+        attacker,
+        defender,
+        attackerWeapon,
+        defenderWeapon,
+        params,
+        true,
+        ctx2.damageObserver,
+      );
       return next;
     },
   };
@@ -1090,10 +1138,19 @@ export function onGuardInterrupt(
         const pointBlank = isInEnemyControlRange(next, op, ctx.params);
         if (pointBlank) op.cannotRetaliate = true;
         op.weaponUses = { ...op.weaponUses, [weapon.id]: (op.weaponUses[weapon.id] ?? 0) + 1 };
-        resolveShoot(next, guardOperativeId, opts.targetId, weapon, ctx.params, stateDiceRoller(next), {
-          secondaryTargetIds: opts.secondaryTargetIds ?? [],
-          hitWorsen: pointBlank ? 1 : 0,
-        });
+        resolveShoot(
+          next,
+          guardOperativeId,
+          opts.targetId,
+          weapon,
+          ctx.params,
+          stateDiceRoller(next),
+          {
+            secondaryTargetIds: opts.secondaryTargetIds ?? [],
+            hitWorsen: pointBlank ? 1 : 0,
+          },
+          ctx.damageObserver,
+        );
       } else {
         if (opts.kind === "hatchway_fight") {
           const ap = opts.accessPointId !== undefined ? findAccessPoint(next, opts.accessPointId) : undefined;
@@ -1105,7 +1162,16 @@ export function onGuardInterrupt(
         if (!target || !attackerWeapon || !defenderWeapon) {
           return { aborted: true, reason: "找不到可用的近战武器" };
         }
-        applyFightWeapons(next, op, target, attackerWeapon, defenderWeapon, ctx.params, false);
+        applyFightWeapons(
+          next,
+          op,
+          target,
+          attackerWeapon,
+          defenderWeapon,
+          ctx.params,
+          false,
+          ctx.damageObserver,
+        );
       }
 
       // 被打断的敌方干员若在打断动作中失能，其激活立即结束并交接回合（[UL] p.3）

@@ -2,7 +2,14 @@ import { actionFromSpec, ReplayError, specMatchesStepMeta } from "./actionSpec";
 import { stateHash } from "./canonical";
 import { commit } from "./engine";
 import { KT3_PARAMS, type RuleParams } from "./params";
-import type { Context, GameState, ReplayLog, ReplayStep, Weights } from "./types";
+import type {
+  Context,
+  DamageObserver,
+  GameState,
+  ReplayLog,
+  ReplayStep,
+  Weights,
+} from "./types";
 
 /**
  * 回放日志（v4 §4.7）。三样东西缺一不可：
@@ -67,6 +74,11 @@ export interface ReplayOptions {
   upTo?: number;
   /** 每一步成功重放后的回调（战报统计用，例如记录每步存活干员）。 */
   onStep?: (state: GameState, index: number) => void;
+  /**
+   * 可选伤害观察者（战报统计双方伤害输出用）：动作 apply 期间每次实际扣伤回调一次。
+   * 不传时行为与未引入该回调前完全一致，不改变状态哈希与回放结果。
+   */
+  onDamage?: DamageObserver;
 }
 
 function checkLogAgainstInitial(initial: GameState, log: ReplayLog, params: RuleParams): void {
@@ -96,6 +108,7 @@ function stepForward(
   step: ReplayStep,
   index: number,
   params: RuleParams,
+  onDamage?: DamageObserver,
 ): { state: GameState; entry: ReplayStepResult } {
   const where = `回放第 ${index} 步`;
   if (step.seq !== index) {
@@ -119,7 +132,7 @@ function stepForward(
   }
 
   const beforeHash = stateHash(state);
-  const ctx: Context = { params };
+  const ctx: Context = onDamage ? { params, damageObserver: onDamage } : { params };
   const result = commit(state, action, ctx);
   if (!result.ok) {
     throw new ReplayError(
@@ -201,10 +214,17 @@ export function replayGame(
   let state = initial;
   const hashes: string[] = [];
   const steps: ReplayStepResult[] = [];
-  let totalDraws = 0;
+  // 中途状态起步时，初始状态已经消耗过随机数；累计值要带上这一基数（§22）。
+  let totalDraws = initial.rng.drawn;
 
   for (let index = 0; index < limit; index++) {
-    const { state: next, entry } = stepForward(state, log.steps[index]!, index, params);
+    const { state: next, entry } = stepForward(
+      state,
+      log.steps[index]!,
+      index,
+      params,
+      options.onDamage,
+    );
     state = next;
     totalDraws += entry.step.rngDraws;
     hashes.push(entry.stateHashAfter);

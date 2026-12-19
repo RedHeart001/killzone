@@ -2,7 +2,14 @@ import { baseGap } from "../geometry";
 import { applyStun, findOperative, inControlRange, inCover, isVisible } from "./engine";
 import type { RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
-import type { GameState, Operative, Weapon } from "./types";
+import type {
+  DamageKind,
+  DamageObserver,
+  GameState,
+  Operative,
+  TeamId,
+  Weapon,
+} from "./types";
 import {
   accurateRetainCount,
   effectiveHitStat,
@@ -353,6 +360,37 @@ export function applyDamage(state: GameState, opId: string, amount: number): num
   return before - op.woundsCurrent;
 }
 
+/**
+ * 扣伤并可选地通知伤害观察者（战报统计用）。observer 缺省时行为与 applyDamage 完全一致。
+ * 只记录实际扣除 > 0 的伤口；失能移除发生在此之前，故目标队伍仍可从 state 读取。
+ */
+function recordDamage(
+  state: GameState,
+  observer: DamageObserver | undefined,
+  source: { operativeId: string; team: TeamId },
+  targetId: string,
+  rawAmount: number,
+  kind: DamageKind,
+  weaponId?: string,
+): number {
+  if (!observer) return applyDamage(state, targetId, rawAmount);
+  const target = findOperative(state, targetId);
+  const actual = applyDamage(state, targetId, rawAmount);
+  if (actual > 0 && target) {
+    observer({
+      kind,
+      sourceOperativeId: source.operativeId,
+      sourceTeam: source.team,
+      targetOperativeId: targetId,
+      targetTeam: target.team,
+      amount: actual,
+      rawAmount,
+      ...(weaponId !== undefined ? { weaponId } : {}),
+    });
+  }
+  return actual;
+}
+
 /** 扣除伤口并把失能者移出 operatives、记入 casualties。返回本次新失能名单。 */
 export function removeIncapacitated(state: GameState): Incapacitated[] {
   const dead = state.operatives.filter((o) => o.woundsCurrent <= 0);
@@ -458,6 +496,7 @@ function applyDevastating(
   targetId: string,
   weapon: Weapon,
   criticals: number,
+  observer?: DamageObserver,
 ): { toTarget: number; toOthers: Record<string, number> } {
   const toOthers: Record<string, number> = {};
   const rules = rulesOfType(weapon, "devastating");
@@ -468,7 +507,8 @@ function applyDevastating(
 
   const perCrit = rules.reduce((sum, r) => sum + r.x, 0);
   const amount = perCrit * criticals;
-  applyDamage(state, targetId, amount);
+  const source = { operativeId: userId, team: user.team };
+  recordDamage(state, observer, source, targetId, amount, "devastating", weapon.id);
 
   const distances = rules
     .map((r) => r.distanceIn)
@@ -479,7 +519,7 @@ function applyDevastating(
       if (other.id === targetId || other.id === userId) continue;
       if (other.woundsCurrent <= 0) continue;
       if (baseGap(target, other) <= distance && isVisible(state, user, other)) {
-        applyDamage(state, other.id, amount);
+        recordDamage(state, observer, source, other.id, amount, "devastating", weapon.id);
         toOthers[other.id] = (toOthers[other.id] ?? 0) + amount;
       }
     }
@@ -530,6 +570,7 @@ export function resolveShootSequence(
   params: RuleParams,
   roller: DiceRoller,
   opts: ShootSequenceOptions = {},
+  observer?: DamageObserver,
 ): ShootSequenceResult {
   const attacker = findOperative(state, attackerId);
   const target = findOperative(state, targetId);
@@ -538,7 +579,7 @@ export function resolveShootSequence(
   const cover = opts.coverOverride ?? inCover(state, attacker, target, params);
   const attack = rollAttackDice(attacker, weapon, params, roller, opts.hitWorsen ?? 0);
 
-  const dev = applyDevastating(state, attackerId, targetId, weapon, attack.criticals);
+  const dev = applyDevastating(state, attackerId, targetId, weapon, attack.criticals, observer);
 
   let stunnedTarget = false;
   if (hasRule(weapon, "stun") && attack.criticals > 0) {
@@ -573,7 +614,15 @@ export function resolveShootSequence(
     blocked = { normals: alloc.blockedNormals, criticals: alloc.blockedCriticals };
     unblocked = { normals: alloc.unblockedNormals, criticals: alloc.unblockedCriticals };
     damageFromAttackDice = alloc.damage;
-    applyDamage(state, targetId, damageFromAttackDice);
+    recordDamage(
+      state,
+      observer,
+      { operativeId: attackerId, team: attacker.team },
+      targetId,
+      damageFromAttackDice,
+      "shoot",
+      weapon.id,
+    );
   }
 
   const incapacitated = removeIncapacitated(state);
@@ -623,6 +672,7 @@ export function resolveShoot(
   params: RuleParams,
   roller: DiceRoller,
   opts: ShootResolutionOptions = {},
+  observer?: DamageObserver,
 ): ShootResolution {
   const attacker = findOperative(state, attackerId);
   const primary = findOperative(state, targetId);
@@ -649,19 +699,37 @@ export function resolveShoot(
   }
 
   const hitWorsen = opts.hitWorsen ?? 0;
-  const primaryResult = resolveShootSequence(state, attackerId, targetId, weapon, params, roller, {
-    coverOverride: primaryCover,
-    hitWorsen,
-  });
+  const primaryResult = resolveShootSequence(
+    state,
+    attackerId,
+    targetId,
+    weapon,
+    params,
+    roller,
+    {
+      coverOverride: primaryCover,
+      hitWorsen,
+    },
+    observer,
+  );
   const incapacitated: Incapacitated[] = [...primaryResult.incapacitated];
   const secondaryResults: ShootSequenceResult[] = [];
   for (const sec of secondaries) {
     const current = findOperative(state, sec.id);
     if (!current || current.woundsCurrent <= 0) continue;
-    const seq = resolveShootSequence(state, attackerId, sec.id, weapon, params, roller, {
-      coverOverride: sec.coverOverride,
-      hitWorsen,
-    });
+    const seq = resolveShootSequence(
+      state,
+      attackerId,
+      sec.id,
+      weapon,
+      params,
+      roller,
+      {
+        coverOverride: sec.coverOverride,
+        hitWorsen,
+      },
+      observer,
+    );
     secondaryResults.push(seq);
     incapacitated.push(...seq.incapacitated);
   }
@@ -675,7 +743,15 @@ export function resolveShoot(
       let damage = 0;
       if (roll! < hitStat) {
         damage = roll! * 2;
-        applyDamage(state, attackerId, damage);
+        recordDamage(
+          state,
+          observer,
+          { operativeId: attackerId, team: attackerNow.team },
+          attackerId,
+          damage,
+          "hot",
+          weapon.id,
+        );
       }
       hot = { roll: roll!, hitStat, damage };
       incapacitated.push(...removeIncapacitated(state));
@@ -742,6 +818,7 @@ export function resolveFight(
   params: RuleParams,
   roller: DiceRoller,
   opts: { defenderCannotRetaliate?: boolean } = {},
+  observer?: DamageObserver,
 ): FightResult {
   const attacker = findOperative(state, attackerId);
   const defender = findOperative(state, defenderId);
@@ -766,8 +843,22 @@ export function resolveFight(
   const log: FightStepLog[] = [];
 
   // Devastating 在保有 critical 时立即生效（双方骰子同一步骤保留，均结算）
-  const devFromAttacker = applyDevastating(state, attackerId, defenderId, attackerWeapon, attackerAttack.criticals);
-  const devFromDefender = applyDevastating(state, defenderId, attackerId, defenderWeapon, defenderAttack.criticals);
+  const devFromAttacker = applyDevastating(
+    state,
+    attackerId,
+    defenderId,
+    attackerWeapon,
+    attackerAttack.criticals,
+    observer,
+  );
+  const devFromDefender = applyDevastating(
+    state,
+    defenderId,
+    attackerId,
+    defenderWeapon,
+    defenderAttack.criticals,
+    observer,
+  );
   const devastatingToOthers: Record<string, number> = {};
   for (const src of [devFromAttacker.toOthers, devFromDefender.toOthers]) {
     for (const [id, amount] of Object.entries(src)) {
@@ -869,7 +960,15 @@ export function resolveFight(
       }
 
       const dmg = choice.die === "critical" ? selfWeapon.dmgCrit : selfWeapon.dmgNormal;
-      applyDamage(state, oppId, dmg);
+      recordDamage(
+        state,
+        observer,
+        { operativeId: selfId, team: attackerTurn ? attacker.team : defender.team },
+        oppId,
+        dmg,
+        "fight",
+        selfWeapon.id,
+      );
       if (attackerTurn) damageToDefender += dmg;
       else damageToAttacker += dmg;
       log.push({
