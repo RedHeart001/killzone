@@ -757,3 +757,79 @@
 - 3D 棋盘是 v4 可选项，本阶段未做；仅 Canvas 2D 主形态。
 - 界面回放/战报导出、快照导入导出尚未接到 UI（引擎/重放/战报/快照能力已分别在 Stage 10/11 完成），整局回放仅保存在内存 store。
 - 引擎层棋盘边界校验未统一（§18.6）；`survivedTps`、伤害输出统计等 §15 既有缺口不变。
+
+## 19. M8 切片：知识库校验台实现口径（Stage 15，已实现）
+
+依据：v4 §4.2（五类资料五种比法、四类差异、三条硬约束、数据结构与报告样例）、表 6-1 M8 行（无定时任务、无自动写库；构造上游哈希变化能产出 pending 候选；采纳数值类生成新快照且旧快照可回退；规则类与军表类无采纳按钮）、R4（SQLite 仅在服务端，Windows 用 Node 内置 `node:sqlite` 替代 better-sqlite3）、R5（零 `NEXT_PUBLIC_`，服务端文件/密钥不进 Client Component）。本阶段**不新增任何 Kill Team 规则取值**：数据卡基线与版本标识全部来自既有已核实资料（rules-notes §8/§13 与官方 PDF 轻量指纹），页面/接口/测试参数均为工程口径。
+
+### 19.1 模块边界与技术选型
+
+- **纯领域层 `src/knowledge/`**：`types.ts`（数据类型、v4 表字段、`KnowledgeError` 错误码）、`hash.ts`（规范 JSON、SHA-256、字段表/数据集哈希）、`diff.ts`（字段级与版本级差异分类、`isAutoAppliableCandidate`）、`snapshot.ts`（不可变快照载荷构造、目录命名、运行时解析与数据哈希校验）、`report.ts`（由当前台账即时生成报告文本，纯函数不写库）、`catalog.ts`（种子源目录与 Legionaries 基线字段表，构造自 `src/data/legionaries.ts` 的 `LEGIONARY_DATASHEETS`/`LEGIONARY_WEAPONS`）。
+- **服务端层 `src/server/`**：`knowledgeStore.ts`（Node 内置 `node:sqlite` 的 `DatabaseSync`，数据库 `<rootDir>/db/kz.db`）、`knowledgeSnapshots.ts`（`snapshots/{ts}_{source}_{hash}/snapshot.json` 只增不改文件层）、`knowledgeProbe.ts`（默认离线探针：只读本地文件，不联网）、`knowledgeService.ts`（种子、手动检测、采纳、忽略、回退编排，可注入 `rootDir`/`now`/`probe`）、`knowledgeHttp.ts`（JSON 响应与错误码映射：400/404/409/422/500）。
+- **API Route Handlers `src/app/api/knowledge/`**（全部 `runtime = "nodejs"`、`dynamic = "force-dynamic"`，无 `"use client"`，只 import `src/server`）：
+  - `GET /api/knowledge/state`：只读台账视图；
+  - `POST /api/knowledge/detect`：手动触发检测，可选请求体 `{ probes: { [sourceId]: UpstreamProbeResult } }` 构造上游轻量标识变化；
+  - `POST /api/knowledge/candidates/[id]/accept`：采纳数值类候选（服务端二次校验，拒绝时 422 `MANUAL_ONLY`）；
+  - `POST /api/knowledge/candidates/[id]/ignore`：忽略候选（不生成快照、不改活动数据）；
+  - `POST /api/knowledge/snapshots/[id]/rollback`：回退到旧快照（新建回退快照）。
+- **校验台页面 `/knowledge`**：`src/app/knowledge/page.tsx` 只转出客户端组件 `KnowledgeConsole.tsx`；后者仅 import `react`，只通过 fetch 调同源 `/api/knowledge/*`，不直接接触 SQLite/文件系统/引擎/知识层。首页 `GameShell` 头部增加「知识库校验台 →」链接，校验台提供「← 返回棋盘」链接。
+- 默认单例仅在 Route Handler 收到请求时创建（`<rootDir>` 取 `KZ_DATA_DIR` 或 `process.cwd()`），模块加载阶段不写库、不建表、不生成快照；`db/`、`snapshots/` 均已被 `.gitignore` 忽略。`sources/` 保持只读（检测只读取 PDF/清单指纹，不回写任何源文件）；`parsed/` 本阶段未使用。
+
+### 19.2 五类资料检测口径（v4 表 4-2）
+
+1. **干员数据卡（`datasheet`，字段级）**：`team_legionary` 的本地基线与快照数据集字段表由已核实数据卡生成（`operative.legionary.<role>.*` 与 `weapon.legionary.<id>.*` 的 APL/MOVE/SAVE/WOUNDS/ATK/HIT/DMG/射程/规则数组/编成等）；上游字段表来自显式 `probes`/注入探针或离线清单 `data/sources/upstream/<source_id>.json`。字段级 diff 输出四类候选：
+   - 数值变更 `value_change`：旧值与新值均为数值且非规则文本路径 → `auto_appliable = 1`；
+   - 新增条目 `added`：旧值为空、新值为数值且非规则文本路径 → `auto_appliable = 1`；
+   - 移除条目 `removed`：新值为空 → `auto_appliable = 0`；
+   - 规则文本变更 `text_change`：非数值文本（含 `rules/abilities/keywords` 等规则路径）→ `auto_appliable = 0`。
+   - 社区 BattleScribe 第 3 版仓库 `bsdata_kt` 因仓库名与许可待确认（v4 附录 B / R2）只登记为 `unknown` 空台账，不编造社区数据。
+2. **已保存军表（`roster`，字段级）**：每个军表源登记 `rosterRefs`（引用数据源 id、字段路径、保存时值）；检测时用本次上游最新字段表逐条比对，引用条目被改值或移除即产出 `roster_stale` 候选（`auto_appliable = 0`，路径 `<被引用源id>::<字段路径>`），同时把军表源标 `stale`；拒绝采纳。当前 `.ros` 导入流程尚未与校验台 UI 接通，军表源通过服务 `registerSource`（含 `rosterRefs`）登记，测试覆盖该路径。
+3. **核心规则（`core_rules`，版本级）**：只比版本号、批次号、发布日期、页数、条款目录指纹、文件哈希（`IDENTITY_FIELDS.core_rules`）；任何变化产出 `text_change` 候选（`auto_appliable = 0`），报告提示「打开新 PDF 核对变更页，确认后手动更新引擎参数」。种子含 `kt_lite_rules`、`kt_core_rules_update`、`kt_universal_equipment` 三份官方免费 PDF 的本地路径/版本/实测页数（3/9/7；`[UL]` 版本戳对齐 `KT3_PARAMS.edition = kt3-ulog-2026-11`）。
+4. **任务包（`mission_pack`，版本级）**：比对版本号、批次号、发布日期、页数、条款目录指纹、**任务数量与任务清单**（`missionCount`/`missions`）及文件哈希；任何变化产出 `text_change` 候选（`auto_appliable = 0`）。种子 `killzone_armageddon`（[KA] 6 页）与 `killzone_tomb_world`（[TW] 9 页）记录 `missionCount = 0, missions = []`，如实反映本地免费 PDF 不含任务图与计分数据（§12），不编造任务。
+5. **背景书（`lore`，台账级）**：只查书名、版本、是否齐套（`title/version/complete/fileHash`），变更仅更新台账状态并写入 info/warn 提示；**不产生任何规则候选**，`diffVersionIdentity("lore", ...)` 恒为空；不参与规则校验。种子源未内置 lore（本地无背景书 PDF），测试以 `registerSource` 登记后验证。
+
+- **按渠道取轻量标识**：本地 PDF 渠道/官方下载渠道——若存在 `data/sources/upstream/<source_id>.json` 清单则按清单读取标识/哈希/（数据卡）字段表；否则版本级源读取本地 PDF 的 **SHA-256 文件哈希 + 页数（`/Type /Page` 计数，回退 `/Count` 最大值）+ 已知版本号**，不解析正文、不下载全文；数据卡源无 manifest 时返回「未检测」提示（不伪造差异）；`official_download`/`app`/`community_repo` 的标题/日期/批次/提交哈希均通过 manifest 字段或显式 `probes` 注入，接口本身不发起任何网络请求。测试用临时目录覆盖 manifest 约定、伪 PDF 指纹变化、官方 PDF 缺失提示。
+- **检测报告**（`report.ts`）：对齐 v4 §4.2 报告样例，按源列出标题、类型/渠道、版本迁移或哈希短码、候选数量与 pending/accepted/ignored 分布，候选行含 `[数值]/[新增]/[移除]/[规则]/[军表]` 标签、`[可采纳]/[需人工]` 与处理提示；背景书显示台账说明。报告由当前台账即时渲染，不单独落库。
+
+### 19.3 数据结构与不可变快照
+
+- **SQLite 表**（`knowledgeStore.ts`）：`knowledge_source`（v4 全部 11 列：id/kind/channel/title/local_path/local_version/upstream_version/local_hash/upstream_hash/checked_at/status）、`diff_candidate`（v4 全部 9 列：id/source_id/diff_type/path/old_value/new_value/auto_appliable/decision/detected_at）、`snapshot`（v4 必需 id/created_at/source_id/diff_ids/note，并扩展 snapshot_dir/data_hash/payload_hash/parent_id/rollback_of 用于定位与完整性校验）；附加台账表 `source_details`（local_meta/upstream_meta/roster_refs）与 `knowledge_meta`（schema_version、active_snapshot_id、最近检测提示）。`PRAGMA foreign_keys = ON`，写操作使用 `BEGIN IMMEDIATE` 事务。
+- **不可变快照文件**：每次建快照写入 `snapshots/{UTC时间戳}_{sourceId}_{dataHash前8位}/snapshot.json`（冲突时追加 `_2`、`_3`…）；目录用**非递归** `mkdirSync(dir)` 独占创建，文件用 `writeFileSync(..., { flag: "wx" })` 独占新建，文件层不含删除/改名/覆盖代码。载荷格式 `{ format: "kz.knowledge.snapshot", version: 1, id, createdAt, sourceId, diffIds, appliedCandidateIds, parentId, rollbackOf, note, dataHash, dataset }`。读取时核对 `format/version`、数据集重算哈希 `dataHash`、与 SQLite 索引行（id/createdAt/dataHash）一致、载荷规范哈希 `payloadHash` 一致；任何被改写或缺失均抛 `KnowledgeError("INTEGRITY")`（测试覆盖篡改快照文件）。
+- 初始基线快照在首次构造服务且无源时种子生成（`sourceId = "seed"`，含 `team_legionary` 已核实字段表）；空根目录下官方 PDF 不存在时，版本级源以登记元数据入账、`status = unknown`，放入本地 PDF 后种子/检测按其指纹对齐。
+
+### 19.4 检测流程与「无自动写库」约束
+
+- 只有用户点击「运行检测（手动）」按钮（`onClick -> POST /api/knowledge/detect`）或外部显式调用该接口/服务 `detect` 才触发检测；无定时器、无 cron、无启动自动检测、无自动下载、无自动采纳（静态断言 + UI mock 测试验证首屏只 GET 一次、点击序列外无额外请求）。
+- `detect()` 的写入范围仅限：插入新的 `pending` 候选、更新 `knowledge_source` 的 `checked_at/upstream_version/upstream_hash/status`、更新 `source_details.upstream_meta`、记录最近检测提示；**绝不修改活动数据集、不插入 snapshot 行、不写快照文件、不改变候选裁决**（静态切片断言检测函数体不含 `writeImmutableSnapshot/insertSnapshot/setActiveSnapshotId/updateCandidateDecision/acceptCandidate`；测试对比检测前后活动数据集哈希、快照列表与 `snapshots/` 全部文件字节完全一致）。
+- 重复检测去重：同一 `(source_id, diff_type, path, new_value)` 已有 `pending` 候选时不重复插入；上游哈希未再变化时提示「无变化」。若候选已被忽略，重复同一上游保持忽略、不反复提醒；上游标识再次变化才会生成新候选。
+- 报告与候选顺序确定性：字段路径字典序，候选 id 由 `sha256(源/类型/路径/旧值/新值/检测时间)` 截取生成，碰撞追加序号。
+
+### 19.5 采纳 / 忽略 / 回退口径
+
+- **采纳（仅数值类）**：服务端 `acceptCandidate` 再次执行 `isAutoAppliableCandidate`——必须同时满足 `source.kind === "datasheet"`、`auto_appliable === 1`、`diff_type ∈ {value_change, added}` 且 `new_value` 非空；规则类、任务包类、背景书、军表类、移除条目、文本变更一律 `422 MANUAL_ONLY`（候选保持 pending，不建快照、不改活动数据）。数值变更还校验当前活动值仍等于候选 `old_value`（否则 409 `CONFLICT` 提示重新检测），新增条目校验路径尚不存在；随后从活动快照复制数据集应用单条候选，写入新不可变快照（`parentId` 指向原活动快照，`diffIds = [candidate.id]`，`appliedCandidateIds` 为累计已采纳集合，`dataHash` 为整份数据集哈希），并在同一事务中标记候选 `accepted`、更新源 `local_hash/local_version/status`（仅当 `local_hash === upstream_hash` 且该源无其他 pending 时转 `ok`，否则 `stale`）与活动快照指针。
+- **忽略**：只把候选 `decision` 改为 `ignored`，不写快照、不改活动数据；已处理候选再次采纳/忽略返回 409 `CONFLICT`（数值候选已忽略后不能再采纳）。
+- **回退（旧快照可回退，「全部检测结果都可回滚」口径）**：`rollbackToSnapshot(targetId)` 不修改/不删除任何旧快照，而是用目标快照数据集新建一条 `sourceId = "rollback"` 的不可变回退快照（`parentId = 当前活动快照`、`rollbackOf = targetId`、`appliedCandidateIds = 目标快照的已采纳集合`、`note` 注明回退目标），再切换活动快照指针。候选裁决按 `appliedCandidateIds` 对账：当前 `accepted` 但不在目标集合中的候选重开为 `pending`（撤销采纳）；当前 `pending` 但已在目标集合中的候选恢复为 `accepted`（重新前进到该快照）；数据卡源的 `local_hash/status/local_version` 同步重算。目标为当前活动快照返回 409 `CONFLICT`，快照不存在返回 404。旧快照文件保持可读且仍可再次被选为回退目标。
+- 回退/采纳后活动数据集是知识台账中的「已采纳数据」；引擎运行时的编译期数据卡（`src/data/legionaries.ts`）与历史回放**不会**被快照自动改写——将采纳结果落到引擎/代码仍需按变更内容人工改数据并跑全量测试（M9 口径，避免自动改逻辑）。
+
+### 19.6 校验台界面（`/knowledge`）
+
+- 顶部标题 + 固定 `edition` 展示、返回棋盘链接；硬约束横幅（检测只出 pending、仅数值类可采纳、规则/军表无采纳按钮、旧快照只增不改可回退）；手工检测按钮（请求中禁用并显示「检测中…」），旁边明示无定时任务/无自动写库；计数卡：知识源、待裁决、已采纳、已忽略、stale 源、快照；活动快照 id；最近一次检测提示列表。
+- 候选差异表列出来源、类型 chip、字段路径、旧值 → 新值、裁决 chip、操作列：仅 `decision === "pending"` 且 `source.kind === "datasheet"` 且 `autoAppliable && (value_change || added)` 的行渲染「采纳（数值类）」按钮（即使服务端载荷异常把规则源标成可采纳，界面也按来源 kind 隐藏）；规则类/任务包/背景书/军表失效/移除/文本行只显示「需人工 · 无采纳按钮」+「忽略」按钮（`data-testid` 便于测试断言）；已处理行只显示结果说明。
+- 快照面板按时间倒序列出快照 id、时间、source、diffIds、rollbackOf、备注、`snapshots/...` 路径与数据哈希短码；当前活动快照标「当前活动」且无回退按钮，其余旧快照提供「回退到此快照」按钮；回退成功后界面切换到新回退快照且旧快照仍列出。
+- 知识源台账表列出标题/id/localPath、类型/渠道、状态、本地版本、上游版本、本地/上游哈希短码、上次检测时间；报告面板 `<pre>` 展示当前报告；错误横幅显示接口错误（如 422 规则类拒绝文案）可关闭，状态不变；页脚记录口径与待确认缺口。
+
+### 19.7 测试与 M8 验收对照
+
+- `tests/m8.test.ts`（13 项）：五类差异分类与 `isAutoAppliableCandidate`；版本级 diff 与 lore 空候选；规范哈希与快照载荷非法格式/哈希拒绝；`parseProbeOverrides` 形状校验；种子 7 源 + 基线快照落盘；构造上游数据集变化产出 4 类 pending 候选且活动数据/快照/磁盘文件不变 + 重复检测去重 + 报告含四类标记与版本迁移；版本级源哈希变化只产 `text_change` 非自动候选；采纳数值变更/新增各生成新快照、父链与 appliedCandidateIds 正确、重复采纳 409；回退新建回退快照并重开候选、旧快照文件字节不变、再前进恢复 accepted、错误码 409/404；忽略不写库且不可再采纳、快照文件篡改报 `INTEGRITY`；规则/任务包/移除/军表候选一律 `MANUAL_ONLY`、背景书只记台账不产候选、上游建表变化使军表 stale；默认离线探针 manifest + 本地 PDF 页数/哈希变化；官方 PDF 缺失提示不伪造差异；HTTP Route Handler 全流程（200/422/404/400 与状态载荷）。
+- `tests/m8Ui.test.tsx`（3 项，jsdom + mock fetch）：首屏仅 GET 一次且 6 个候选行中只有 2 个数值类数据卡候选出现采纳按钮（规则/军表/移除/文本/伪造自动标记均无采纳按钮、显示「需人工 · 无采纳按钮」与忽略按钮）；活动快照无回退按钮、旧快照有；检测/采纳/忽略/回退点击后的 URL、方法、body 与界面更新逐项核对（1 GET + 4 POST，无轮询）；422 拒绝显示错误横幅且台账/快照不变、横幅可关闭。
+- `tests/m8Architecture.test.ts`（8 项）：M8 文件齐全；无定时器/cron/调度依赖，检测只由按钮 onClick 触发，`detect` 函数体不写快照/不改候选裁决；`node:sqlite` 仅在 `knowledgeStore.ts`，客户端组件只 import react、API 路由只 import `src/server` 且 `runtime=nodejs`/`dynamic=force-dynamic`；零 `NEXT_PUBLIC_`，服务端/知识层不发起网络请求，客户端只 fetch 相对接口；快照文件层非递归 mkdir + `flag: "wx"` 且无删除/改名/覆盖，采纳与回退写入路径静态断言；采纳策略源码断言与界面按来源 kind 隐藏；三张核心表必需列齐全；首页/校验台互通链接与 M6 页面单入口不变。
+- `tests/m6Architecture.test.ts` 保留 M6 全部断言，仅新增精确例外：`src/app/api/**/route.ts` 可 import 解析后位于 `src/server/` 的模块，其余 `src/app` 文件仍只允许 `src/app`/`src/ui`/Next/React/CSS。
+- **表 6-1 M8 验收**：① 无定时任务、无自动写库——静态断言无定时器/cron，UI 首屏只 GET 一次，`detect` 只插 pending 与源对照元数据（测试验证快照/活动数据字节不变）；② 构造上游哈希变化产出 pending 候选——数据卡字段表 probes、版本级标识 probes、本地 manifest 与本地 PDF 指纹变化均覆盖；③ 采纳数值类生成新快照且旧快照可回退——服务/API/UI 三层覆盖，回退新建快照且旧文件保留、候选重开；④ 规则类与军表类无采纳按钮——UI 断言按钮不存在且服务端 422 拒绝，规则/任务包/移除/文本/军表全部 `MANUAL_ONLY`。
+- 全量：`pnpm typecheck`、`pnpm test`（24 文件 357 项，其中 M8 24 项）、`pnpm build`（新增 5 个动态 API 路由与静态 `/knowledge`）均通过。
+
+### 19.8 缺口与未做项（截至 Stage 15）
+
+- 知识库检测严格离线：官方下载页/App 的标题+日期+批次、社区仓库提交哈希没有在线抓取（测试与本地默认运行不联网）；需通过 `data/sources/upstream/<source_id>.json` 清单或 POST `/api/knowledge/detect` 的 `probes` 显式提供上游轻量标识。社区 BattleScribe 第 3 版仓库名与许可仍待确认，`bsdata_kt` 保持 `unknown` 空台账。
+- 校验台 UI 未提供手工编辑 probes/manifest 的表单，也没有候选差异勾选批量采纳（当前为逐条采纳）；`.ros` 导入/重建尚未接入校验台，军表源与引用台账通过服务层 `registerSource` 登记；`parsed/` 可重建缓存本阶段未实现（无需重建）。
+- 采纳生成的知识快照不会被引擎运行时自动加载（`src/data/legionaries.ts` 为编译期数据，历史回放与 `edition` 不接受跨版本知识变更，N6）；把采纳结果落到引擎数据/代码与回放兼容性验证属于 M9 数据扩充阶段。规则/任务包/背景书只做版本与台账提示，不含 OCR/全文语义比对（符合 v4「细读必须人来」）。
+- 背景书未内置种子源（本地无背景书 PDF）；任务包本地免费 PDF 无任务图/计分（`missionCount = 0`，§12/§18 缺口不变）；多用户/权限/并发编辑未做（本地单用户）；`node:sqlite` 在当前 Node 26 可用但属 Node 内置较新 API，升级 Node 时需回归验证。

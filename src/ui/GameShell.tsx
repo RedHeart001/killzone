@@ -115,23 +115,28 @@ export function GameShell() {
             Kill Team 第 3 版 · 纯本地数字对战台 · 固定版本 <code>{session.params.edition}</code>
           </p>
         </div>
-        <form className="new-game-form" onSubmit={onNewGame}>
-          <label htmlFor="seed-input">种子（同种子同动作序列可复现 · N2）</label>
-          <div className="new-game-row">
-            <input
-              id="seed-input"
-              data-testid="seed-input"
-              type="text"
-              value={seedDraft}
-              spellCheck={false}
-              onChange={(e) => updateSeedDraft(e.target.value)}
-              placeholder="输入随机种子"
-            />
-            <button type="submit" className="btn btn-primary" data-testid="new-game-btn">
-              新开一局
-            </button>
-          </div>
-        </form>
+        <div className="header-actions">
+          <a className="btn btn-small" href="/knowledge" data-testid="knowledge-link">
+            知识库校验台 →
+          </a>
+          <form className="new-game-form" onSubmit={onNewGame}>
+            <label htmlFor="seed-input">种子（同种子同动作序列可复现 · N2）</label>
+            <div className="new-game-row">
+              <input
+                id="seed-input"
+                data-testid="seed-input"
+                type="text"
+                value={seedDraft}
+                spellCheck={false}
+                onChange={(e) => updateSeedDraft(e.target.value)}
+                placeholder="输入随机种子"
+              />
+              <button type="submit" className="btn btn-primary" data-testid="new-game-btn">
+                新开一局
+              </button>
+            </div>
+          </form>
+        </div>
       </header>
 
       <section className="status-area">

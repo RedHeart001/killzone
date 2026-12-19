@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -31,6 +31,10 @@ function listSourceFiles(dir: string): string[] {
 
 function rel(file: string): string {
   return relative(ROOT, file).replaceAll("\\", "/");
+}
+
+function resolveLocalImport(fromFileRel: string, spec: string): string {
+  return posix.normalize(posix.join(posix.dirname(fromFileRel), spec));
 }
 
 /** 去掉块注释与行注释（保留字符串内容；测试代码足够用）。 */
@@ -94,20 +98,33 @@ describe("M6 架构：UI 与引擎之间只有 Action 一个入口（v4 §4.6）
     expect(bridgeSpecs.some((s) => s.startsWith("../engine/"))).toBe(true);
   });
 
-  it("src/app 只 import src/ui 与 Next/React/CSS，不触碰引擎与数据层", () => {
+  it("src/app 只 import src/ui 与 Next/React/CSS，不触碰引擎与数据层（M8 API 路由仅额外允许 src/server）", () => {
     expect(appFiles.length).toBeGreaterThanOrEqual(2);
     for (const file of appFiles) {
+      const fileRel = rel(file);
+      const isApiRoute = /^src\/app\/api\/.+\/route\.ts$/.test(fileRel);
       const specifiers = importSpecifiers(readFileSync(file, "utf8"));
       for (const spec of specifiers) {
+        const localTarget = spec.startsWith(".") ? resolveLocalImport(fileRel, spec) : null;
+        const m8ServerImport =
+          isApiRoute && localTarget !== null && localTarget.startsWith("src/server/");
         const allowed =
           spec.startsWith("./") ||
           spec.startsWith("../ui/") ||
+          m8ServerImport ||
           spec === "next" ||
           spec.startsWith("next/") ||
           spec === "react" ||
           spec.startsWith("react/") ||
           spec.endsWith(".css");
-        expect(allowed, `${rel(file)} 不得 import ${spec}`).toBe(true);
+        expect(allowed, `${fileRel} 不得 import ${spec}`).toBe(true);
+        expect(
+          localTarget === null ||
+            localTarget.startsWith("src/app/") ||
+            localTarget.startsWith("src/ui/") ||
+            (isApiRoute && localTarget.startsWith("src/server/")),
+          `${fileRel} 不得跨层 import ${spec}（解析为 ${localTarget}）`,
+        ).toBe(true);
       }
     }
     const page = readFileSync(join(APP_DIR, "page.tsx"), "utf8");
