@@ -307,9 +307,11 @@ function drawFeatures(ctx: CanvasRenderingContext2D, layout: BoardLayout, state:
         ? "#64748b"
         : terrain.kind === "heavy"
           ? "#94a3b8"
-          : terrain.kind === "vantage"
-            ? "#c084fc"
-            : "#38bdf8";
+          : terrain.kind === "light"
+            ? "#fbbf24"
+            : terrain.kind === "vantage"
+              ? "#c084fc"
+              : "#38bdf8";
     ctx.fillStyle = hexToRgba(color, terrain.kind === "blocking" ? 0.45 : 0.2);
     ctx.fill();
     ctx.save();

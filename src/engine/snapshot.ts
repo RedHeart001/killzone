@@ -80,12 +80,14 @@ const OBJECTIVE_KINDS = ["primary", "secondary"] as const;
 const TERRAIN_KINDS = [
   "blocking",
   "heavy",
+  "light",
   "accessible",
   "ceiling",
   "vantage",
   "exposed",
   "insignificant",
 ] as const;
+const KILLZONE_EDGES = ["top", "bottom", "left", "right"] as const;
 const ACCESS_POINT_KINDS = ["hatchway", "breach"] as const;
 const ACCESS_POINT_STATUSES = ["closed", "open"] as const;
 const PENDING_MOVE_KINDS = ["dash", "reposition"] as const;
@@ -402,6 +404,9 @@ function validateMissionRuntimeRules(raw: unknown): void {
       if (maxMoveIn < 0) throw new SnapshotError(`快照字段 ${stumblePath}.maxMoveIn 不能为负`);
     });
   }
+  if ("randomMassifBallistusEdge" in rules && rules.randomMassifBallistusEdge !== undefined) {
+    booleanAt(rules.randomMassifBallistusEdge, `${path}.randomMassifBallistusEdge`);
+  }
 }
 
 function validateTerrain(raw: unknown, path: string): void {
@@ -468,6 +473,12 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
       throw new SnapshotError("快照字段 state.missionRules 只允许出现在 mission 模式对局");
     }
     validateMissionRuntimeRules(state.missionRules);
+  }
+  if ("massifBallistusEdge" in state && state.massifBallistusEdge !== undefined) {
+    if (mode !== "mission") {
+      throw new SnapshotError("快照字段 state.massifBallistusEdge 只允许出现在 mission 模式对局");
+    }
+    oneOfAt(state.massifBallistusEdge, KILLZONE_EDGES, "state.massifBallistusEdge");
   }
   const teams = stringArrayAt(state.teams, "state.teams");
   if (teams.length < 2) throw new SnapshotError("快照字段 state.teams 至少需要 2 个阵营");

@@ -1388,7 +1388,7 @@
 
 ### 33.3 缺口与未做项（截至 Stage 29）
 
-- 仍未接引擎的 [HG] 每 TP 规则：TP1 的 SUPPORT 规则距离 +3"（引擎无 SUPPORT 规则族）、TP3 Ready step D3+1 伤害与 Shockwave token（需几何「intervening terrain 到 killzone edge」判定与状态/激活限制，且需 `rng.ts` 记数）、Facing the Firing 随机中立边（需 state 记录 Massif Ballistus edge）；TP4 Dash 掷骰失误已在 Stage 30（§34）接入。
+- 仍未接引擎的 [HG] 每 TP 规则：TP1 的 SUPPORT 规则距离 +3"（引擎无 SUPPORT 规则族）、TP3 Ready step D3+1 伤害与 Shockwave token（需几何「intervening terrain 到 killzone edge」判定与状态/激活限制，且需 `rng.ts` 记数）；TP4 Dash 掷骰失误已在 Stage 30（§34）接入，Facing the Firing 随机中立边已在 Stage 31a（§35）接入。
 - `INITIATE TRANSMISSION` 动作与 objective 控制判定、任务地图/坐标、生产 `MISSION_REGISTRY` 仍未做（§32.5 不变；TP4 Dash 掷骰失误已在 Stage 30 §34 接入）。
 
 ## 34. M9 打磨切片：TP4 Aftershock 的 Dash 掷骰失误接入（Stage 30，已实现）
@@ -1421,4 +1421,42 @@
 
 - 截断落点采用「沿起点→声明终点直线到 1"」的工程口径；若截断点不合法则动作中止（未实现「在 1" 内另选落点」的交互）。
 - `hatch` 的 `pendingMove.allowanceIn` 降为 1" 后仍按既有 `finishMove` 直线剩余额度执行；`teleport` 变体掷骰但不影响传送（口径见 §34.1）。
-- Stage 31 起继续 TP3 Ready step 伤害/Shockwave token、随机 Massif Ballistus edge 与 objective 控制（§32.5 其余缺口不变）。
+- Stage 31a（§35）已接入随机 Massif Ballistus edge 与 TP3 几何工具；Stage 31b 继续 TP3 Ready step 伤害/Shockwave token 与 objective 控制（§32.5 其余缺口不变）。
+
+## 35. M9 打磨切片：Facing the Firing 随机边与 TP3 地形几何工具（Stage 31a，已实现）
+
+依据：[HG] p.2 MISSION RULES · Facing the Firing「In the Set up the Battle step, randomly determine one neutral killzone edge to also be the Massif Ballistus killzone edge.」与 Turning Point 3: Devastating Report 的「intervening Heavy / Light or Heavy terrain within its control range between it and the Massif Ballistus killzone edge」。本阶段只做**随机边选择 + 纯几何判定工具**，TP3 的实际伤害/Shockwave token 在 Stage 31b 接。
+
+### 35.1 数据与状态（仅 mission 且带 rules 时写入，旧状态哈希不变）
+
+- **`MissionRuntimeRules.randomMassifBallistusEdge?: boolean`**：由 `setupRules` 中 `random_massif_ballistus_edge` 翻译；Hivestorm 为 true。
+- **`GameState.massifBallistusEdge?: "top" | "bottom" | "left" | "right"`**：仅 `startDeployment` 在启用该 setup rule 时写入；无 rules 任务与开放对战不写该键（旧回放/旧状态哈希不变）；快照校验其为合法边且仅 mission 模式允许，畸形值被拒。
+- **`startDeployment(params = KT3_PARAMS, id?)`**：先掷部署 initiative（既有 `rollOffForInitiative`），再在 mission + 该 setup rule 下用 1D6 从中立边池随机选一条（`1D6` 经 `preRoll/resolve` 消耗并记入该步 `rngDraws`；1–3/4–6 均匀分成两条边）；选边顺序在同种子下确定（N2）。`choose_drop_zone`/开放对战路径不变。
+- **中立边推导**：`neutralKillzoneEdges(dropZones, params)` 把「被任一方 drop zone 占据的棋盘边」排除，剩余即中立边；标准 top/bottom 部署区 ⇒ `["left","right"]`（left/right ⇒ `["top","bottom"]`）。无法推导（空池）时 `start_deployment` 返回 `aborted`，不改状态。
+
+### 35.2 几何工具（`src/engine/missionGeometry.ts`，engineering 近似）
+
+- `boardEdgeSegment(edge, params)`：四条 killzone edge 的端点（top y=0、bottom y=depth、left x=0、right x=width）。
+- `hasInterveningTerrainToEdge(op, edge, terrain, kinds, params, samples=33)`：从 operative 中心向整条指定 edge 均匀取样 33 个目标点；每条射线只检查 `op.baseRadius + params.controlRangeIn`（默认 2"）以内的部分，若与指定 `kinds` 地形轮廓相交/落入其中则返回 true；任一方向命中即为 intervening。`hasInterveningHeavyTerrainToEdge`（kinds=["heavy"]）与 `hasInterveningLightOrHeavyTerrainToEdge`（kinds=["light","heavy"]）分别对应 TP3 第一/第二条。
+- **`TerrainKind` 新增 `"light"`**：官方核心规则地形类型含 Light；此前引擎 `TerrainKind` 只有 blocking/heavy/... 没有 Light，无法表达 TP3 的 Light or Heavy。MissionDefinition 校验、快照 `TERRAIN_KINDS` 同步接受 `"light"`；UI 渲染给 Light 一个黄色虚线样式（仅呈现，不改规则判定）。旧状态无 light 地形，哈希不变。
+- 该几何是**工程近似**（非官方三维 targeting lines）：射线只沿 edge 采样、control range 按 `baseRadius + controlRangeIn` 截断；在 rules-notes 明示，不宣称官方精确几何。
+
+### 35.3 网上核查记录（objective 控制与核心规则口径，供后续 Stage 32 用）
+
+- 通过 Web 检索在 Wahapedia（在线规则转录，**非官方 PDF 原页**）查到 Core Rules · Markers 口径：objective marker 直径 40mm；within control range 的 operative **contest** marker；某方控制 marker 当且仅当**其 contesting operatives 的总 APL 严格大于**敌方 contesting 总 APL；**control cannot change during an action**；carrying marker 的 operative contest/control 且唯一。D3 口径：掷 1D6 后结果除以 2 向上取整。终局：VP 最多者胜，全部平局为 draw。上述将作为 Stage 32 的数据口径来源，`[W-CR]` 标注为二手转录、待官方核心书 PDF 页码核对，不冒充官方 PDF。
+- Wahapedia 的 Approved Ops 2026 → Crit Ops → `3. Transmission` 文案与 Hivestorm MISSION ACTION/VICTORY POINTS 一致；官方免费 Approved Ops 2026 Tournament Companion PDF 含 Armageddon/Volkus/Tomb World/Hivesprawl 各 6 张地图及 map key（objective marker / neutral edge 等），可作为后续地图坐标转译来源；Hivestorm 2 页 PDF 本身无地图，仍不编造坐标。
+
+### 35.4 测试与验收对照（`tests/m9MissionGeometry.test.ts` 5 项 + `tests/m9HivestormMission.test.ts` 追加，共 15 项单文件相关；全量 41 文件 468 项）
+
+- `boardEdgeSegment` 四条边端点；`neutralKillzoneEdges` top/bottom ⇒ left/right、left/right ⇒ top/bottom、空 dropZones ⇒ 四条全中立。
+- Heavy 地形在 control range 内且朝 edge 方向 ⇒ heavy 与 lightOrHeavy 均为真；Light 地形 ⇒ heavy false、lightOrHeavy true；反方向/超出 control range ⇒ 均 false。
+- MissionDefinition 接受 `kind:"light"` 地形，非法 kind 仍拒绝。
+- `startDeployment`：带 Hivestorm rules ⇒ `massifBallistusEdge` 为 `left/right`、`rngDraws === rng.drawn`、同种子两次结果哈希一致；无 rules 任务与开放对战不写该字段。
+- 快照：`massifBallistusEdge="diagonal"` 与 `randomMassifBallistusEdge="yes"`（重算 stateHash 后）被结构校验拒绝；VP 集成快照往返保留该字段。
+- 全量：`pnpm typecheck`、`pnpm test`（41 文件 468 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 35.5 缺口与未做项（截至 Stage 31a）
+
+- TP3 Ready step 的 D3+1 伤害与 Shockwave token 尚未接引擎（几何工具已就绪，Stage 31b 实现）。
+- 中立边从 drop zone 多边形推断（按边中点/半条边共线），非标准部署区可能推导不出；当前 Hivestorm 合成夹具用 top/bottom 标准部署区。
+- `massifBallistusEdge` 目前只存储与供几何工具使用，UI 尚未显示；objective 控制/INITIATE TRANSMISSION/地图坐标仍缺（§32.5）。

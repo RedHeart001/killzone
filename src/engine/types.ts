@@ -263,6 +263,8 @@ export interface MissionDashStumbleModifier {
   maxMoveIn: number;
 }
 
+export type KillzoneEdge = "top" | "bottom" | "left" | "right";
+
 export interface MissionRuntimeRules {
   /** 从第几个 TP 的**结束**开始结算 VP（Hivestorm: 2 = "after the first"）。 */
   vpFromTp: number;
@@ -271,6 +273,8 @@ export interface MissionRuntimeRules {
   moveStatModifiers?: MissionMoveStatModifier[];
   /** 每 TP 的 Dash 掷骰失误规则（可选；Hivestorm TP4）。 */
   dashStumble?: MissionDashStumbleModifier[];
+  /** Set up the Battle 时随机确定一条 Massif Ballistus killzone edge（Hivestorm Facing the Firing）。 */
+  randomMassifBallistusEdge?: boolean;
 }
 
 /** 第 3 版的 CP 收支项（rules-notes §6）。 */
@@ -340,6 +344,7 @@ export interface RngState {
 export type TerrainKind =
   | "blocking"
   | "heavy"
+  | "light"
   | "accessible"
   | "ceiling"
   | "vantage"
@@ -410,6 +415,10 @@ export interface GameState {
    * 任务运行时规则（仅 mission 且任务定义带 rules 时存在；缺省不写键 ⇒ 旧状态哈希不变）。
    */
   missionRules?: MissionRuntimeRules;
+  /**
+   * Facing the Firing 随机确定的中立 killzone edge（仅 setup 规则启用时写入；旧状态不写键）。
+   */
+  massifBallistusEdge?: KillzoneEdge;
   phase: Phase;
   /** 当前 Turning Point 序号；setup/deploy 阶段为 0。 */
   tp: number;

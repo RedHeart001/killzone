@@ -178,6 +178,7 @@ function pointListErrors(list: unknown, where: string, minPoints: number): strin
 const TERRAIN_KIND_SET = new Set([
   "blocking",
   "heavy",
+  "light",
   "accessible",
   "ceiling",
   "vantage",
@@ -512,6 +513,9 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
         rule.kind === "dash_stumble",
     )
     .map((rule) => ({ tp: rule.tp, onRoll: rule.onRoll, maxMoveIn: rule.maxMoveIn }));
+  const randomMassifBallistusEdge = (rules.setupRules ?? []).some(
+    (rule) => rule.kind === "random_massif_ballistus_edge",
+  );
   return {
     vpFromTp: rules.vpFromTp,
     vpRules: rules.vpRules.map((rule) => ({
@@ -521,6 +525,7 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
     })),
     ...(moveStatModifiers.length > 0 ? { moveStatModifiers } : {}),
     ...(dashStumble.length > 0 ? { dashStumble } : {}),
+    ...(randomMassifBallistusEdge ? { randomMassifBallistusEdge: true } : {}),
   };
 }
 

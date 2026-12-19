@@ -319,6 +319,7 @@ describe("任务运行时规则接线（Stage 28）", () => {
         { tp: 4, deltaIn: -2 },
       ],
       dashStumble: [{ tp: 4, onRoll: 1, maxMoveIn: 1 }],
+      randomMassifBallistusEdge: true,
     });
     // 运行时只保留结算字段，不把整份官方元数据塞进状态
     expect(withRules.missionRules).not.toHaveProperty("vpRules.0.source");
@@ -326,6 +327,7 @@ describe("任务运行时规则接线（Stage 28）", () => {
     expect(Object.keys(withRules.missionRules!).sort()).toEqual([
       "dashStumble",
       "moveStatModifiers",
+      "randomMassifBallistusEdge",
       "vpFromTp",
       "vpRules",
     ]);
@@ -346,6 +348,42 @@ describe("任务运行时规则接线（Stage 28）", () => {
     });
     expect(Object.prototype.hasOwnProperty.call(openPlay, "missionRules")).toBe(false);
     expect(openPlay.mode).toBe("open_play");
+  });
+
+  it("Facing the Firing：startDeployment 随机确定中立 killzone edge（left/right），无 rules 不写该字段", () => {
+    const withRules = newRulesState("hivestorm-facing-firing");
+    const started = commit(withRules, startDeployment(), ctx);
+    expect(started.ok).toBe(true);
+    if (!started.ok) throw new Error("unreachable");
+    expect(["left", "right"]).toContain(started.state.massifBallistusEdge);
+    expect(started.step.rngDraws).toBe(started.state.rng.drawn);
+    // 同种子确定性（N2）：两次开局结果逐键一致
+    const again = commit(withRules, startDeployment(), ctx);
+    expect(again.ok).toBe(true);
+    if (!again.ok) throw new Error("unreachable");
+    expect(again.state.massifBallistusEdge).toBe(started.state.massifBallistusEdge);
+    expect(stateHash(again.state)).toBe(stateHash(started.state));
+
+    const withoutRules = createMissionGame({
+      seed: "hivestorm-facing-firing-no-rules",
+      alpha: alphaRoster(),
+      beta: betaRoster(),
+      mission: BASE_MISSION,
+    });
+    const noRulesStarted = commit(withoutRules, startDeployment(), ctx);
+    expect(noRulesStarted.ok).toBe(true);
+    if (!noRulesStarted.ok) throw new Error("unreachable");
+    expect(Object.prototype.hasOwnProperty.call(noRulesStarted.state, "massifBallistusEdge")).toBe(false);
+
+    const openPlay = createOpenPlayGame({
+      seed: "hivestorm-facing-firing-open",
+      alpha: alphaRoster(),
+      beta: betaRoster(),
+    });
+    const openStarted = commit(openPlay, startDeployment(), ctx);
+    expect(openStarted.ok).toBe(true);
+    if (!openStarted.ok) throw new Error("unreachable");
+    expect(Object.prototype.hasOwnProperty.call(openStarted.state, "massifBallistusEdge")).toBe(false);
   });
 });
 
@@ -417,6 +455,7 @@ describe("Hivestorm VP 结算：transmitting objective 两条条件（Stage 28�
   it("经真实 TP2 流程结算：回放可复现、快照往返保留 missionRules/transmitting、进入 TP3 清除 transmitting", () => {
     const play = collectTp2Play();
     expect(play.initial.tp).toBe(2);
+    expect(["left", "right"]).toContain(play.initial.massifBallistusEdge);
     expect(play.initial.objectives.find((o) => o.id === "o1")!.transmitting).toBe(true);
 
     const final = play.final;
@@ -498,6 +537,20 @@ describe("Hivestorm VP 结算：transmitting objective 两条条件（Stage 28�
     badDashStumble.stateHash = hashJson(badDashStumble.state);
     expect(() => importSnapshot(JSON.stringify(badDashStumble), KT3_PARAMS.edition)).toThrow(
       /dashStumble\[0\]\.onRoll/,
+    );
+
+    const badRandomEdgeFlag = JSON.parse(raw) as JsonEnvelope;
+    badRandomEdgeFlag.state.missionRules.randomMassifBallistusEdge = "yes";
+    badRandomEdgeFlag.stateHash = hashJson(badRandomEdgeFlag.state);
+    expect(() => importSnapshot(JSON.stringify(badRandomEdgeFlag), KT3_PARAMS.edition)).toThrow(
+      /randomMassifBallistusEdge/,
+    );
+
+    const badMassifEdge = JSON.parse(raw) as JsonEnvelope;
+    badMassifEdge.state.massifBallistusEdge = "diagonal";
+    badMassifEdge.stateHash = hashJson(badMassifEdge.state);
+    expect(() => importSnapshot(JSON.stringify(badMassifEdge), KT3_PARAMS.edition)).toThrow(
+      /massifBallistusEdge/,
     );
   });
 });

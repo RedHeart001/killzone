@@ -39,7 +39,8 @@ import {
   otherTeam,
   overlapsAt,
 } from "./engine";
-import type { RuleParams } from "./params";
+import { neutralKillzoneEdges } from "./missionGeometry";
+import { KT3_PARAMS, type RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
 import {
   planTeleport,
@@ -1483,7 +1484,10 @@ function rollOffForInitiative(state: GameState): string {
  * - 任务模式：部署区已由任务包预置在 `state.dropZones`；
  * - 无任务开放对战：`state.dropZones` 为空，须由 initiative 方用 `chooseDropZone` 选边生成（[LR] p.1）。
  */
-export function startDeployment(id = "flow:startDeployment"): Action {
+export function startDeployment(
+  params: RuleParams = KT3_PARAMS,
+  id = "flow:startDeployment",
+): Action {
   const spec: ActionSpec = { id, kind: "start_deployment", actorId: "system" };
   return {
     id,
@@ -1502,6 +1506,21 @@ export function startDeployment(id = "flow:startDeployment"): Action {
       next.activeTeam = winner;
       next.activeOperativeId = null;
       next.initiativeDecider = null;
+      // Facing the Firing（[HG] p.2）：Set up the Battle 步骤随机确定一条中立 killzone edge
+      // 同时作为 Massif Ballistus killzone edge；仅带该 setup rule 的任务模式生效。
+      if (
+        next.mode === "mission" &&
+        next.missionRules?.randomMassifBallistusEdge &&
+        next.massifBallistusEdge === undefined
+      ) {
+        const neutral = neutralKillzoneEdges(next.dropZones, params);
+        if (neutral.length === 0) {
+          return { aborted: true, reason: "Facing the Firing：无法从部署区推导出中立 killzone edge" };
+        }
+        const d6 = rollD6(next);
+        const index = Math.min(neutral.length - 1, Math.floor(((d6 - 1) * neutral.length) / 6));
+        next.massifBallistusEdge = neutral[index]!;
+      }
       return next;
     },
   };

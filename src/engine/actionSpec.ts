@@ -478,7 +478,7 @@ export function actionFromSpec(
     case "pass_gambit":
       return passGambit(spec.actorId, spec.id);
     case "start_deployment":
-      return startDeployment(spec.id);
+      return startDeployment(params, spec.id);
     case "roll_initiative":
       return rollInitiative(spec.id);
     case "unique": {
