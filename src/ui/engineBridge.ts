@@ -16,6 +16,7 @@ import {
   finishMove,
   reposition,
 } from "../engine/actions";
+import { circleFitsOnBoard, pointOnBoard } from "../engine/board";
 import { BOARD_EDGES, dropZonePolygon, type BoardEdge } from "../engine/dropZone";
 import {
   actionCost,
@@ -84,7 +85,7 @@ export type {
   TeamId,
 };
 export type { BoardEdge, CoverGrade };
-export { BOARD_EDGES, DEFAULT_GAME_SEED, KT3_PARAMS, defaultOperativeLabel };
+export { BOARD_EDGES, DEFAULT_GAME_SEED, KT3_PARAMS, defaultOperativeLabel, pointOnBoard };
 
 export interface UiGameSession {
   state: GameState;
@@ -195,15 +196,6 @@ function round2(value: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
-function insideBoard(point: Point, radius: number, params: RuleParams): boolean {
-  return (
-    point.x >= radius &&
-    point.x <= params.board.widthIn - radius &&
-    point.y >= radius &&
-    point.y <= params.board.depthIn - radius
-  );
-}
-
 /**
  * 拖动/悬停时的实时部署合法性：在目标点构造一个 `deploy` Action（仍走 Action 入口），
  * 用引擎闸门与动作自身 `canExecute` 判定；不修改任何状态。
@@ -238,7 +230,7 @@ export function previewDeploy(
   if (!pointOnBoard(point, params)) {
     return { point, legal: false, action: null, reason: "落点超出棋盘范围" };
   }
-  if (!insideBoard(point, op.baseRadius, params)) {
+  if (!circleFitsOnBoard(point, op.baseRadius, params)) {
     return { point, legal: false, action: null, reason: "基座超出棋盘边界" };
   }
   if (!circleFitsInZone({ position: point, baseRadius: op.baseRadius }, zone, params.deployEdgeBufferIn)) {
@@ -358,8 +350,8 @@ export function previewMove(
   const ctx: Context = { params };
   const gate = activationGate(state, action, params);
   if (gate !== null) return illegal(gate);
-  // 引擎移动动作只校验重叠与距离（未内置棋盘边界）；界面预览按「基座完全在棋盘内」先行拦截。
-  if (!insideBoard(point, op.baseRadius, params)) return illegal("基座超出棋盘边界");
+  // 引擎动作与界面预览共用 circleFitsOnBoard 口径；此处先行给出可读原因。
+  if (!circleFitsOnBoard(point, op.baseRadius, params)) return illegal("基座超出棋盘边界");
   if (action.canExecute(state, ctx)) {
     return { kind, point, legal: true, action, reason: null };
   }
@@ -673,16 +665,6 @@ export function measureLine(
 /** 仅用于界面展示动作参数的纯函数：动作 spec 的坐标/边/目标等只读读取。 */
 export function actionSpecOf(action: Action): ActionSpec | undefined {
   return action.spec;
-}
-
-/** 点是否在棋盘矩形内（供渲染与测试使用）。 */
-export function pointOnBoard(point: Point, params: RuleParams): boolean {
-  return (
-    point.x >= 0 &&
-    point.x <= params.board.widthIn &&
-    point.y >= 0 &&
-    point.y <= params.board.depthIn
-  );
 }
 
 /** 选边阶段：点落在哪条棋盘边的部署带内（多条边重叠时优先面积最小/第一条命中）。 */

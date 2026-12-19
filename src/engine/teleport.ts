@@ -1,4 +1,5 @@
 import { distance } from "../geometry";
+import { circleFitsOnBoard } from "./board";
 import type { RuleParams } from "./params";
 import type { GameState, Operative, Point, TeleportPadFeature } from "./types";
 
@@ -148,8 +149,11 @@ export function planTeleport(state: GameState, actorId: string, params: RulePara
     };
   }
 
-  // 目标 pad 无人：set up 在 pad 圆心；仍需满足基座不与其他干员重叠。
+  // 目标 pad 无人：set up 在 pad 圆心；仍需满足基座完全在棋盘内且不与其他干员重叠。
   const destination = { ...toPad.position };
+  if (!circleFitsOnBoard(destination, op.baseRadius, params)) {
+    return { ok: false, reason: "目标 pad 圆心使基座超出棋盘边界" };
+  }
   const blocked = state.operatives.some(
     (o) =>
       o.id !== op.id &&

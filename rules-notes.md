@@ -483,7 +483,7 @@
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
 | M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique`、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验信念分布，不读真实 order；`updateOrderBelief` 历史更新未接入）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
-| 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
+| 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。Stage 17（§21）将 30×22″ 棋盘边界校验统一到引擎层 `src/engine/board.ts`（`pointOnBoard` / `circleFitsOnBoard`），移动/部署/传送与界面预览共用同一口径，旧回放冻结回归仍通过。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
 
@@ -739,9 +739,10 @@
 - 引擎/状态坐标一律为英寸；只在 `computeBoardLayout`/`worldToCanvas`/`canvasToWorld` 换算成 CSS 像素（边距 18px，宽度夹在 320–1200px，按 30×22″ 等比例），绘制时乘 devicePixelRatio；`renderBoard` 是接收 2D context 与 `GameView` 的纯绘制函数，分层画棋盘底与 1″/6″ 网格、部署区/部署带、地形/目标/舱门/破障点/传送垫、移动射程圈、部署候选点与预览、移动目标与预览、攻击目标与掩体色、干员（阵营色、Order E/C/? 徽标、伤口条、Ready/Expended 透明度、激活/Guard/选中环、名字）、测距线与标签。
 - `BoardCanvas`：`ResizeObserver`（缺失时退回 window resize）；`getContext("2d")` 失败或返回 null 时安全跳过绘制；指针按下/移动/抬起支持部署与移动拖动实时预览、松开时仅在合法预览存在时提交（非法提交在控制器内记拒绝日志），悬停实时预览，HTML5 干员卡拖放（dragOver 预览、drop 提交），测距拖动；pointer capture 访问包 try/catch 以兼容测试环境；`touchAction: none`。
 
-### 18.6 UI 比引擎更严的棋盘边界拦截（口径差异，待后续统一）
+### 18.6 棋盘边界拦截口径（Stage 14 仅 UI；Stage 17 已统一到引擎）
 
-- 引擎移动的 `canExecute`/`placeable` 只检查基座重叠与移动距离，不校验 30×22″ 棋盘边界。M6 在 `engineBridge.previewMove` 中先于 `action.canExecute` 用 `insideBoard`（基座圆完全位于棋盘内，按 `params.board` 与干员 `baseRadius`）拦截并返回“基座超出棋盘边界”；部署预览也受部署区与棋盘范围约束。该限制目前只在 UI 预览路径生效，属于界面层更严的工程保护；直接经引擎 `commit`/回放仍可能产生越界落点，后续如要统一应放到引擎层（本阶段不改 M1–M5 行为，避免改变历史回放语义）。
+- M6 阶段的历史口径：引擎移动的 `canExecute`/`placeable` 只检查基座重叠与移动距离，不校验 30×22″ 棋盘边界；M6 在 `engineBridge.previewMove` 中先于 `action.canExecute` 用 `insideBoard`（基座圆完全位于棋盘内，按 `params.board` 与干员 `baseRadius`）拦截并返回“基座超出棋盘边界”。该限制当时只在 UI 预览路径生效，直接经引擎 `commit`/回放仍可能产生越界落点。
+- **Stage 17（§21）已统一**：新增 `src/engine/board.ts` 的 `pointOnBoard` / `circleFitsOnBoard`，引擎 `placeable`（Reposition/Dash/Fall Back/Charge/finish_move/deploy）与传送目标 pad 落点、界面 `previewMove` / `previewDeploy` 共用同一几何口径；冻结旧回放回归仍得到同一终局哈希。该缺口已关闭。
 
 ### 18.7 测试与验收对照
 
@@ -757,7 +758,7 @@
 - LLM：可插拔 provider、备选链、意图解析与行为树在库层已由 §17 完成；M6 界面只提供本地开放对战操作，未做 LLM 设置页（提供商/地址/密钥/模型配置）、密钥加密存储、连通性测试 UI 或界面内 AI 接管/自动推演控制（v4 §5 的界面配置项待后续阶段）；不写死任何密钥，测试不联网。
 - 3D 棋盘是 v4 可选项，本阶段未做；仅 Canvas 2D 主形态。
 - 界面回放/战报导出、快照导入导出尚未接到 UI（引擎/重放/战报/快照能力已分别在 Stage 10/11 完成），整局回放仅保存在内存 store。
-- 引擎层棋盘边界校验未统一（§18.6）；`survivedTps`、伤害输出统计等 §15 既有缺口不变。
+- 引擎层棋盘边界校验未统一（§18.6）——已于 Stage 17（§21）关闭；`survivedTps`、伤害输出统计等 §15 既有缺口不变。
 
 ## 19. M8 切片：知识库校验台实现口径（Stage 15，已实现）
 
@@ -865,4 +866,39 @@
 - 仍无第二支官方队伍数据（本地官方 PDF 仅 Legionaries）与任务包数据（[KA]/[TW] 无任务图/objective/VP）；下一支持续切片可补任务包数据模型/校验与合成任务包回归，或在获得官方 PDF 后按同一注册表接入真实队伍与任务包。
 - `.ros` 导入导出仍按 Legionaries 单 force 实现（§13.2/§13.4）；新增队伍需同步扩展 `.ros` 队伍识别与字段映射（或后续改为按 `TeamDefinition` 通用解析）。
 - 知识库采纳结果与编译期 `src/data/legionaries.ts` / `TEAM_REGISTRY` 仍未自动同步（§19.5 口径不变：采纳后按变更内容人工改数据并跑全量测试）。
-- M9 其他打磨项（引擎层棋盘边界统一 §18.6、战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage。
+- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成。
+
+## 21. M9 打磨切片：引擎层棋盘边界统一实现口径（Stage 17，已实现）
+
+依据：[LR] p.1「a killzone – 30" x 22" game board」与 §18.6 记录的 UI/引擎口径差异。本阶段**不新增任何规则取值**，只把既有「基座完全位于棋盘内、允许与棋盘边相切」的几何保护从界面预览下沉到引擎动作层，使人类、AI、回放与界面预览走同一约束。
+
+### 21.1 棋盘几何模块（`src/engine/board.ts`）
+
+- `pointOnBoard(point, params)`：点是否在 `[0, widthIn] × [0, depthIn]` 闭矩形内（含边界；非有限坐标因比较失败返回 false），供选边/界面渲染判定。
+- `circleFitsOnBoard(point, baseRadius, params)`：基座圆完全位于棋盘矩形内——圆心到四边的距离均不小于 `baseRadius`（浮点容差 `EPS = 1e-9`，允许与棋盘边相切）；坐标或半径非有限、半径为负返回 false。
+- 该模块为纯函数，不含阶段/行动规则判断；所有棋盘边界口径只此一处。
+
+### 21.2 引擎动作接入（`src/engine/actions.ts`、`src/engine/teleport.ts`）
+
+- `placeable(state, op, to, params)` 在基座重叠检查（`overlapsAt`）之前先执行 `circleFitsOnBoard(to, op.baseRadius, params)`；调用方覆盖 Reposition、Dash、Fall Back、Charge、`finish_move`（经 `canStopAt`）与 `deploy`（使用 `ctx.params`）。落点在棋盘外时 `canExecute` 为 false，`commit` 返回拒绝且不扣 AP/不改状态。
+- `planTeleport`：目标 pad 无人、需要 set up 在 pad 圆心时，先校验圆心处基座是否完全在棋盘内；越界返回 `{ ok: false, reason: "目标 pad 圆心使基座超出棋盘边界" }`，对应 Reposition/Fall Back/Charge 的传送均因 `canExecute` 失败被拒。目标 pad 有人发生互换时沿用占位干员既有站位（其本身应已在棋盘内）。
+- 其余动作/阶段/费用与 RNG 逻辑不变；旧冻结回放（`tests/fixtures/legacy-open-play-replay.json`）所有合法落点均在棋盘内，重放终局哈希不变（旧回放不破）。
+
+### 21.3 界面桥接复用（`src/ui/engineBridge.ts`）
+
+- 删除重复的 `insideBoard` 与本地 `pointOnBoard` 实现，改为从 `src/engine/board.ts` 导入 `circleFitsOnBoard` / `pointOnBoard` 并继续重导出 `pointOnBoard`（保持 `tests/m6.test.ts` 等既有导入兼容）。
+- `previewDeploy` 与 `previewMove` 使用 `circleFitsOnBoard`，越界时仍返回可读原因「基座超出棋盘边界」；界面与引擎对同一点位给出相同合法性与拒绝原因。
+
+### 21.4 测试与验收对照（`tests/board.test.ts`，10 项）
+
+- 几何：`pointOnBoard` 含边界、越界/非有限坐标拒绝、界面重导出为同一函数；`circleFitsOnBoard` 四边相切通过、向内 0.01″ 即拒绝、半径 0.5″/0″ 与 NaN/负半径边界。
+- 引擎动作：Reposition 左/底边界出界拒绝且不改状态/不扣 AP、相切合法；Dash、Fall Back、Charge（出界落点即使满足距离且能进入敌方 control range 仍拒绝）、`finish_move`（出界拒绝且保留 `pendingMove`）均覆盖出界拒绝与相切合法。
+- 传送：目标 pad 圆心越界时 `planTeleport` 拒绝、传送动作 `commit` 返回 `illegal` 且状态不变；相切 pad 可正常传送。
+- 界面一致性：`previewMove` 对越界点与引擎动作同样拒绝并给出「基座超出棋盘边界」原因，对相切点均合法。
+- 全量：`pnpm typecheck`、`pnpm test`（26 文件 373 项，其中 Stage 17 棋盘边界 10 项、Stage 16 M9 6 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 21.5 缺口与未做项（截至 Stage 17）
+
+- 快照导入/外部直接构造的 `GameState` 不按棋盘边界重校验点位（快照 schema 仅校验字段形状）；边界约束作用于所有 Action 落点、部署与传送。若后续需要快照层拒绝越界点位，可在不改变合法回放的前提下追加。
+- 传送 pad 自身坐标/半径仍可落在棋盘外（只校验传送落点基座完整在棋盘内）；地形、部署区自定义坐标为数据/夹具职责。
+- §20.4 所列其余 M9 打磨项仍待后续 Stage。

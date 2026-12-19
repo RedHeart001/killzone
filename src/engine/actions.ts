@@ -1,4 +1,5 @@
 import { circleFitsInZone, distance } from "../geometry";
+import { circleFitsOnBoard } from "./board";
 import {
   baseTouchesAccessPoint,
   findAccessPoint,
@@ -86,8 +87,9 @@ function activeOp(state: GameState, actorId: string): Operative | null {
   return findOperative(state, actorId) ?? null;
 }
 
-/** 落点合法：不与任何基座重叠。 */
-function placeable(state: GameState, op: Operative, to: Point): boolean {
+/** 落点合法：基座完全位于棋盘内，且不与任何基座重叠（§18.6 引擎与界面统一口径）。 */
+function placeable(state: GameState, op: Operative, to: Point, params: RuleParams): boolean {
+  if (!circleFitsOnBoard(to, op.baseRadius, params)) return false;
   return !overlapsAt(state, op.id, to, op.baseRadius);
 }
 
@@ -151,7 +153,7 @@ function inAnyEnemyControlRangeAt(
 
 /** 移动/剩余移动的落点是否合法：不重叠基座、不侵占已占用的 teleport pad、不在敌方 control range 内。 */
 function canStopAt(state: GameState, op: Operative, to: Point, params: RuleParams): boolean {
-  if (!placeable(state, op, to)) return false;
+  if (!placeable(state, op, to, params)) return false;
   if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
   return !inAnyEnemyControlRangeAt(state, op, to, params.controlRangeIn);
 }
@@ -247,7 +249,7 @@ export function reposition(
         return enemiesInControlRange(t.finalState, t.finalActor, params.controlRangeIn).length === 0;
       }
       if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
-      if (!placeable(state, op, to)) return false;
+      if (!placeable(state, op, to, params)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
@@ -324,7 +326,7 @@ export function dash(
       ) {
         return false;
       }
-      if (!placeable(state, op, to)) return false;
+      if (!placeable(state, op, to, params)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
@@ -387,7 +389,7 @@ export function fallBack(
         return enemiesInControlRange(t.finalState, t.finalActor, params.controlRangeIn).length === 0;
       }
       if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params))) return false;
-      if (!placeable(state, op, to)) return false;
+      if (!placeable(state, op, to, params)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
@@ -454,7 +456,7 @@ export function charge(
       ) {
         return false;
       }
-      if (!placeable(state, op, to)) return false;
+      if (!placeable(state, op, to, params)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       // 必须停进至少一枚敌方的 control range 内
@@ -1284,7 +1286,7 @@ export function deploy(actorId: string, to: Point, id = `deploy:${actorId}`): Ac
       if (state.phase !== "deploy" || !op) return false;
       const zone = state.dropZones[op.team];
       if (!zone) return false;
-      if (!placeable(state, op, to)) return false;
+      if (!placeable(state, op, to, ctx.params)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       return circleFitsInZone({ position: to, baseRadius: op.baseRadius }, zone, ctx.params.deployEdgeBufferIn);
     },
