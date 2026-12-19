@@ -1,8 +1,14 @@
 import { resolve } from "node:path";
-import { createAnthropicProvider, createOpenAiCompatibleProvider, type LlmProvider } from "../ai/llm";
+import {
+  createAnthropicProvider,
+  createFallbackChainProvider,
+  createOpenAiCompatibleProvider,
+  type LlmProvider,
+} from "../ai/llm";
 import {
   buildProviderView,
   keyFingerprint,
+  resolveFallbackOrder,
   secretMatches,
   testConnectivity,
   validateLlmProviderConfig,
@@ -60,7 +66,17 @@ export interface LlmSettingsState {
   edition: string;
   providers: ProviderView[];
   assignments: StoredAssignment[];
+  /** 每条任务指派的就绪度（主模型 + 备选链里实际有密钥的 id）。 */
+  readiness: LlmReadyRow[];
   notices: string[];
+}
+
+/** 任务指派的可用性：`chain` 是有密钥且已登记的可按序调用 id，`skipped` 是缺密钥/未知 id。 */
+export interface LlmReadyRow {
+  purpose: string;
+  ready: boolean;
+  chain: string[];
+  skipped: string[];
 }
 
 export interface LlmSettingsServiceOptions {
@@ -93,16 +109,52 @@ export class LlmSettingsService {
   }
 
   getState(notices: string[] = []): LlmSettingsState {
-    const providers = this.store.listProviders().map((stored) =>
-      buildProviderView(stored.config, stored.secret, stored.lastTest),
+    const stored = this.store.listProviders();
+    const providers = stored.map((item) =>
+      buildProviderView(item.config, item.secret, item.lastTest),
     );
+    const assignments = this.store.listAssignments();
+    const readiness = assignments.map((a) => this.readinessFor(a));
     return {
       generatedAt: this.now(),
       edition: this.edition,
       providers,
-      assignments: this.store.listAssignments(),
+      assignments,
+      readiness,
       notices,
     };
+  }
+
+  /**
+   * 计算某条任务指派的可用性：主模型 + 备选链里有密钥的 id 依序进 `chain`，
+   * 未知 id 或缺密钥的进 `skipped`（保持输入顺序、去重）。
+   * 只看配置与密钥台账，不发网络请求。
+   */
+  readinessFor(assignment: StoredAssignment): LlmReadyRow {
+    const stored = this.store.listProviders();
+    const configs = stored.map((s) => s.config);
+    const hasSecret = new Set(
+      stored.filter((s) => s.secret !== null).map((s) => s.config.id),
+    );
+    const { order, unknownIds } = resolveFallbackOrder(
+      configs,
+      assignment.primaryId,
+      assignment.fallbackIds,
+    );
+    const chain: string[] = [];
+    const skipped: string[] = [];
+    for (const config of order) {
+      if (hasSecret.has(config.id)) chain.push(config.id);
+      else skipped.push(config.id);
+    }
+    // 未知 id 也要报告（放在 skipped 末尾，保持稳定顺序）
+    for (const id of unknownIds) if (!skipped.includes(id)) skipped.push(id);
+    return { purpose: assignment.purpose, ready: chain.length > 0, chain, skipped };
+  }
+
+  /** 全部任务指派的就绪度（供状态与 AI 装配用）。 */
+  listReadiness(): LlmReadyRow[] {
+    return this.store.listAssignments().map((a) => this.readinessFor(a));
   }
 
   getProviderView(id: string): ProviderView | null {
@@ -258,6 +310,37 @@ export class LlmSettingsService {
       return null;
     }
     return this.buildProvider(stored.config, apiKey);
+  }
+
+  /**
+   * 按任务指派组装可用的 LLM 提供商（§30）：主模型优先 + 备选链，
+   * 只纳入已登记密钥且能解密的 id；单节点直接用该 provider，多节点包成
+   * `createFallbackChainProvider`（主模型失败/超时自动落到备选，见 §17）。
+   * 无可用节点返回 `null`（调用方应退回无 LLM 的默认权重路径，N1）。
+   */
+  resolveAssignmentProvider(purpose: string): {
+    provider: LlmProvider | null;
+    chain: string[];
+    skipped: string[];
+  } {
+    const assignment = this.store.listAssignments().find((a) => a.purpose === purpose);
+    if (!assignment) return { provider: null, chain: [], skipped: [] };
+    const readiness = this.readinessFor(assignment);
+    const providers: LlmProvider[] = [];
+    const chain: string[] = [];
+    for (const id of readiness.chain) {
+      const provider = this.resolveProvider(id);
+      if (provider !== null) {
+        providers.push(provider);
+        chain.push(id);
+      }
+    }
+    if (providers.length === 0) {
+      return { provider: null, chain: [], skipped: readiness.skipped };
+    }
+    const provider =
+      providers.length === 1 ? providers[0]! : createFallbackChainProvider(providers);
+    return { provider, chain, skipped: readiness.skipped };
   }
 }
 

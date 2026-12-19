@@ -44,12 +44,35 @@ interface AssignmentVM {
   fallbackIds: string[];
 }
 
+interface ReadyRowVM {
+  purpose: string;
+  ready: boolean;
+  chain: string[];
+  skipped: string[];
+}
+
 interface StateVM {
   generatedAt: number;
   edition: string;
   providers: ProviderVM[];
   assignments: AssignmentVM[];
+  readiness?: ReadyRowVM[];
   notices: string[];
+}
+
+interface AiGameSummaryVM {
+  seed: string;
+  purpose: string;
+  chain: string[];
+  skipped: string[];
+  llmUsed: boolean;
+  hash: string;
+  commits: number;
+  fallbacks: number;
+  llmFallbacks: number;
+  phase: string;
+  tp: number;
+  llmWeightTps: number[];
 }
 
 interface ProviderForm {
@@ -112,6 +135,8 @@ export function LlmSettings() {
     primaryId: "",
     fallbackIds: "",
   });
+  const [aiGame, setAiGame] = useState<AiGameSummaryVM | null>(null);
+  const [aiSeed, setAiSeed] = useState("llm-settings-demo");
 
   const load = useCallback(async () => {
     try {
@@ -145,6 +170,36 @@ export function LlmSettings() {
       setBusy(null);
     }
   }, []);
+
+  const postAiGame = useCallback(async () => {
+    setBusy("ai-game");
+    setError(null);
+    try {
+      const response = await fetch("/api/llm/ai-game", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ seed: aiSeed.trim(), purpose: assignmentDraft.purpose.trim() || "firefight" }),
+      });
+      let data: unknown = null;
+      try {
+        data = (await response.json()) as unknown;
+      } catch {
+        data = null;
+      }
+      if (!response.ok) {
+        const message =
+          typeof data === "object" && data !== null && typeof (data as { error?: unknown }).error === "string"
+            ? (data as { error: string }).error
+            : `请求失败（HTTP ${response.status}）`;
+        throw new Error(message);
+      }
+      setAiGame(data as AiGameSummaryVM);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }, [aiSeed, assignmentDraft.purpose]);
 
   const deleteProvider = useCallback(async (id: string) => {
     setBusy(`delete:${id}`);
@@ -450,12 +505,22 @@ export function LlmSettings() {
               </div>
               {state.assignments.length > 0 && (
                 <ul className="knowledge-notice-list" data-testid="llm-assignment-list">
-                  {state.assignments.map((a) => (
-                    <li key={a.purpose}>
-                      <code>{a.purpose}</code>：主 {a.primaryId ?? "—"} · 备选{" "}
-                      {a.fallbackIds.length > 0 ? a.fallbackIds.join(" → ") : "—"}
-                    </li>
-                  ))}
+                  {state.assignments.map((a) => {
+                    const ready = state.readiness?.find((r) => r.purpose === a.purpose);
+                    return (
+                      <li key={a.purpose}>
+                        <code>{a.purpose}</code>：主 {a.primaryId ?? "—"} · 备选{" "}
+                        {a.fallbackIds.length > 0 ? a.fallbackIds.join(" → ") : "—"}
+                        {ready ? (
+                          <span className="panel-hint" data-testid={`llm-readiness-${a.purpose}`}>
+                            {" "}
+                            · 就绪 {ready.ready ? "是" : "否"}（可用链 {ready.chain.length > 0 ? ready.chain.join(" → ") : "—"}
+                            {ready.skipped.length > 0 ? ` · 跳过 ${ready.skipped.join(", ")}` : ""}）
+                          </span>
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               <div className="llm-form">
@@ -500,6 +565,49 @@ export function LlmSettings() {
                     保存指派
                   </button>
                 </div>
+              </div>
+            </section>
+
+            <section className="panel" aria-label="AI 自演验证">
+              <div className="panel-head">
+                <h3>AI 自演（用已存配置）</h3>
+                <span className="panel-hint">点击才触发；无可用提供商则走无 LLM 路径</span>
+              </div>
+              <div className="llm-form">
+                <label htmlFor="llm-ai-seed">种子</label>
+                <input
+                  id="llm-ai-seed"
+                  data-testid="llm-ai-seed"
+                  value={aiSeed}
+                  spellCheck={false}
+                  onChange={(e) => setAiSeed(e.target.value)}
+                />
+                <div className="llm-form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-small"
+                    data-testid="llm-ai-run"
+                    disabled={busy !== null}
+                    onClick={() => void postAiGame()}
+                  >
+                    {busy === "ai-game" ? "推演中…" : "跑一局 AI 自演"}
+                  </button>
+                </div>
+                {aiGame && (
+                  <div className="llm-ai-result" data-testid="llm-ai-result">
+                    <div>
+                      终局 {aiGame.phase}（TP {aiGame.tp}）· 步数 {aiGame.commits} · 兜底{" "}
+                      {aiGame.fallbacks} · LLM 退回 {aiGame.llmFallbacks}
+                    </div>
+                    <div>
+                      提供商链 {aiGame.chain.length > 0 ? aiGame.chain.join(" → ") : "—"} ·{" "}
+                      {aiGame.llmUsed ? `LLM 权重 TP ${aiGame.llmWeightTps.join(",") || "—"}` : "未使用 LLM"}
+                    </div>
+                    <div>
+                      哈希 <code>{aiGame.hash.slice(0, 16)}…</code>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           </main>

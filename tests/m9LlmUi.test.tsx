@@ -35,6 +35,7 @@ interface StateVM {
   edition: string;
   providers: ProviderVM[];
   assignments: { purpose: string; primaryId: string | null; fallbackIds: string[] }[];
+  readiness?: { purpose: string; ready: boolean; chain: string[]; skipped: string[] }[];
   notices: string[];
 }
 
@@ -224,6 +225,54 @@ describe("LLM 设置页 UI（jsdom，§29）", () => {
     await waitFor(() => expect(screen.getByTestId("llm-assignment-list")).toBeTruthy());
     expect(screen.getByTestId("llm-assignment-list").textContent).toContain("firefight");
     expect(screen.getByTestId("llm-assignment-list").textContent).toContain("gateway");
+  });
+
+  it("任务指派显示就绪度（可用链/跳过）；点「跑一局 AI 自演」才 POST /api/llm/ai-game 并显示摘要", async () => {
+    const withAssign = baseState();
+    withAssign.assignments = [{ purpose: "firefight", primaryId: "gateway", fallbackIds: ["no-key"] }];
+    withAssign.readiness = [
+      { purpose: "firefight", ready: true, chain: ["gateway"], skipped: ["no-key"] },
+    ];
+    responses.push({ match: (url) => url === "/api/llm/providers", body: withAssign });
+    responses.unshift({
+      match: (url, init) => url === "/api/llm/ai-game" && init?.method === "POST",
+      body: {
+        seed: "llm-settings-demo",
+        purpose: "firefight",
+        chain: ["gateway"],
+        skipped: ["no-key"],
+        llmUsed: true,
+        hash: "a".repeat(64),
+        commits: 133,
+        decisions: 133,
+        fallbacks: 0,
+        llmFallbacks: 0,
+        phase: "game_end",
+        tp: 4,
+        llmLog: [],
+        llmWeightTps: [1, 2, 3, 4],
+      },
+    });
+
+    render(<LlmSettings />);
+    await waitFor(() => expect(screen.getByTestId("llm-readiness-firefight")).toBeTruthy());
+    expect(screen.getByTestId("llm-readiness-firefight").textContent).toContain("就绪 是");
+    expect(screen.getByTestId("llm-readiness-firefight").textContent).toContain("gateway");
+    expect(screen.getByTestId("llm-readiness-firefight").textContent).toContain("跳过 no-key");
+    expect(screen.queryByTestId("llm-ai-result")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("llm-ai-run"));
+    await waitFor(() => expect(screen.getByTestId("llm-ai-result")).toBeTruthy());
+    const result = screen.getByTestId("llm-ai-result");
+    expect(result.textContent).toContain("终局 game_end");
+    expect(result.textContent).toContain("步数 133");
+    expect(result.textContent).toContain("gateway");
+    expect(result.textContent).toContain("LLM 权重 TP 1,2,3,4");
+    expect(result.textContent).toContain("aaaaaaaaaaaaaaaa");
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+      "GET /api/llm/providers",
+      "POST /api/llm/ai-game",
+    ]);
   });
 
   it("空列表时显示提示；点「编辑」把提供商配置回填表单（不回填密钥）；点「移除」发 DELETE", async () => {

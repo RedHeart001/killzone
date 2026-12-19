@@ -482,7 +482,7 @@
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
-| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分；Stage 24（§28）补 LLM 提供商配置/密钥台账/连通性测试领域层，Stage 25（§29）接上服务端 SQLite 台账、本地 AES-256-GCM 密钥加密、5 条 `/api/llm/*` 路由与 `/llm` 设置页 UI（AI 自动使用已存配置仍未接）。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
+| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分；Stage 24（§28）补 LLM 提供商配置/密钥台账/连通性测试领域层，Stage 25（§29）接上服务端 SQLite 台账、本地 AES-256-GCM 密钥加密、5 条 `/api/llm/*` 路由与 `/llm` 设置页 UI，Stage 26（§30）把已存配置接到 `runAiGameAsync`（按 `llm_assignment` 组备用链 + `POST /api/llm/ai-game` 服务端自演 + 设置页就绪度与自演按钮）。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
 | 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。Stage 17（§21）将 30×22″ 棋盘边界校验统一到引擎层 `src/engine/board.ts`（`pointOnBoard` / `circleFitsOnBoard`），移动/部署/传送与界面预览共用同一口径，旧回放冻结回归仍通过。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
@@ -1189,11 +1189,53 @@
 
 ### 29.6 缺口与未做项（截至 Stage 25）
 
-- **AI 尚未自动使用已存配置**：`resolveProvider` 只供服务端装配；`runAiGameAsync` 的 provider 装配（按 `llm_assignment` 的 primary/fallback 顺序 + `resolveFallbackOrder` 组链）与界面「AI 接管 / 自动推演」按钮未接。
+- **AI 尚未自动使用已存配置**：`resolveProvider` 只供服务端装配；`runAiGameAsync` 的 provider 装配（按 `llm_assignment` 的 primary/fallback 顺序 + `resolveFallbackOrder` 组链）与界面「AI 接管 / 自动推演」按钮未接——**已于 Stage 26（§30）接通服务端装配与自演路由**，棋盘界面内的 AI 接管按钮仍未做。
 - 任务指派表是单一用途的简单表单（未做拖拽排序、多用途下拉）；`llm_assignment` 只存 id，不校验删除提供商后留下的悬空引用（界面显示原样 id）。
 - 连通性测试只发一句 ping 看 HTTP 成败/类别，不校验模型输出是否符合意图 JSON 格式；测试耗时依赖真实网络，测试用注入 fetch 或 20ms 超时。
 - 密文主密钥 `KZ_LLM_MASTER_KEY` / `db/llm.key` 是本地自管方案（无 KMS/轮换）；`.gitignore` 已忽略 `db/`，主密钥文件不会入库。
-- 任务计分仍缺官方数据（§12），3D 棋盘（可选）未做。
+- 任务计分仍缺官方数据（§12），3D 棋盘（可选）未做。（AI 使用已存配置已在 Stage 26 完成，见 §30。）
+
+## 30. M9 打磨切片：AI 使用已保存的 LLM 配置与服务端自演（Stage 26，已实现）
+
+依据：§29.6 的「AI 尚未自动使用已存配置」缺口——`LlmSettingsService.resolveProvider` 只供服务端装配，`runAiGameAsync` 没有从 `llm_assignment` 拿 provider 的路径。本阶段把「设置页存的配置 ⇒ 解密 ⇒ 备用链 ⇒ `runAiGameAsync` ⇒ `ReplayLog.llmWeights`」整条链路接通并端到端验证，**不新增规则取值、不联网**（测试注入 `fetchImpl`）。
+
+### 30.1 就绪度与备用链装配（`src/server/llmService.ts`）
+
+- **`LlmReadyRow = { purpose, ready, chain, skipped }`** 与 **`readinessFor(assignment)` / `listReadiness()`**：用 `resolveFallbackOrder` 按「主模型 → 备选链」排序去重后，有密钥台账记录（`llm_secret` 存在）的 id 进 `chain`（保持顺序），无密钥的进 `skipped`，未知 id 追加进 `skipped`；`ready = chain.length > 0`。只看配置与密钥台账，不发网络请求。`getState()` 新增 `readiness` 字段（与 `assignments` 一一对应）。
+- **`resolveAssignmentProvider(purpose)`**：按 `readinessFor` 的 `chain` 逐个解密构造 provider；**解不开（密文损坏）的节点被跳过而不阻断后面的节点**；单个节点直接用，多节点用 `createFallbackChainProvider` 包成备用链（`requestBudget` 等于节点数，主模型超时/报错自动落到下一个备选，§17 口径）。没有任何可用节点返回 `{ provider: null, chain: [], skipped }`。
+
+### 30.2 服务端 AI 自演（`src/server/llmAi.ts`）
+
+- **`runServerAiGame({ service, seed, purpose?, llmTimeoutMs?, maxSteps?, behaviorTree? })`**
+  1. `resolveAssignmentProvider(purpose ?? "firefight")` 拿 provider；
+  2. 调 `runAiGameAsync`（`defaultAlphaRoster()` vs `defaultBetaRoster()`，`KT3_PARAMS`）：**有 provider 就带上 `llm`**，没有就按 N1 的无 LLM 路径跑完（**不发任何网络请求**）；
+  3. 返回 `ServerAiGameSummary`：`{ seed, purpose, chain, skipped, llmUsed, hash, commits, decisions, fallbacks, llmFallbacks, phase, tp, llmLog, llmWeightTps }`（`llmWeightTps` 是 `ReplayLog.llmWeights` 的键升序，供核对每个 TP 的权重都落了盘）。
+- **路由** `POST /api/llm/ai-game`（nodejs + force-dynamic，只 import `src/server`）：请求体 `{ seed, purpose?, llmTimeoutMs?, maxSteps?, behaviorTree? }`，`seed` 为空或非法 JSON ⇒ 400 `BAD_INPUT`；**没有任何可用提供商也返回 200**（`llmUsed: false`，按无 LLM 路径跑完）。显式触发，无定时任务。
+
+### 30.3 设置页（`src/app/llm/LlmSettings.tsx`）
+
+- 任务指派列表每行显示**就绪度**（`就绪 是/否 · 可用链 a → b · 跳过 c`）；新增「AI 自演（用已存配置）」面板：种子输入 +「跑一局 AI 自演」按钮，点击才 `POST /api/llm/ai-game`，展示终局/步数/兜底次数/提供商链/LLM 权重 TP/哈希前缀。
+- 仍只依赖 `react`、只走 `/api/llm/*`、无定时器、不接触密文（既有架构断言继续覆盖）。
+
+### 30.4 测试与验收对照（`tests/m9LlmAi.test.ts` 8 项、`tests/m9LlmUi.test.tsx` 新增 1 项、`tests/m8Architecture.test.ts` 路由数 10→11）
+
+- 就绪度：有密钥的进 `chain`、无密钥/未知进 `skipped`；主模型无密钥但备选有 ⇒ 仍 ready；全无密钥 ⇒ not ready；多指派按 purpose 排序列出。
+- 装配：单节点直接返回（名含模型）；双节点包成 `chain(...)` 且 `requestBudget = 2`；无指派/无可用节点 ⇒ `provider: null`；篡改密文后该节点被跳过、后面的备选仍可用（`readiness` 仍把它算在 chain 里，实际装配跳过）。
+- 自演（带 LLM）：注入 200+合法意图 ⇒ 走到 `game_end`、`llmUsed = true`、`llmWeightTps = [1,2,3,4]`、`llmLog` 4 条均非 fallback、`llmFallbacks = 0`、`fallbacks = 0`、provider 调用恰好 4 次；**同种子再跑终局哈希一致（N2）**。
+- 自演（无提供商）：**不发任何网络请求（调用次数 0）**，`llmUsed = false`，终局哈希与离线 `runAiGame` **完全一致**（无 LLM 路径未被改变）。
+- 自演（LLM 返回非法 JSON）：整局仍到 `game_end`，`llmLog` 4 条全标 `fallback`、`llmFallbacks = 4`、`fallbacks = 0`、权重键仍记录（默认权重）。
+- 重放：用 `resolveAssignmentProvider` 的 provider 直接跑 `runAiGameAsync`，`replayGame(start, replay)` 终局哈希与 `result.hash` 一致、`llmWeights` 键为 `[1,2,3,4]`。
+- 路由：缺 seed / 非法 JSON ⇒ 400；无提供商 ⇒ 200 且 `llmUsed: false`；保存提供商 + 指派后 GET 状态带 `readiness`。
+- 界面（jsdom）：显示「就绪 是 · gateway · 跳过 no-key」；点「跑一局 AI 自演」发 `POST /api/llm/ai-game` 并显示摘要（`game_end`、步数、提供商链、`LLM 权重 TP 1,2,3,4`、哈希前缀）。
+- 全量：`pnpm typecheck`、`pnpm test`（37 文件 444 项，其中 Stage 26 新增 9 项）、`pnpm build`（新增 `/api/llm/ai-game` 路由）均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 30.5 缺口与未做项（截至 Stage 26）
+
+- **仅服务端触发**：自演只在设置页点按钮（`POST /api/llm/ai-game`）时跑；**棋盘界面里没有「AI 接管 / 自动推演一局」按钮**，人类对局的 `session` 也没有接 `runAiGameAsync`。
+- 自演只跑默认双方军表（`defaultAlphaRoster` / `defaultBetaRoster`）的开放对战，不接任务模式（§24）或自定义军表。
+- 指派用途（purpose）是自由字符串，没有内置枚举（如 `firefight` / `deploy`）；自演固定按一个 purpose 取链。
+- `resolveAssignmentProvider` 每次调用都重新解密构造 provider（无缓存），高频调用会有轻微开销；对局内是每 TP 一次调用，不构成问题。
+- 任务计分仍缺官方数据（§12）；3D 棋盘（可选）未做。
 
 ## 26. M9 打磨切片：`.rosz`（ZIP）只读导入（Stage 22，已实现）
 

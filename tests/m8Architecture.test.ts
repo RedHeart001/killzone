@@ -169,7 +169,7 @@ describe("M8 架构：无定时任务 / 无自动写库 / SQLite 只在服务端
 
     // API 路由：全部 nodejs 运行时 + 动态；不写 "use client"；只 import src/server 的辅助模块
     const routeFiles = apiFiles.filter((file) => file.endsWith("route.ts"));
-    expect(routeFiles).toHaveLength(10); // M8 知识库 5 个 + M9 LLM 设置 5 个
+    expect(routeFiles).toHaveLength(11); // M8 知识库 5 个 + M9 LLM 设置 5 个 + §30 AI 自演 1 个
     for (const file of routeFiles) {
       const fileRel = rel(file);
       const source = readFileSync(file, "utf8");
