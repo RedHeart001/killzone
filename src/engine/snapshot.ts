@@ -391,6 +391,17 @@ function validateMissionRuntimeRules(raw: unknown): void {
       numberAt(modifier.deltaIn, `${modifierPath}.deltaIn`);
     });
   }
+  if ("dashStumble" in rules && rules.dashStumble !== undefined) {
+    const stumbles = arrayAt(rules.dashStumble, `${path}.dashStumble`);
+    stumbles.forEach((rawStumble, index) => {
+      const stumblePath = `${path}.dashStumble[${index}]`;
+      const stumble = recordAt(rawStumble, stumblePath);
+      integerAt(stumble.tp, `${stumblePath}.tp`, 1);
+      integerAt(stumble.onRoll, `${stumblePath}.onRoll`, 1, 6);
+      const maxMoveIn = numberAt(stumble.maxMoveIn, `${stumblePath}.maxMoveIn`);
+      if (maxMoveIn < 0) throw new SnapshotError(`快照字段 ${stumblePath}.maxMoveIn 不能为负`);
+    });
+  }
 }
 
 function validateTerrain(raw: unknown, path: string): void {

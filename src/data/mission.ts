@@ -506,6 +506,12 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
         rule.kind === "move_stat_modifier",
     )
     .map((rule) => ({ tp: rule.tp, deltaIn: rule.deltaIn }));
+  const dashStumble = (rules.turningPointRules ?? [])
+    .filter(
+      (rule): rule is Extract<MissionTurningPointRuleDef, { kind: "dash_stumble" }> =>
+        rule.kind === "dash_stumble",
+    )
+    .map((rule) => ({ tp: rule.tp, onRoll: rule.onRoll, maxMoveIn: rule.maxMoveIn }));
   return {
     vpFromTp: rules.vpFromTp,
     vpRules: rules.vpRules.map((rule) => ({
@@ -514,6 +520,7 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
       vp: rule.vp,
     })),
     ...(moveStatModifiers.length > 0 ? { moveStatModifiers } : {}),
+    ...(dashStumble.length > 0 ? { dashStumble } : {}),
   };
 }
 

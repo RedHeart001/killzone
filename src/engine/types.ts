@@ -255,12 +255,22 @@ export interface MissionMoveStatModifier {
   deltaIn: number;
 }
 
+export interface MissionDashStumbleModifier {
+  tp: number;
+  /** 掷出该点数时触发失误（Hivestorm TP4：1）。 */
+  onRoll: number;
+  /** 失误时本次移动上限（Hivestorm TP4：1"）。 */
+  maxMoveIn: number;
+}
+
 export interface MissionRuntimeRules {
   /** 从第几个 TP 的**结束**开始结算 VP（Hivestorm: 2 = "after the first"）。 */
   vpFromTp: number;
   vpRules: MissionVpRule[];
   /** 每 TP 的 Move 属性修正（可选；无该键 = 无修正，旧快照兼容）。 */
   moveStatModifiers?: MissionMoveStatModifier[];
+  /** 每 TP 的 Dash 掷骰失误规则（可选；Hivestorm TP4）。 */
+  dashStumble?: MissionDashStumbleModifier[];
 }
 
 /** 第 3 版的 CP 收支项（rules-notes §6）。 */

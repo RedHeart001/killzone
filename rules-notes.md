@@ -1359,7 +1359,7 @@
 
 - **不是可玩的完整 Hivestorm 任务**：官方 2 页 PDF 不含任务地图 / objective marker 数量与坐标 / 部署区多边形，且引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book；因此无法生成完整 `MissionDefinition`，生产 `MISSION_REGISTRY` 仍为空，界面也还没有任务包选择/开局入口。
 - **`ObjectiveState.controller` / `transmitting` 无引擎写入路径**：`INITIATE TRANSMISSION` 尚不是可提交 Action，objective 控制判定（谁 control 一个 objective marker）与 `controlledTps` 累计也仍未实现（控制判定需核心规则书，不臆造）；目前 VP 结算只消费状态中已有的这两个字段（测试用受控场景/手动写入验证）。
-- **每 TP 规则部分未接引擎**：TP1 Move+1"、TP4 Move−2" 已在 Stage 29（§33）接入有效 Move；SUPPORT+3"、TP3 Ready step D3+1 伤害与 Shockwave token、TP4 Dash stumble、Facing the Firing 随机边仅作为官方结构化数据登记；其中 D3/D6 必须按既有 `rng.ts` 记入 `ReplayStep.rngDraws`（N2），SUPPORT 规则族当前引擎也没有。
+- **每 TP 规则部分未接引擎**：TP1 Move+1"、TP4 Move−2" 已在 Stage 29（§33）接入有效 Move，TP4 Dash 掷骰失误已在 Stage 30（§34）接入；SUPPORT+3"、TP3 Ready step D3+1 伤害与 Shockwave token、Facing the Firing 随机边仅作为官方结构化数据登记；其中 D3/D6 必须按既有 `rng.ts` 记入 `ReplayStep.rngDraws`（N2），SUPPORT 规则族当前引擎也没有。
 - **其它 15 份 Mission Packs 未转数据**；Approved Ops 2026（地图/地形布局）与 Mission Packs Update Log 只抽查了存在性/勘误，未作为引擎取值来源。
 - 终局仍按 `vp_comparison` 工程口径（`result.basis` 不变）；[HG] p.2 只给 VP 条件与 4 TP 终局，未给平局/全灭细则。
 
@@ -1388,5 +1388,37 @@
 
 ### 33.3 缺口与未做项（截至 Stage 29）
 
-- 仍未接引擎的 [HG] 每 TP 规则：TP1 的 SUPPORT 规则距离 +3"（引擎无 SUPPORT 规则族）、TP3 Ready step D3+1 伤害与 Shockwave token（需几何「intervening terrain 到 killzone edge」判定与状态/激活限制，且需 `rng.ts` 记数）、TP4 Dash 掷 D6 出 1 只能走 ≤1"（需明确落在已声明终点前的截断/中止口径）、Facing the Firing 随机中立边（需 state 记录 Massif Ballistus edge）。
-- `INITIATE TRANSMISSION` 动作与 objective 控制判定、任务地图/坐标、生产 `MISSION_REGISTRY` 仍未做（§32.5 不变）。
+- 仍未接引擎的 [HG] 每 TP 规则：TP1 的 SUPPORT 规则距离 +3"（引擎无 SUPPORT 规则族）、TP3 Ready step D3+1 伤害与 Shockwave token（需几何「intervening terrain 到 killzone edge」判定与状态/激活限制，且需 `rng.ts` 记数）、Facing the Firing 随机中立边（需 state 记录 Massif Ballistus edge）；TP4 Dash 掷骰失误已在 Stage 30（§34）接入。
+- `INITIATE TRANSMISSION` 动作与 objective 控制判定、任务地图/坐标、生产 `MISSION_REGISTRY` 仍未做（§32.5 不变；TP4 Dash 掷骰失误已在 Stage 30 §34 接入）。
+
+## 34. M9 打磨切片：TP4 Aftershock 的 Dash 掷骰失误接入（Stage 30，已实现）
+
+依据：[HG] p.2 Turning Point 4: Aftershock「Whenever an operative performs the **Dash** action, roll one D6: on a 1, they stumble and can only move up to 1" during that action.」。本阶段把已登记的 `dash_stumble` 规则翻译进运行时并接入 Dash 动作，**不引入新的规则取值**；掷骰走既有 `rng.ts` 的 `preRoll/resolve`，回放记入 `rngDraws`（N2）。
+
+### 34.1 数据与引擎接线
+
+- **`MissionDashStumbleModifier = { tp, onRoll, maxMoveIn }`**：`MissionRuntimeRules.dashStumble?`（可选；无该键兼容 Stage 28/29 状态与旧快照）；`missionRulesToRuntime` 从 `turningPointRules` 的 `dash_stumble` 翻译（Hivestorm: `[{tp:4, onRoll:1, maxMoveIn:1}]`）。
+- **`dashStumbleFor(state)`**：仅 `mode === "mission"` 且 `missionRules.dashStumble` 存在、`tp` 匹配时生效；其它对局零变化。
+- **`dash` 的 `apply`**：
+  - 任何在 TP4 带规则的 Dash 动作开始时先掷 1D6（原标准 / `hatch` / `teleport` 变体都消耗 1 个 rng，记入 `ReplayStep.rngDraws`）；
+  - 标准 Dash 出 `onRoll` 且声明距离 > `maxMoveIn` ⇒ 沿起点→声明终点方向截断到 `maxMoveIn`（1"）；若截断落点不满足原落点合法性（`canStopAt`：棋盘内/不重叠/不占 pad/不在敌方 control range），动作返回 `aborted`（整份丢弃新状态，不扣 AP、不消耗状态 rng）；
+  - 声明距离 ≤1" 时即使出 1 也照常到达；
+  - `hatch` 变体：出 1 且到 waypoint 距离 >1" 则动作 `aborted`（1" 内到不了 hatchway）；否则第一段正常执行，`pendingMove.allowanceIn` 取 `min(原额度, 1")`；
+  - `teleport` 变体：仍按「每次 Dash 掷骰」消耗 1 rng，但传送是 remove & set up、不是移动，失误不改变传送结果（在 rules-notes 记为口径）。
+- **AI/界面无需改候选枚举**：声明终点仍按 Dash 上限枚举；实际落点由确定性掷骰结算，回放按 `ActionSpec.to` 重建并复现同一结果。
+- **快照**：`validateMissionRuntimeRules` 校验可选 `dashStumble`（`tp` 正整数、`onRoll` 1..6 整数、`maxMoveIn` 非负有限数值）；畸形/篡改（重算 stateHash 后）拒绝。
+
+### 34.2 测试与验收对照（`tests/m9HivestormMission.test.ts` 追加，共 9 项；全量 40 文件 462 项）
+
+- 运行时规则接线断言更新为 `{vpFromTp, vpRules, moveStatModifiers, dashStumble}`。
+- 种子首掷 =1：Dash 声明 3" 只走 1"（x: 4→5），`rngDraws=1`、`rng.drawn=1`；声明 ≤1" 即使出 1 也到达且仍掷骰。
+- 种子首掷 =2：走满 3" 且 `rngDraws=1`；TP2 无 dashStumble 不掷骰走满；无 rules 的旧任务 tp=4 也不掷骰走满。
+- 回放：从初始状态用同一回放重放两步哈希一致且 `rng.drawn=1`、落点仍为截断后的 1"。
+- 快照：畸形 `dashStumble.onRoll=7`（重算 stateHash）被结构校验拒绝。
+- 全量：`pnpm typecheck`、`pnpm test`（40 文件 462 项，其中 Stage 30 新增 2 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 34.3 缺口与未做项（截至 Stage 30）
+
+- 截断落点采用「沿起点→声明终点直线到 1"」的工程口径；若截断点不合法则动作中止（未实现「在 1" 内另选落点」的交互）。
+- `hatch` 的 `pendingMove.allowanceIn` 降为 1" 后仍按既有 `finishMove` 直线剩余额度执行；`teleport` 变体掷骰但不影响传送（口径见 §34.1）。
+- Stage 31 起继续 TP3 Ready step 伤害/Shockwave token、随机 Massif Ballistus edge 与 objective 控制（§32.5 其余缺口不变）。

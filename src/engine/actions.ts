@@ -53,6 +53,7 @@ import type {
   AccessPointFeature,
   DamageObserver,
   GameState,
+  MissionDashStumbleModifier,
   Operative,
   Point,
   SpendCpReason,
@@ -95,6 +96,27 @@ export function effectiveMoveIn(op: Operative, params: RuleParams, state?: GameS
     missionMoveDeltaIn(state) -
     (isInjured(op) ? params.injured.movePenaltyIn : 0);
   return Math.max(0, base);
+}
+
+/** 当前 TP 的 Dash 掷骰失误规则（Hivestorm [HG] p.2 TP4；仅 mission 且带规则时生效）。 */
+function dashStumbleFor(state: GameState): MissionDashStumbleModifier | null {
+  if (state.mode !== "mission" || !state.missionRules?.dashStumble) return null;
+  return state.missionRules.dashStumble.find((rule) => rule.tp === state.tp) ?? null;
+}
+
+/** 掷 1D6 并推进 next.rng（规则掷骰统一走 preRoll/resolve，保证 N2 可复现）。 */
+function rollD6(next: GameState): number {
+  const { roll, next: rngNext } = preRoll(next.rng, 1);
+  next.rng = rngNext;
+  return resolve(next.rng.seed, roll)[0]!;
+}
+
+/** 沿 from→to 直线取距 from 为 distanceIn 的点（不足则到 to）。 */
+function pointAlong(from: Point, to: Point, distanceIn: number): Point {
+  const total = distance(from, to);
+  if (total <= 0 || total <= distanceIn) return { x: to.x, y: to.y };
+  const ratio = distanceIn / total;
+  return { x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio };
 }
 
 /**
@@ -354,21 +376,59 @@ export function dash(
         .every((o) => !inControlRange({ ...state, operatives: [moved, o] }, moved, o, params.controlRangeIn));
     },
     apply(state) {
+      const next = cloneState(state);
+      const actor = findOperative(next, actorId);
+      if (!actor) return { aborted: true, reason: `找不到干员 ${actorId}` };
+
+      // TP4 Aftershock（[HG] p.2）：每次 Dash 动作掷 1D6，出 1 则本次最多移动 1"。
+      // 掷骰在动作开始即消耗（回放记入 rngDraws）；动作中止时按引擎纪律整份丢弃（含本次 rng）。
+      const stumble = dashStumbleFor(next);
+      let stumbleTriggered = false;
+      if (stumble) {
+        const value = rollD6(next);
+        stumbleTriggered = value === stumble.onRoll;
+      }
+
       if (hatch) {
         if (opts.teleport) return { aborted: true, reason: "teleport 与 hatch 不能同时使用" };
-        const next = cloneState(state);
-        const actor = findOperative(next, actorId);
         const ap = findAccessPoint(next, hatch.accessPointId);
-        if (!actor || !ap || ap.kind !== "hatchway") return { aborted: true, reason: "找不到 hatchway" };
-        const allowanceIn = moveAllowanceFor(state, actor, "dash", params);
-        const movedIn = distance(actor.position, hatch.waypoint);
+        if (!ap || ap.kind !== "hatchway") return { aborted: true, reason: "找不到 hatchway" };
+        const waypointDistance = distance(actor.position, hatch.waypoint);
+        if (stumble && stumbleTriggered && waypointDistance > stumble.maxMoveIn) {
+          return {
+            aborted: true,
+            reason: `Dash 失误（掷出 ${stumble.onRoll}）：本次最多移动 ${stumble.maxMoveIn}"，无法到达 hatchway waypoint`,
+          };
+        }
+        let allowanceIn = moveAllowanceFor(state, actor, "dash", params);
+        if (stumble && stumbleTriggered) allowanceIn = Math.min(allowanceIn, stumble.maxMoveIn);
+        const movedIn = waypointDistance;
         actor.position = { ...hatch.waypoint };
         ap.status = ap.status === "open" ? "closed" : "open";
         next.pendingMove = { actorId, kind: "dash", allowanceIn, movedIn };
         return next;
       }
-      const next = cloneState(state);
-      findOperative(next, actorId)!.position = to;
+
+      if (opts.teleport) {
+        const plan = planTeleport(next, actorId, params);
+        if (!plan.ok) return { aborted: true, reason: plan.reason };
+        return withTeleportApplied(next, actorId, plan);
+      }
+
+      let landing: Point = { ...to };
+      if (stumble && stumbleTriggered) {
+        const total = distance(actor.position, to);
+        if (total > stumble.maxMoveIn) {
+          landing = pointAlong(actor.position, to, stumble.maxMoveIn);
+          if (!canStopAt(next, actor, landing, params)) {
+            return {
+              aborted: true,
+              reason: `Dash 失误（掷出 ${stumble.onRoll}）：只能移动最多 ${stumble.maxMoveIn}"，但截断落点不合法`,
+            };
+          }
+        }
+      }
+      actor.position = landing;
       return next;
     },
   };

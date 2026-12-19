@@ -18,6 +18,7 @@ import { createOpenPlayGame } from "../src/data/openPlay";
 import { dropZonePolygon } from "../src/engine/dropZone";
 import {
   chooseInitiative,
+  dash,
   deploy,
   effectiveMoveIn,
   endActivation,
@@ -33,6 +34,7 @@ import { hashJson, stateHash } from "../src/engine/canonical";
 import { commit, settleTurningPointVp } from "../src/engine/engine";
 import { KT3_PARAMS } from "../src/engine/params";
 import { appendStep, createReplay, replayGame } from "../src/engine/replay";
+import { d6At } from "../src/engine/rng";
 import { exportSnapshot, importSnapshot } from "../src/engine/snapshot";
 import type { Action, GameState, ObjectiveState, ReplayLog } from "../src/engine/types";
 import { ctx, makeDeployedState } from "./fixtures";
@@ -316,11 +318,17 @@ describe("任务运行时规则接线（Stage 28）", () => {
         { tp: 1, deltaIn: 1 },
         { tp: 4, deltaIn: -2 },
       ],
+      dashStumble: [{ tp: 4, onRoll: 1, maxMoveIn: 1 }],
     });
     // 运行时只保留结算字段，不把整份官方元数据塞进状态
     expect(withRules.missionRules).not.toHaveProperty("vpRules.0.source");
     expect(withRules.missionRules).not.toHaveProperty("missionActions");
-    expect(Object.keys(withRules.missionRules!).sort()).toEqual(["moveStatModifiers", "vpFromTp", "vpRules"]);
+    expect(Object.keys(withRules.missionRules!).sort()).toEqual([
+      "dashStumble",
+      "moveStatModifiers",
+      "vpFromTp",
+      "vpRules",
+    ]);
     expect(withRules.missionRules).toEqual(missionRulesToRuntime(HIVESTORM_GREAT_GUN_FIRES_RULES));
 
     const withoutRules = createMissionGame({
@@ -484,6 +492,13 @@ describe("Hivestorm VP 结算：transmitting objective 两条条件（Stage 28�
     expect(() => importSnapshot(JSON.stringify(badMoveModifier), KT3_PARAMS.edition)).toThrow(
       /moveStatModifiers\[0\]\.deltaIn/,
     );
+
+    const badDashStumble = JSON.parse(raw) as JsonEnvelope;
+    badDashStumble.state.missionRules.dashStumble[0].onRoll = 7;
+    badDashStumble.stateHash = hashJson(badDashStumble.state);
+    expect(() => importSnapshot(JSON.stringify(badDashStumble), KT3_PARAMS.edition)).toThrow(
+      /dashStumble\[0\]\.onRoll/,
+    );
   });
 });
 
@@ -543,5 +558,85 @@ describe("Hivestorm 每 TP 规则：Move 属性修正（Stage 29）", () => {
     expect(effectiveMoveIn(injured, KT3_PARAMS, tp4)).toBe(2);
     const fragile = { ...a1, moveIn: 1, woundsCurrent: 5 };
     expect(effectiveMoveIn(fragile, KT3_PARAMS, tp4)).toBe(0);
+  });
+});
+
+describe("Hivestorm TP4 Aftershock：Dash 掷骰失误（Stage 30）", () => {
+  function seedRolling(target: number, offset = 0): string {
+    for (let i = 0; i < 5000; i++) {
+      const seed = `hivestorm-dash-${target}-${offset}-${i}`;
+      if (d6At(seed, offset) === target) return seed;
+    }
+    throw new Error(`找不到首掷为 ${target} 的种子`);
+  }
+
+  function dashState(seed: string, tp = 4, withRules = true): GameState {
+    const base = makeDeployedState();
+    const withSeed = { ...base, tp, rng: { seed, drawn: 0 } };
+    if (!withRules) {
+      const { missionRules: _ignored, ...rest } = withSeed;
+      return rest;
+    }
+    return { ...withSeed, missionRules: missionRulesToRuntime(HIVESTORM_GREAT_GUN_FIRES_RULES) };
+  }
+
+  it("掷出 1 时 Dash 只能走 1″（保留 rngDraws=1）；非 1 走满声明终点；TP2/无规则不掷骰", () => {
+    const stumbleSeed = seedRolling(1);
+    const normalSeed = seedRolling(2);
+    const destination = { x: 7, y: 2 }; // 距 a1(4,2) 3"
+
+    const stumbled = commit(dashState(stumbleSeed), dash("a1", destination, KT3_PARAMS), ctx);
+    expect(stumbled.ok).toBe(true);
+    if (!stumbled.ok) throw new Error("unreachable");
+    expect(stumbled.step.rngDraws).toBe(1);
+    expect(stumbled.state.rng.drawn).toBe(1);
+    const moved = stumbled.state.operatives.find((o) => o.id === "a1")!;
+    expect(moved.position.x).toBeCloseTo(5, 6);
+    expect(moved.position.y).toBeCloseTo(2, 6);
+
+    // 声明终点本来就 ≤1"：即使出 1 也照常到达（仍消耗掷骰）
+    const shortDest = { x: 5, y: 2 };
+    const shortStumble = commit(dashState(stumbleSeed), dash("a1", shortDest, KT3_PARAMS), ctx);
+    expect(shortStumble.ok).toBe(true);
+    if (!shortStumble.ok) throw new Error("unreachable");
+    expect(shortStumble.step.rngDraws).toBe(1);
+    expect(shortStumble.state.operatives.find((o) => o.id === "a1")!.position).toEqual(shortDest);
+
+    // 非 1：走满 3"
+    const normal = commit(dashState(normalSeed), dash("a1", destination, KT3_PARAMS), ctx);
+    expect(normal.ok).toBe(true);
+    if (!normal.ok) throw new Error("unreachable");
+    expect(normal.step.rngDraws).toBe(1);
+    expect(normal.state.rng.drawn).toBe(1);
+    expect(normal.state.operatives.find((o) => o.id === "a1")!.position).toEqual(destination);
+
+    // TP2 没有 dashStumble 规则：不掷骰，走满 3"
+    const tp2 = commit(dashState(stumbleSeed, 2), dash("a1", destination, KT3_PARAMS), ctx);
+    expect(tp2.ok).toBe(true);
+    if (!tp2.ok) throw new Error("unreachable");
+    expect(tp2.step.rngDraws).toBe(0);
+    expect(tp2.state.operatives.find((o) => o.id === "a1")!.position).toEqual(destination);
+
+    // 无 rules 的旧任务（即使 tp=4）不掷骰、走满 3"
+    const legacy = commit(dashState(stumbleSeed, 4, false), dash("a1", destination, KT3_PARAMS), ctx);
+    expect(legacy.ok).toBe(true);
+    if (!legacy.ok) throw new Error("unreachable");
+    expect(legacy.step.rngDraws).toBe(0);
+    expect(legacy.state.operatives.find((o) => o.id === "a1")!.position).toEqual(destination);
+  });
+
+  it("Dash 失误经回放仍可复现（N2）", () => {
+    const initial = dashState(seedRolling(1));
+    const committed = commit(initial, dash("a1", { x: 7, y: 2 }, KT3_PARAMS), ctx);
+    expect(committed.ok).toBe(true);
+    if (!committed.ok) throw new Error("unreachable");
+    const replay = appendStep(createReplay(initial.rng.seed, KT3_PARAMS.edition), committed.step);
+    const replayed = replayGame(initial, replay, KT3_PARAMS);
+    expect(replayed.steps).toHaveLength(1);
+    expect(replayed.state.rng.drawn).toBe(1);
+    expect(replayed.state.operatives.find((o) => o.id === "a1")!.position.x).toBeCloseTo(5, 6);
+    expect(stateHash(replayed.state)).toBe(stateHash(committed.state));
+    const second = replayGame(initial, replay, KT3_PARAMS);
+    expect(second.hashes).toEqual(replayed.hashes);
   });
 });
