@@ -35,6 +35,25 @@ export function findOperative(state: GameState, id: string): Operative | undefin
   return state.operatives.find((o) => o.id === id);
 }
 
+/** Hivestorm TP3 Shockwave token 状态名（[HG] p.2；存入 Operative.statuses）。 */
+export const SHOCKWAVE_TOKEN = "shockwave_token";
+
+/**
+ * 带 Shockwave token 的友方能否行动：需等所有「不带 token 的友方」都 expended。
+ * 只检查同队、已部署、存活、未 expended 且不带 token 的 operative（[HG] p.2）。
+ */
+export function shockwaveBlocks(state: GameState, op: Operative): boolean {
+  if (!op.statuses.has(SHOCKWAVE_TOKEN)) return false;
+  return state.operatives.some(
+    (o) =>
+      o.team === op.team &&
+      o.deployed &&
+      o.woundsCurrent > 0 &&
+      !o.statuses.has(SHOCKWAVE_TOKEN) &&
+      o.activationState !== "expended",
+  );
+}
+
 /** Injured：剩余伤口少于起始值的一半（[LR] p.2）。 */
 export function isInjured(op: Operative): boolean {
   return op.woundsCurrent < op.woundsMax / 2;
@@ -548,6 +567,9 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     if (op.order !== "engage" && !op.counteractAnyOrder) {
       return `${op.id} 不是 Engage order，不能 counteract（[LR] p.1）`;
     }
+    if (op.statuses.has(SHOCKWAVE_TOKEN)) {
+      return `${op.id} 带 Shockwave token，不能执行行动（[HG] p.2）`;
+    }
     return null;
   }
   if (action.kind === "skip_counteract") {
@@ -570,6 +592,9 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     }
     if (state.counteracting) return "反制中不能完成剩余移动";
     if (!op.deployed) return `${op.id} 尚未部署`;
+    if (shockwaveBlocks(state, op)) {
+      return `${op.id} 带 Shockwave token，须等所有不带 Shockwave token 的友方 expended 后才能行动（[HG] p.2）`;
+    }
     if (state.activeOperativeId !== op.id || !op.activationStarted) {
       return `${op.id} 不是当前激活中的干员`;
     }
@@ -600,6 +625,9 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     if (op.activationState !== "ready") return `${op.id} 已 expended`;
     if (state.activeOperativeId !== null) return `当前已有激活中的干员 ${state.activeOperativeId}`;
     if (op.activationStarted) return `${op.id} 本次激活已经开始，order 要先于任何动作选定`;
+    if (shockwaveBlocks(state, op)) {
+      return `${op.id} 带 Shockwave token，须等所有不带 Shockwave token 的友方 expended 后才能激活（[HG] p.2）`;
+    }
     return null;
   }
   if (action.kind === "end_activation") {
@@ -612,6 +640,9 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (!isOperativeAction(action.kind)) return `未知或当前不可用的动作 ${action.kind}`;
 
   if (!op.deployed) return `${op.id} 尚未部署`;
+  if (shockwaveBlocks(state, op)) {
+    return `${op.id} 带 Shockwave token，须等所有不带 Shockwave token 的友方 expended 后才能行动（[HG] p.2）`;
+  }
   const cost = actionCost(action, state, params);
   if (state.counteracting) {
     if (state.activeOperativeId !== op.id) return `${op.id} 不是当前反制中的干员`;

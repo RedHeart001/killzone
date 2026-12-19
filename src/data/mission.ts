@@ -1,4 +1,5 @@
 import type {
+  MissionReadyStepEffect,
   MissionRuntimeRules,
   MissionVpConditionKind,
   ObjectiveState,
@@ -516,6 +517,17 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
   const randomMassifBallistusEdge = (rules.setupRules ?? []).some(
     (rule) => rule.kind === "random_massif_ballistus_edge",
   );
+  const readyByTp = new Map<number, MissionReadyStepEffect>();
+  for (const rule of rules.turningPointRules ?? []) {
+    if (rule.kind === "ready_step_damage") {
+      const effect = readyByTp.get(rule.tp) ?? { tp: rule.tp };
+      readyByTp.set(rule.tp, { ...effect, heavyDamageDice: rule.dice });
+    } else if (rule.kind === "shockwave_token") {
+      const effect = readyByTp.get(rule.tp) ?? { tp: rule.tp };
+      readyByTp.set(rule.tp, { ...effect, shockwaveToken: true });
+    }
+  }
+  const readyStepEffects = [...readyByTp.values()].sort((a, b) => a.tp - b.tp);
   return {
     vpFromTp: rules.vpFromTp,
     vpRules: rules.vpRules.map((rule) => ({
@@ -526,6 +538,7 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
     ...(moveStatModifiers.length > 0 ? { moveStatModifiers } : {}),
     ...(dashStumble.length > 0 ? { dashStumble } : {}),
     ...(randomMassifBallistusEdge ? { randomMassifBallistusEdge: true } : {}),
+    ...(readyStepEffects.length > 0 ? { readyStepEffects } : {}),
   };
 }
 

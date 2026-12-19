@@ -265,6 +265,14 @@ export interface MissionDashStumbleModifier {
 
 export type KillzoneEdge = "top" | "bottom" | "left" | "right";
 
+export interface MissionReadyStepEffect {
+  tp: number;
+  /** TP Ready step 对「无 intervening Heavy」的 operative 造成 D3+1 伤害（分别掷骰）。 */
+  heavyDamageDice?: "D3+1";
+  /** TP Ready step 对「无 intervening Light or Heavy」的 operative 加 Shockwave token。 */
+  shockwaveToken?: boolean;
+}
+
 export interface MissionRuntimeRules {
   /** 从第几个 TP 的**结束**开始结算 VP（Hivestorm: 2 = "after the first"）。 */
   vpFromTp: number;
@@ -275,6 +283,8 @@ export interface MissionRuntimeRules {
   dashStumble?: MissionDashStumbleModifier[];
   /** Set up the Battle 时随机确定一条 Massif Ballistus killzone edge（Hivestorm Facing the Firing）。 */
   randomMassifBallistusEdge?: boolean;
+  /** 每 TP Ready step 的额外任务规则（Hivestorm TP3 Devastating Report）。 */
+  readyStepEffects?: MissionReadyStepEffect[];
 }
 
 /** 第 3 版的 CP 收支项（rules-notes §6）。 */

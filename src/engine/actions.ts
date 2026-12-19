@@ -38,8 +38,13 @@ import {
   openGuardWindowAfterAction,
   otherTeam,
   overlapsAt,
+  SHOCKWAVE_TOKEN,
 } from "./engine";
-import { neutralKillzoneEdges } from "./missionGeometry";
+import {
+  hasInterveningHeavyTerrainToEdge,
+  hasInterveningLightOrHeavyTerrainToEdge,
+  neutralKillzoneEdges,
+} from "./missionGeometry";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
 import {
@@ -1325,6 +1330,8 @@ export function endActivation(actorId: string, id = `endAct:${actorId}`): Action
       op.activationStarted = false;
       op.breachAtReducedCost = false; // 激活结束，减费 Breach 互斥只限本次激活
       op.teleportedThisActivation = false; // 激活结束，传送每激活限一次只限本次激活
+      // Shockwave token：带 token 的 operative expended 时移除（[HG] p.2 TP3；§36）
+      op.statuses.delete(SHOCKWAVE_TOKEN);
       next.pendingMove = null;
       expireStunOnActivationEnd(op); // Stun 持续到「下次激活结束」（[LR] p.3）
       expireAplPenaltiesOnActivationEnd(op); // 临时 APL 减少（如 Breach，[TW] p.4）
@@ -1652,6 +1659,50 @@ export function chooseInitiative(
       next.activeOperativeId = null;
       next.gambitPassed = emptyTeamRecord(next.teams, () => false);
       next.gambitsUsed = emptyTeamRecord(next.teams, () => []);
+
+      // TP3 任务规则 Ready step 效果（[HG] p.2 Devastating Report；§36）：
+      // 先按 operative id 升序逐个掷 D3+1 伤害（D3 = ceil(D6/2)，分别掷骰），移除失能者；
+      // 再给「无 intervening Light or Heavy」的存活 operative 加 Shockwave token。
+      const readyEffect =
+        next.mode === "mission"
+          ? next.missionRules?.readyStepEffects?.find((effect) => effect.tp === next.tp)
+          : undefined;
+      if (readyEffect) {
+        const edge = next.massifBallistusEdge;
+        if (edge === undefined) {
+          return {
+            aborted: true,
+            reason: "任务 Ready step 效果需要 Massif Ballistus killzone edge（Facing the Firing 未结算）",
+          };
+        }
+        if (readyEffect.heavyDamageDice === "D3+1") {
+          const targets = next.operatives
+            .filter(
+              (op) =>
+                op.deployed &&
+                op.woundsCurrent > 0 &&
+                !hasInterveningHeavyTerrainToEdge(op, edge, next.terrain, params),
+            )
+            .map((op) => op.id)
+            .sort();
+          for (const id of targets) {
+            const d6 = rollD6(next);
+            const damage = Math.ceil(d6 / 2) + 1;
+            applyDamage(next, id, damage);
+          }
+          removeIncapacitated(next);
+        }
+        if (readyEffect.shockwaveToken) {
+          const survivors = [...next.operatives]
+            .filter((op) => op.deployed && op.woundsCurrent > 0)
+            .sort((a, b) => a.id.localeCompare(b.id));
+          for (const op of survivors) {
+            if (!hasInterveningLightOrHeavyTerrainToEdge(op, edge, next.terrain, params)) {
+              op.statuses.add(SHOCKWAVE_TOKEN);
+            }
+          }
+        }
+      }
       return next;
     },
   };

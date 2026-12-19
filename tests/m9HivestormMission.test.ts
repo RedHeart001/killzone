@@ -320,6 +320,7 @@ describe("任务运行时规则接线（Stage 28）", () => {
       ],
       dashStumble: [{ tp: 4, onRoll: 1, maxMoveIn: 1 }],
       randomMassifBallistusEdge: true,
+      readyStepEffects: [{ tp: 3, heavyDamageDice: "D3+1", shockwaveToken: true }],
     });
     // 运行时只保留结算字段，不把整份官方元数据塞进状态
     expect(withRules.missionRules).not.toHaveProperty("vpRules.0.source");
@@ -328,6 +329,7 @@ describe("任务运行时规则接线（Stage 28）", () => {
       "dashStumble",
       "moveStatModifiers",
       "randomMassifBallistusEdge",
+      "readyStepEffects",
       "vpFromTp",
       "vpRules",
     ]);
@@ -551,6 +553,13 @@ describe("Hivestorm VP 结算：transmitting objective 两条条件（Stage 28�
     badMassifEdge.stateHash = hashJson(badMassifEdge.state);
     expect(() => importSnapshot(JSON.stringify(badMassifEdge), KT3_PARAMS.edition)).toThrow(
       /massifBallistusEdge/,
+    );
+
+    const badReadyEffect = JSON.parse(raw) as JsonEnvelope;
+    badReadyEffect.state.missionRules.readyStepEffects[0].heavyDamageDice = "D6";
+    badReadyEffect.stateHash = hashJson(badReadyEffect.state);
+    expect(() => importSnapshot(JSON.stringify(badReadyEffect), KT3_PARAMS.edition)).toThrow(
+      /readyStepEffects\[0\]\.heavyDamageDice/,
     );
   });
 });

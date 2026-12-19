@@ -1359,7 +1359,7 @@
 
 - **不是可玩的完整 Hivestorm 任务**：官方 2 页 PDF 不含任务地图 / objective marker 数量与坐标 / 部署区多边形，且引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book；因此无法生成完整 `MissionDefinition`，生产 `MISSION_REGISTRY` 仍为空，界面也还没有任务包选择/开局入口。
 - **`ObjectiveState.controller` / `transmitting` 无引擎写入路径**：`INITIATE TRANSMISSION` 尚不是可提交 Action，objective 控制判定（谁 control 一个 objective marker）与 `controlledTps` 累计也仍未实现（控制判定需核心规则书，不臆造）；目前 VP 结算只消费状态中已有的这两个字段（测试用受控场景/手动写入验证）。
-- **每 TP 规则部分未接引擎**：TP1 Move+1"、TP4 Move−2" 已在 Stage 29（§33）接入有效 Move，TP4 Dash 掷骰失误已在 Stage 30（§34）接入；SUPPORT+3"、TP3 Ready step D3+1 伤害与 Shockwave token、Facing the Firing 随机边仅作为官方结构化数据登记；其中 D3/D6 必须按既有 `rng.ts` 记入 `ReplayStep.rngDraws`（N2），SUPPORT 规则族当前引擎也没有。
+- **每 TP 规则部分未接引擎**：TP1 Move+1"、TP4 Move−2" 已在 Stage 29（§33）接入有效 Move，TP4 Dash 掷骰失误已在 Stage 30（§34）接入，Facing the Firing 随机边已在 Stage 31a（§35）接入，TP3 Ready step D3+1 伤害与 Shockwave token 已在 Stage 31b（§36）接入；TP1 的 SUPPORT+3" 仍作为官方结构化数据登记（引擎无 SUPPORT 规则族）。
 - **其它 15 份 Mission Packs 未转数据**；Approved Ops 2026（地图/地形布局）与 Mission Packs Update Log 只抽查了存在性/勘误，未作为引擎取值来源。
 - 终局仍按 `vp_comparison` 工程口径（`result.basis` 不变）；[HG] p.2 只给 VP 条件与 4 TP 终局，未给平局/全灭细则。
 
@@ -1388,7 +1388,7 @@
 
 ### 33.3 缺口与未做项（截至 Stage 29）
 
-- 仍未接引擎的 [HG] 每 TP 规则：TP1 的 SUPPORT 规则距离 +3"（引擎无 SUPPORT 规则族）、TP3 Ready step D3+1 伤害与 Shockwave token（需几何「intervening terrain 到 killzone edge」判定与状态/激活限制，且需 `rng.ts` 记数）；TP4 Dash 掷骰失误已在 Stage 30（§34）接入，Facing the Firing 随机中立边已在 Stage 31a（§35）接入。
+- 仍未接引擎的 [HG] 每 TP 规则只剩 TP1 的 SUPPORT 规则距离 +3"（引擎无 SUPPORT 规则族）；TP4 Dash 掷骰失误在 Stage 30（§34）、Facing the Firing 随机中立边在 Stage 31a（§35）、TP3 Ready step 伤害与 Shockwave token 在 Stage 31b（§36）均已接入。
 - `INITIATE TRANSMISSION` 动作与 objective 控制判定、任务地图/坐标、生产 `MISSION_REGISTRY` 仍未做（§32.5 不变；TP4 Dash 掷骰失误已在 Stage 30 §34 接入）。
 
 ## 34. M9 打磨切片：TP4 Aftershock 的 Dash 掷骰失误接入（Stage 30，已实现）
@@ -1457,6 +1457,42 @@
 
 ### 35.5 缺口与未做项（截至 Stage 31a）
 
-- TP3 Ready step 的 D3+1 伤害与 Shockwave token 尚未接引擎（几何工具已就绪，Stage 31b 实现）。
+- TP3 Ready step 的 D3+1 伤害与 Shockwave token 已在 Stage 31b（§36）接入；几何工具保持 Stage 31a 近似口径。
 - 中立边从 drop zone 多边形推断（按边中点/半条边共线），非标准部署区可能推导不出；当前 Hivestorm 合成夹具用 top/bottom 标准部署区。
 - `massifBallistusEdge` 目前只存储与供几何工具使用，UI 尚未显示；objective 控制/INITIATE TRANSMISSION/地图坐标仍缺（§32.5）。
+
+## 36. M9 打磨切片：TP3 Devastating Report 的 Ready step 伤害与 Shockwave token（Stage 31b，已实现）
+
+依据：[HG] p.2 Turning Point 3: Devastating Report「In the Ready step of the Strategy phase, inflict D3+1 damage on each operative that doesn't have intervening Heavy terrain within its control range between it and the Massif Ballistus killzone edge (roll separately for each). Then, each operative that doesn't have intervening Light or Heavy terrain within its control range between it and the Massif Ballistus killzone edge gains one Shockwave token. Friendly operatives with a Shockwave token cannot be activated or perform actions until each friendly operative without a Shockwave token is expended. Whenever an operative with a Shockwave token is expended, remove that token.」。本阶段把 [HG] p.2 已登记的结构化规则接入 `chooseInitiative` 的 Ready step 与激活闸门；**D3 口径**按官方核心规则（Wahapedia 转录核对）：掷 1D6 后结果除以 2 向上取整（`ceil(D6/2)`）。
+
+### 36.1 运行时规则与 Ready step 结算
+
+- **`MissionReadyStepEffect = { tp, heavyDamageDice?: "D3+1", shockwaveToken?: boolean }`**：`MissionRuntimeRules.readyStepEffects?`（可选；无该键兼容旧状态与旧快照）；`missionRulesToRuntime` 合并同一 TP 的 `ready_step_damage` 与 `shockwave_token` 为一条（Hivestorm: `[{tp:3, heavyDamageDice:"D3+1", shockwaveToken:true}]`）。快照校验其形状与取值。
+- **`chooseInitiative` 的 Ready step**：在既有重置 ready / AP 台账后，若当前 TP 命中 `readyStepEffects`：
+  1. 若配置 `heavyDamageDice:"D3+1"`：先取「已部署、存活、且与 Massif Ballistus edge 之间 control range 内无 intervening **Heavy** 地形」的 operative，按 **id 升序**逐个掷 1D6（`preRoll/resolve`，计入 `ReplayStep.rngDraws`），伤害 = `ceil(D6/2) + 1`，走 `applyDamage`，全部结算后 `removeIncapacitated`（失能者移出 `operatives`、记入 `casualties`）。
+  2. 若配置 `shockwaveToken`：对伤害结算后仍存活且「无 intervening **Light or Heavy** 地形」的已部署 operative（id 升序）在 `statuses` 加 `shockwave_token`。
+  - 若当前 TP 需要该效果但 `state.massifBallistusEdge` 缺失（例如未执行 Facing the Firing 的手工状态），动作返回 `aborted` 并明确报错，不静默跳过规则。
+  - 伤害观察者接口（战报玩家伤害输出）不记录此环境伤害；这是规则环境伤害，不在双方玩家伤害输出统计内（§15 口径）。
+- **几何判定**复用 Stage 31a（§35）的 `hasInterveningHeavyTerrainToEdge` / `hasInterveningLightOrHeavyTerrainToEdge`，沿用其工程近似声明，不声称官方三维 targeting lines 精确实现。
+
+### 36.2 Shockwave token 激活/行动限制
+
+- **`SHOCKWAVE_TOKEN = "shockwave_token"`**（`src/engine/engine.ts`）；**`shockwaveBlocks(state, op)`**：op 带 token 时，只要同队还存在「已部署、存活、不带 token 且 activationState !== 'expended'」的友方，就返回 true。
+- **`activationGate`** 在 `activate`、`finish_move`、所有 operative actions（`isOperativeAction` 之后）以及 `counteract` 分支检查 `shockwaveBlocks`，返回含 “Shockwave token” 的明确原因；AI 候选过滤复用 `legalActions`，自动不会选择被阻止的激活/动作。
+- **`endActivation`**：op 变 expended 时从 `statuses` 移除 `shockwave_token`（“Whenever an operative with a Shockwave token is expended, remove that token.”）。失能移除的 operative 自然不再带 token。
+- 规则语义口径：若一方没有任何「不带 token」的 operative（全带 token），则条件空真 ⇒ 带 token 的 operative 可正常激活/行动（原文 “until each friendly operative without a Shockwave token is expended”）。
+
+### 36.3 测试与验收对照（`tests/m9ReadyStepEffects.test.ts` 4 项；全量 42 文件 472 项）
+
+- TP3 `chooseInitiative`：布置 Heavy/Light/无地形场景，a1 被 Heavy 保护（HP 14、无 token）、a2/b2 无地形受伤且得 token、b1 被 Light 只挡 token 仍受伤；伤害按 id 升序对应 `d6At(seed,0..2)` 的 `ceil(D6/2)+1`；`rngDraws=3`、`state.rng.drawn=3`；`replayGame` 重放终局哈希一致且两次逐点哈希一致（N2）。
+- 失能：a2（2 伤）/b2（1 伤）在 Ready step 伤害后移出 operatives、记入 `casualties=["a2","b2"]`，不获 token；仍为 3 个受伤害目标掷骰。
+- 缺少 `massifBallistusEdge`：`choose_initiative` 返回 `aborted`，detail 含 “Massif Ballistus”，不改状态。
+- Shockwave token：a1（无 token）未 expended 时 a2（带 token）`setOrder` 被拒；a1 expended 后 a2 可激活；a2 `endActivation` 后 token 被移除；带 token active 且非 token 友方未 expended 时 `guard` 被拒，非 token 全部 expended 后 `guard` 合法。
+- 快照：畸形 `readyStepEffects[0].heavyDamageDice="D6"`（重算 stateHash）被结构校验拒绝；`statuses` 的 token 作为字符串 Set 经既有往返机制保留。
+- 全量：`pnpm typecheck`、`pnpm test`（42 文件 472 项，其中 Stage 31b 新增 4 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 36.4 缺口与未做项（截至 Stage 31b）
+
+- Ready step 效果只在 `chooseInitiative` 的 Ready step 时结算一次；没有 `chooseInitiative` 之后再次触发的路径；TP3 若 Ready step 直接导致某方全部失能，现有引擎不做特殊胜负结算（仍按 4 TP/`vp_comparison` 口径，后续可与官方终局条件一起处理）。
+- Shockwave token 状态只在 `operatives[i].statuses` 存储，UI 尚未有专门 token 图标/文字提示；`massifBallistusEdge` 同样未在界面显示。
+- TP1 的 SUPPORT 距离 +3"（引擎无 SUPPORT 规则族）、INITIATE TRANSMISSION 动作与 objective 控制判定（[W-CR] APL 口径已查到，见 §35.3）、真实任务地图/坐标、生产 `MISSION_REGISTRY` 仍未做（§32.5 其余缺口不变）。

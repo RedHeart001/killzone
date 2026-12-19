@@ -407,6 +407,20 @@ function validateMissionRuntimeRules(raw: unknown): void {
   if ("randomMassifBallistusEdge" in rules && rules.randomMassifBallistusEdge !== undefined) {
     booleanAt(rules.randomMassifBallistusEdge, `${path}.randomMassifBallistusEdge`);
   }
+  if ("readyStepEffects" in rules && rules.readyStepEffects !== undefined) {
+    const effects = arrayAt(rules.readyStepEffects, `${path}.readyStepEffects`);
+    effects.forEach((rawEffect, index) => {
+      const effectPath = `${path}.readyStepEffects[${index}]`;
+      const effect = recordAt(rawEffect, effectPath);
+      integerAt(effect.tp, `${effectPath}.tp`, 1);
+      if ("heavyDamageDice" in effect && effect.heavyDamageDice !== undefined) {
+        oneOfAt(effect.heavyDamageDice, ["D3+1"] as const, `${effectPath}.heavyDamageDice`);
+      }
+      if ("shockwaveToken" in effect && effect.shockwaveToken !== undefined) {
+        booleanAt(effect.shockwaveToken, `${effectPath}.shockwaveToken`);
+      }
+    });
+  }
 }
 
 function validateTerrain(raw: unknown, path: string): void {
