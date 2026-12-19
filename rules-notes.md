@@ -482,6 +482,7 @@
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
+| M4 AI 观测与效用评分口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；部署/策略/流程阶段走确定性兜底。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique`、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验信念分布，不读真实 order）；效用是期望值启发式近似（不是官方规则），行为树与 LLM 权重生成（M5）尚未实现 |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
 
@@ -582,3 +583,63 @@
 - 「战报输出 objective 控制时长与 CP 消耗曲线」：完整开放对战战报的 4 个 TP CP 曲线与 `auditCpLedger.byTp` 逐项一致、`cpTotals` 对账到 `state.cp`、12 枚干员 `alive && survivedTps === 4`；构造 objectives 验证 `controlledTps` 聚合与合计（含某方未出现的 controlTps 记 0）；失能场景验证 `casualties`、`alive=false` 与无 initial 的 `final_state` 退化口径；中途状态战报 `result = null`、未进行 TP 消耗为 0。
 - 「跨 edition 回放被拒并给出明确提示（N6）」：`replayGame` / `createReplaySession` / `parse` 对不匹配 edition（引擎参数、初始状态、日志三者任一）均抛 `ReplayError`/`Error` 且提示含「回放版本不符…拒绝重放（N6）」；缺动作载荷、步骤头被改、`seq` 断裂、种子/阶段/成本/随机数消耗不一致、动作参数损坏均被拒；改部署落点会被引擎闸门拒绝。
 - 快照与回放衔接：中途快照（TP2 火拼激活中）导出/导入后 `ReplayLog` 的动作载荷不丢，`createReplaySession` 从头重放到保存点与终局均与实战指纹一致。
+
+## 16. M4 切片：AI 观测、候选枚举与效用评分（Stage 12，已实现）
+
+依据：v4 §4.5「不完全信息：AI 不能读完整状态」「由引擎枚举合法动作，AI 只能从候选里挑」与表 6-1 M4 行「AI 对 AI 自动跑 50 局：无非法动作、无死循环、有限步内结束；单步决策 < 500ms（N3）；关闭行为树与 LLM 仍能完整打完（N1）」。本阶段只实现 AI 决策层（观测裁剪、候选枚举、效用评分、决策驱动），不含行为树与 LLM 意图层（M5），也不改引擎规则判定。
+
+### 16.1 观测边界（`src/ai/observation.ts`）
+
+- **`observe(state, perspective, legalActions, params)`** 返回 `Observation`，是 AI 评分层能看到的全部信息：
+  - `myOperatives: OperativeView[]`：己方干员完整视图（位置、伤口、武器、order、AP 台账、`actionsUsed`/`weaponsUsed`/`weaponUses`、临时状态与惩罚等）；
+  - `enemyOperatives: EnemyView[]`：只含公开信息（位置、基座、MOVE/SAVE/APL 基础属性、伤口、武器数据卡、`statuses`、`onGuard`、`activationState`、`deployed`、反制/反击标记），**刻意不含 `order`、`activationStarted`、`aplSpent`、`actionsUsed`、`weaponsUsed`、`weaponUses`、`repeatExceptions`、`aplPenalties`、`stunTurns` 等**；
+  - `enemyOrderBelief`：`{ engage, conceal }` 先验概率（普通敌方 0.5/0.5，`onGuard` 敌方 0.9/0.1），不读真实 order；M5 再接入历史更新；
+  - 公开规则/局面信息：阶段与子阶段字段、activeTeam/activeOperativeId、counteracting、guardWindow/guardInterruptUsed、pendingMove、objectives、vp、cp、cpLedger、casualties、dropZones、terrain、accessPoints、teleportPads、`params`、`legalActions`；
+  - 随机性只给 **`rngCommitment = hashJson({ rngSeed })`**（不可逆承诺，不能反推骰点）；`Observation` 不含 `rng.seed` / `rng.drawn` / 任何骰点。`assertObservationSafe(obs, state?)` 运行时断言：顶层不得出现 `seed`/`rng` 键、敌方视图不得出现上述隐藏键、JSON 不得包含种子原文、必须有规则参数与 `rngCommitment`。
+- **与 §4 的口径关系**：§4 已记录桌面上 order 实体标记并未被规则要求隐藏；但 v4 §4.5 与表 6-1 M5 验收明确要求「Observation 不含敌方 order」，本阶段 AI 侧按保守观测实现（不读敌方 order），并在 §12 缺口表记录。若后续按桌面公开信息放开，只需调整观测层并同步更新测试/文档，不影响引擎状态。
+- 设计纪律：`utility.ts` 等评分模块只接收 `Observation` 与公开 `RuleParams`，不接触 `GameState`，不调用 `commit` 预览，不 import `rng.ts`；候选动作虽经 `legalActions` 枚举，但评分不执行动作、不预掷骰。
+
+### 16.2 候选枚举（`src/ai/candidates.ts`）
+
+- **`enumerateCandidates(state, params)`** 按阶段把 `actions.ts` 正式工厂生成的候选尽量列全，之后统一交给 `engine.legalActions`（`activationGate` + `canExecute`）过滤；AI 只从过滤后的合法动作里选：
+  - `setup`：`start_deployment`；
+  - `deploy`：尚未选边（`dropZones` 为空）时 4 条 `BOARD_EDGES` 的 `choose_drop_zone`；选边后为当前部署方每名未部署干员枚举 `deploymentPositions`（部署区内、基座完全放入、不与已部署干员重叠的网格点）上的 `deploy`；
+  - `strategy`：`roll` → `roll_initiative`；`decide` → `choose_initiative`（自己与对手两个选项）；`gambits` → `pass_gambit`（无 ploy 数据，不枚举 `strategic_gambit`）；
+  - `firefight` 按局面分支：`guardWindow` → 每名 on guard 干员 × 目标 × 远程武器/攻防近战组合的 `on_guard_interrupt`（Shoot/Fight/Hatchway Fight）+ `skip_guard`；`pendingMove` → `finish_move` 落点（原地放弃或剩余移动采样）；`counteracting` → 当前反制干员的 1AP 动作 + `skip_counteract`；当前干员激活中 → 全部可行动作 + `end_activation`；轮到无 ready 干员的一方且对方有 ready → `counteract`（符合条件的 expended 干员）+ `skip_counteract`；否则为每个 ready 干员枚举 `setOrder(engage|conceal)`。
+  - 干员动作覆盖：`shoot`（每敌方 × 每远程武器，`weaponId` 显式指定）、`fight` / `hatchway_fight`（每敌方或开放 access point × 攻方近战武器 × 防方近战武器）、`reposition`/`dash`/`fall_back`/`charge`（围绕当前位置与最近数名敌人的环采样 + 粗网格；`charge` 额外采样敌方 control range 边缘；反制时按 `counteract.moveCapIn` 收紧上限）、`guard`、`operate_hatch`（hatchway）、`breach`（关闭的 breach point）、传送配对动作（`teleport: true`）。
+- **不枚举**：`unique`（无重建工厂）、`spend_cp` / `strategic_gambit`（无 ploy 数据且 `spend_cp` 当前只消耗随机数、无结算效果）、Torrent 的 `secondaryTargetIds` 组合（Blast 次要目标由引擎结算）、传送目标 pad 选择（引擎默认配对另一 pad）。候选枚举器不保证每个候选合法（如射程/视线/APL 仍由引擎闸门判定）；驱动层有极端兜底动作，但 AI 对局测试要求兜底触发数为 0。
+
+### 16.3 效用评分（`src/ai/utility.ts`）
+
+- **`scoreAction(obs, action, weights?)`** 返回 `ScoreBreakdown`（`total` 为加权和，另含 `damage/kill/stun/objective/position/exposure/apl/cp/guard/counteraction/waste` 分项）；**`rankActions`** 按 `total` 降序 → 动作类型优先级（`KIND_PRIORITY`）→ `action.id` 升序排序（全确定性）。权重 `DEFAULT_WEIGHTS` 是工程取值（不是规则值），可由 `options.weights` / `options.weightsByTp` 覆盖（M5 LLM 权重注入入口）；`mergeWeights` 只接受有限数值。
+- **射击期望（`expectedShootDamage` / `attackExpectation` / `defenceExpectation`）**：
+  - 攻击骰按单骰概率口径计入 Accurate（保留 min(x, Atk)；多次按 Accurate 2）、Lethal、Injured Hit 修正、Hot、Relentless/Ceaseless/Balanced（按失败骰概率比例近似重掷）、Rending（只转化掷出的 normal，不能转化 Accurate 骰）、Punishing、Severe；
+  - 防御骰按 `combat.ts` 口径：3 枚基础（`params.defenceDiceCount`）− Piercing −（存在期望 critical 时）Piercing Crits；cover 且非 Saturate/Brutal 时固定保留 1 枚 normal；成功概率 ≥ SAVE 为 normal、6 为 critical；
+  - 用期望骰数贪心分配（critical 防御骰先挡 critical 再挡 normal；非 Brutal 时若 `dmgCrit > 2×dmgNormal` 用两枚 normal 挡 critical，其余 normal 挡 normal），再加 `Devastating × 期望 criticals`；
+  - Hot 自伤期望：按引擎「动作结束后掷 1D6，结果 < 生效 Hit 时受 `掷点 × 2` 伤害」求期望；评分净伤害 `toTarget − 0.5 × toSelf`；
+  - Stun：带 Stun 武器按至少一枚 critical 的概率近似 `1 − (1 − p_crit)^n`，计入 `stun` 分项。
+- **近战期望（`expectedFightDamage`）**：用攻击骰期望（含 Defender `cannotRetaliate` 时不反击）与连续期望骰数模拟引擎 `resolveFight` 的确定性策略（直接击杀 → 否则挡掉对方下一手致命骰 → 否则用最高伤害骰 Strike；含 Devastating、Shock、Brutal 与 normal/critical 格挡规则），伤害上限为各自剩余伤口；`killChance = min(1, toTarget / 目标当前伤口)`。这是评分近似，不计算完整概率分布。
+- **非战斗分项**：
+  - `damage/kill/stun`：射击/近战/on guard 打断均按上述期望评分；
+  - `objective`：任务模式有 objectives 时按「是否在多边形内（1.0）或按到区域中心距离线性衰减」的几何推进差评分；**开放对战 objectives 为空，该项恒为 0**（不臆造任务计分，§12）；
+  - `position` / `exposure`：移动落点比较「己方远程可达/进入敌方 control range 的 readiness + cover 程度」与「被敌方远程武器命中的期望威胁（按目标当前伤口归一）」，前者进 `position`，威胁减少进 `exposure`（权重为正）；`setOrder` 按当前 readiness 与 Silent 武器区分 Engage/Conceal；`guard` 按敌方 ready 干员比例给分；
+  - `counteraction`：选择 `counteract` 给 `0.5 + bestImmediateDamage`（当前站位可立即造成的最佳伤害期望）；
+  - `apl`：动作静态 AP / 生效 APL（小权重，降低无意义浪费 AP 的倾向）；
+  - `cp`：`choose_initiative` 按公开规则参数（TP1 双方 +1CP；TP2+ 有 initiative +1、无 initiative +2）计分并乘 `cp_conserve` 权重，体现「让出先手换 +2CP 高于自己拿 +1CP」；`spend_cp` 扣静态 CP；
+  - `guard`/`counteraction`/`waste`：`waste` 对「移动后 objective 与站位均未改善」的动作施加小惩罚；`teleport` 因观测不重放传送计划给固定小机动收益；`operate_hatch`/`breach` 给固定小收益。
+- **近似与限制**：评分不调用 `rng`、不读取 `commit` 结果；敌方 `weaponUses` 不在观测中，威胁估算按武器可用处理；Torrent 次要目标、Stun 的近战收益、Lethal 的离散分布等未精确建模；`KIND_PRIORITY` 只在总分并列时打破平局。
+
+### 16.4 决策驱动与验收对照（`src/ai/driver.ts`、`tests/m4.test.ts`）
+
+- **`runAiGame(setup, options?)`**：从 `createOpenPlayGame(setup)` 起步，循环「`enumerateCandidates` → `legalActions` → 决策 → `commit`」直到 `game_end`：
+  - `setup`/流程动作直接走确定性兜底；`deploy` 阶段选边固定按 initiative 方在 `teams` 中的序号选 `top`/`bottom`，部署落点按确定性评分（与友军间距 × 0.7 + 与敌军间距 × 0.15 − 距部署区中心惩罚）排序；`turning_point` 把 `legalActions` 交给 `observe` + `rankActions`；
+  - 候选按序尝试 `commit`，全部失败时走 `fallbackAction` 并计入 `fallbacks`；单步失败/超步数上限（默认 5000）直接抛错，不静默卡死；
+  - 每步记录 `AiStepRecord`（`seq/tp/phase/subPhase/team/actionId/actionKind/source: "utility" | "fallback_policy" | "fallback"/decisionMs/totalScore/resultHash`），`ReplayLog` 每步 `commit` 写入带 `ActionSpec` 的 `ReplayStep`，可用 `replayGame` 整局重放；
+  - `options.behaviorTree` 为 M5 预留开关；M4 本来就没有行为树/LLM 层，关掉它仍走同一套效用评分 + 确定性兜底（N1）。
+- **M4 验收对照（`tests/m4.test.ts`）**：
+  - **50 局 AI 对 AI**：50 个种子全部到 `game_end`（`tp = 4`、`result != null`）、每局 `commits < 1500`、`fallbacks = 0`、每步带 `action` 载荷、所有决策 `maxDecisionMs < 500ms`（N3；本机实测最大决策数毫秒级，单局最多 217 步）；
+  - **N1**：`behaviorTree: false` 仍完赛，且出现合法射击与伤亡；**N2**：同 seed 两次运行的动作序列与终局 `stateHash` 相同，且 `replayGame` 逐步重放得到同一终局状态与哈希；
+  - **观测边界**：敌方视图不含 order/隐藏台账，`enemyOrderBelief` 只给先验，`Observation` 不含 seed/rng/骰点且 `rngCommitment` 不等于种子；改变 `rng.drawn` 不改变 `Observation`、候选与评分；`assertObservationSafe` 通过；
+  - **评分项**：合法射击评分高于 `end_activation`；敌方进入 control range 后 Shoot 被引擎禁用、Fight 合法且排序高于 `end_activation`；Hot 自伤期望与 Stun 计分符合预期；TP2 `choose_initiative` 让先手方（自己选对手拿 +2CP）评分高于自己拿先手（+1CP）；setup/deploy/策略流程有确定性兜底且 `source` 标记正确。
+- **开发探针（不入测试断言）**：200 局开放对战 `0 fallback / 0 error`，最大决策 < 5ms，单局最多 217 步，全部有伤亡（平均约 3.3 人/局），出现 `shoot`、`guard`、`on guard`、`counteract` 等动作。
+- **仍未实现**：行为树与 LLM 意图/权重生成（M5）、任务 objective 控制判定与 VP 计分（§12）、数据卡专属动作 `unique`、ploy 数据与 `spend_cp` 结算效果、Torrent 次要目标组合与传送目标 pad 决策（§12）。
