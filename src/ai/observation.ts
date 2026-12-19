@@ -230,7 +230,7 @@ function enemyView(op: Operative): EnemyView {
 
 /**
  * 信念初始化：不读敌方 order，只给先验与公开的 on guard 标记。
- * M4 不做历史学习；`updateOrderBelief` 的接口留给 M5。
+ * 历史更新见 `updateOrderBelief`（§27）；不传历史时观测仍只用这里的先验。
  */
 function initialBeliefs(enemies: EnemyView[]): Record<string, EnemyOrderBelief> {
   const out: Record<string, EnemyOrderBelief> = {};
@@ -242,6 +242,104 @@ function initialBeliefs(enemies: EnemyView[]): Record<string, EnemyOrderBelief> 
 }
 
 /**
+ * 一条**公开可见**的已发生动作（用于信念更新，§27）。
+ * 只含行动者、动作种类与 TP——不含骰点、order、隐藏台账。
+ */
+export interface OrderHistoryAction {
+  actorId: string;
+  kind: ActionKind;
+  tp: number;
+}
+
+/** 从引擎的 Action 列表构造历史条目（只取公开字段，§27）。 */
+export function historyFromActions(
+  actions: readonly { actorId: string; kind: ActionKind }[],
+  tp: number,
+): OrderHistoryAction[] {
+  return actions.map((a) => ({ actorId: a.actorId, kind: a.kind, tp }));
+}
+
+/** 公开动作历史（AI 可观察到的部分，v4 §4.5「updateOrderBelief(obs, history)」）。 */
+export interface OrderHistory {
+  actions: readonly OrderHistoryAction[];
+}
+
+/** 只有 Engage order 才能做的动作（[LR] p.1：Conceal 不能 Shoot / Charge；Guard 要求 Engage，[TW] p.7）。 */
+const ENGAGE_ONLY_KINDS: ReadonlySet<ActionKind> = new Set<ActionKind>(["shoot", "charge", "guard"]);
+
+/** 概率下限/上限：避免 0/1 把期望值乘成 0，也保持「仍是分布」。 */
+const BELIEF_FLOOR = 0.05;
+const BELIEF_CEIL = 0.95;
+
+function clampProbability(value: number): number {
+  const rounded = Math.round(value * 1000) / 1000;
+  return Math.min(BELIEF_CEIL, Math.max(BELIEF_FLOOR, rounded));
+}
+
+function beliefOf(engage: number): EnemyOrderBelief {
+  const e = clampProbability(engage);
+  return { engage: e, conceal: clampProbability(1 - e) };
+}
+
+/**
+ * 用公开动作历史更新敌方 order 信念（v4 §4.5 `updateOrderBelief`，§27）。
+ *
+ * 纯函数、确定性，只看公开信息（敌方已部署视图 + 公开动作历史）：
+ * - 基线取 `initialBeliefs`（普通 0.5/0.5，onGuard 0.9/0.1）；
+ * - 只看**当前 TP**（`obs.tp`）的敌方动作——order 每个 TP 重新分配（[LR] p.1），旧 TP 证据作废；
+ * - 敌方本 TP 做过 Shoot / Charge / Guard ⇒ 只能是 Engage（下限/上限夹在 0.95/0.05）；
+ * - 敌方本 TP 已行动（有动作）但没有 Engage 专属动作 ⇒ 略偏 Conceal（0.4/0.6）；
+ * - 本 TP 还没行动（或不在场）⇒ 保持基线；
+ * - 其他阵营/未知 id 的动作忽略。
+ *
+ * 这是**工程启发式**，不是官方规则（规则未定义概率）；它不读敌方真实 order。
+ */
+export function updateOrderBelief(
+  obs: Observation,
+  history: OrderHistory | undefined,
+): Record<string, EnemyOrderBelief> {
+  const base = initialBeliefs(obs.enemyOperatives);
+  if (!history || history.actions.length === 0) {
+    const out: Record<string, EnemyOrderBelief> = {};
+    for (const [id, belief] of Object.entries(base)) out[id] = { ...belief };
+    return out;
+  }
+  const byActor = new Map<string, ActionKind[]>();
+  const enemyIds = new Set(Object.keys(base));
+  for (const action of history.actions) {
+    if (action.tp !== obs.tp) continue;
+    if (!enemyIds.has(action.actorId)) continue;
+    const list = byActor.get(action.actorId) ?? [];
+    list.push(action.kind);
+    byActor.set(action.actorId, list);
+  }
+  const out: Record<string, EnemyOrderBelief> = {};
+  for (const [id, prior] of Object.entries(base)) {
+    const kinds = byActor.get(id);
+    if (!kinds || kinds.length === 0) {
+      out[id] = { ...prior };
+      continue;
+    }
+    if (kinds.some((k) => ENGAGE_ONLY_KINDS.has(k))) {
+      out[id] = beliefOf(0.95);
+      continue;
+    }
+    // 有动作但没有 Engage 专属动作：Conceal 允许全部其余动作，故略偏向 Conceal。
+    const concealed = beliefOf(0.4);
+    out[id] = concealed;
+  }
+  return out;
+}
+
+export interface ObserveOptions {
+  /**
+   * 公开动作历史：给定时用 `updateOrderBelief` 更新 `enemyOrderBelief`（§27）；
+   * 不传时与引入前完全一致（只用先验）。
+   */
+  history?: OrderHistory;
+}
+
+/**
  * 从完整状态构造 AI 观测（引擎侧入口，AI 评分函数拿不到 GameState）。
  * 公开规则参数 params 由调用方传入并随观测交给评分层。
  */
@@ -250,6 +348,7 @@ export function observe(
   perspective: TeamId,
   legalActions: Action[],
   params: RuleParams,
+  options: ObserveOptions = {},
 ): Observation {
   if (!state.teams.includes(perspective)) {
     throw new Error(`未知观测视角 ${perspective}（本局阵营：${state.teams.join(", ")}）`);
@@ -301,6 +400,9 @@ export function observe(
     legalActions: [...legalActions],
     rngCommitment: hashJson({ rngSeed: state.rng.seed }),
   };
+  if (options.history) {
+    obs.enemyOrderBelief = updateOrderBelief(obs, options.history);
+  }
   assertObservationSafe(obs, state);
   return obs;
 }

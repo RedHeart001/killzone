@@ -31,7 +31,7 @@ import { runBehaviorTree } from "./behaviorTree";
 import { deploymentPositions, enumerateCandidates } from "./candidates";
 import { requestTacticalIntent, type IntentRequestResult, type LlmFallbackReason } from "./intent";
 import type { LlmProvider } from "./llm";
-import { observe, perspectiveTeam } from "./observation";
+import { observe, perspectiveTeam, type OrderHistoryAction } from "./observation";
 import {
   DEFAULT_WEIGHTS,
   emptyScore,
@@ -148,6 +148,11 @@ interface GameRuntime {
   tpWeights: Record<number, Weights>;
   /** 已为该 TP 尝试过 LLM（含无提供商）的标记，防止重复调用。 */
   llmTpHandled: Set<number>;
+  /**
+   * 公开动作历史（§27）：每次成功提交后追加 `{ actorId, kind, tp }`，
+   * 供 `updateOrderBelief` 更新敌方 order 信念（只含公开字段，不含骰点/order）。
+   */
+  history: OrderHistoryAction[];
 }
 
 function deploymentScore(state: GameState, action: Action, params: RuleParams): number {
@@ -202,6 +207,7 @@ function decide(
   ctx: Context,
   options: AiGameOptions,
   tpWeights: Record<number, Weights>,
+  history: readonly OrderHistoryAction[],
 ): Decision {
   const candidates = enumerateCandidates(state, ctx.params);
   const legal = legalActions(candidates, state, ctx);
@@ -214,7 +220,9 @@ function decide(
     (state.phase === "turning_point" && state.subPhase === "strategy");
   if (isFlowPhase) {
     if (options.behaviorTree !== false) {
-      const obs = observe(state, perspectiveTeam(state), legal, ctx.params);
+      const obs = observe(state, perspectiveTeam(state), legal, ctx.params, {
+        history: { actions: history },
+      });
       const bt = runBehaviorTree(obs);
       if (bt.handled) return { ranked: bt.ranked, source: "behavior_tree" };
     }
@@ -249,7 +257,7 @@ function decide(
 
   // Turning Point（Firefight，以及关闭行为树时的 Strategy）：效用评分只读 Observation。
   const perspective = perspectiveTeam(state);
-  const obs = observe(state, perspective, legal, ctx.params);
+  const obs = observe(state, perspective, legal, ctx.params, { history: { actions: history } });
   const weights = weightsForTp(options, tpWeights, state.tp);
   const ranked = rankActions(obs, legal, weights);
   return { ranked, source: "utility" };
@@ -337,6 +345,7 @@ function createRuntime(setup: OpenPlaySetup, params: RuleParams): GameRuntime {
     llmLog: [],
     tpWeights: {},
     llmTpHandled: new Set<number>(),
+    history: [],
   };
 }
 
@@ -348,7 +357,7 @@ function takeStep(
 ): void {
   const state = runtime.state;
   const t0 = performance.now();
-  const decision = decide(state, ctx, options, runtime.tpWeights);
+  const decision = decide(state, ctx, options, runtime.tpWeights, runtime.history);
   const decisionMs = performance.now() - t0;
   runtime.decisions += 1;
   runtime.totalDecisionMs += decisionMs;
@@ -397,6 +406,11 @@ function takeStep(
   options.onStep?.(record, committed.state);
   runtime.state = committed.state;
   runtime.replay = appendStep(runtime.replay, committed.step);
+  runtime.history.push({
+    actorId: chosen!.action.actorId,
+    kind: chosen!.action.kind,
+    tp: record.tp,
+  });
   runtime.commits += 1;
 }
 
@@ -433,7 +447,9 @@ async function prepareLlmIntent(
     state,
     ctx,
   );
-  const obs = observe(state, perspective, legal, ctx.params);
+  const obs = observe(state, perspective, legal, ctx.params, {
+    history: { actions: runtime.history },
+  });
   const t0 = performance.now();
   let result: IntentRequestResult;
   try {

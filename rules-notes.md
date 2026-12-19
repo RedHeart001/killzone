@@ -482,7 +482,7 @@
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
-| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique`、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验信念分布，不读真实 order；`updateOrderBelief` 历史更新未接入）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
+| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
 | 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。Stage 17（§21）将 30×22″ 棋盘边界校验统一到引擎层 `src/engine/board.ts`（`pointOnBoard` / `circleFitsOnBoard`），移动/部署/传送与界面预览共用同一口径，旧回放冻结回归仍通过。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
@@ -594,7 +594,7 @@
 - **`observe(state, perspective, legalActions, params)`** 返回 `Observation`，是 AI 评分层能看到的全部信息：
   - `myOperatives: OperativeView[]`：己方干员完整视图（位置、伤口、武器、order、AP 台账、`actionsUsed`/`weaponsUsed`/`weaponUses`、临时状态与惩罚等）；
   - `enemyOperatives: EnemyView[]`：只含公开信息（位置、基座、MOVE/SAVE/APL 基础属性、伤口、武器数据卡、`statuses`、`onGuard`、`activationState`、`deployed`、反制/反击标记），**刻意不含 `order`、`activationStarted`、`aplSpent`、`actionsUsed`、`weaponsUsed`、`weaponUses`、`repeatExceptions`、`aplPenalties`、`stunTurns` 等**；
-  - `enemyOrderBelief`：`{ engage, conceal }` 先验概率（普通敌方 0.5/0.5，`onGuard` 敌方 0.9/0.1），不读真实 order；历史更新（`updateOrderBelief`）尚未接入，M5 仍用该先验；
+  - `enemyOrderBelief`：`{ engage, conceal }` 概率分布（普通敌方先验 0.5/0.5，`onGuard` 敌方 0.9/0.1），不读真实 order；Stage 23（§27）起可用公开动作历史经 `updateOrderBelief` 更新（`observe(..., { history })`），不传历史仍为纯先验；
   - 公开规则/局面信息：阶段与子阶段字段、activeTeam/activeOperativeId、counteracting、guardWindow/guardInterruptUsed、pendingMove、objectives、vp、cp、cpLedger、casualties、dropZones、terrain、accessPoints、teleportPads、`params`、`legalActions`；
   - 随机性只给 **`rngCommitment = hashJson({ rngSeed })`**（不可逆承诺，不能反推骰点）；`Observation` 不含 `rng.seed` / `rng.drawn` / 任何骰点。`assertObservationSafe(obs, state?)` 运行时断言：顶层不得出现 `seed`/`rng` 键、敌方视图不得出现上述隐藏键、JSON 不得包含种子原文、必须有规则参数与 `rngCommitment`。
 - **与 §4 的口径关系**：§4 已记录桌面上 order 实体标记并未被规则要求隐藏；但 v4 §4.5 与表 6-1 M5 验收明确要求「Observation 不含敌方 order」，本阶段 AI 侧按保守观测实现（不读敌方 order），并在 §12 缺口表记录。若后续按桌面公开信息放开，只需调整观测层并同步更新测试/文档，不影响引擎状态。
@@ -695,7 +695,7 @@
   - **Observation 验收**：`@ts-expect-error` 类型测试（EnemyView 无 `order/activationStarted/aplSpent`，Observation 无 `seed/rng/rngDraws/dice/rolls`）+ 运行时注入敌方 order、嵌套骰子、顶层 seed/rng、种子原文均被 `assertObservationSafe` 拒绝；
   - **行为树**：setup→选边→部署首选动作可 commit；未部署敌方位置变化不改变部署排序；策略 roll/decide/gambit 分支与 TP2 让先手换 +2CP；Firefight `handled: false`；关闭行为树仍完赛（N1）；慢 LLM 场景 `llmLog.elapsedMs` 记录等待而 `maxDecisionMs < 500ms`（N3）；
   - **权重与提供商**：同动作换 `cp_conserve` 权重总分从 0.5 变为 0/10，评分不改状态；输出格式错误重试一次可成功；备选链主模型报错/超时由备选接管、全失败回退；OpenAI 兼容与 Anthropic 协议地址/请求头/模型/错误分类测试。
-- **未做/边界**：未接入 `updateOrderBelief` 历史更新（`enemyOrderBelief` 仍为先验）；未做前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5，工程接入面已由 provider 工厂与错误分类提供）；未做真实外部 LLM 联网测试（测试用可注入 mock/fetch）；开放对战无 objectives 所以 objective 权重不改变评分，任务 objective/VP 仍缺官方数据（§12）；行为树、LLM 意图与权重均不引入官方规则。
+- **未做/边界**：未接入 `updateOrderBelief` 历史更新（`enemyOrderBelief` 仍为先验；Stage 23（§27）已接入）；未做前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5，工程接入面已由 provider 工厂与错误分类提供）；未做真实外部 LLM 联网测试（测试用可注入 mock/fetch）；开放对战无 objectives 所以 objective 权重不改变评分，任务 objective/VP 仍缺官方数据（§12）；行为树、LLM 意图与权重均不引入官方规则。
 
 ## 18. M6 切片：2D 棋盘界面与 Action 单入口实现口径（Stage 14，已实现）
 
@@ -866,7 +866,7 @@
 - 仍无第二支官方队伍数据（本地官方 PDF 仅 Legionaries）与任务包数据（[KA]/[TW] 无任务图/objective/VP）；下一支持续切片可补任务包数据模型/校验与合成任务包回归，或在获得官方 PDF 后按同一注册表接入真实队伍与任务包。
 - `.ros` 导入导出仍按 Legionaries 单 force 实现（§13.2/§13.4）；新增队伍需同步扩展 `.ros` 队伍识别与字段映射（或后续改为按 `TeamDefinition` 通用解析）。
 - 知识库采纳结果与编译期 `src/data/legionaries.ts` / `TEAM_REGISTRY` 仍未自动同步（§19.5 口径不变：采纳后按变更内容人工改数据并跑全量测试）。
-- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成，UI 回放/战报/快照接入已在 Stage 18/19（§22/§23）完成，任务包数据模型与合成任务包回归已在 Stage 20（§24）完成，`unique` 通用重建工厂已在 Stage 21（§25）完成。
+- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成，UI 回放/战报/快照接入已在 Stage 18/19（§22/§23）完成，任务包数据模型与合成任务包回归已在 Stage 20（§24）完成，`unique` 通用重建工厂已在 Stage 21（§25）完成，`.rosz` 只读导入已在 Stage 22（§26）完成，`updateOrderBelief` 历史接入已在 Stage 23（§27）完成。
 
 ## 21. M9 打磨切片：引擎层棋盘边界统一实现口径（Stage 17，已实现）
 
@@ -937,7 +937,7 @@
 - 伤害事件只由**回放重放**产生（`onDamage`）；实时对局中 `commit` 未自动记录流水，因此战报必须先有 `initial + log` 才能统计伤害，`GameState` 保持无战斗流水形状。
 - 无 `initial` 时 `operativeDamage` 只列当前仍在场干员（失能者已不在 `state.operatives`），与 `operatives` 的 `final_state` 口径一致。
 - 伤害统计不含被超杀（overkill）的名义伤害、护盾类减伤（规则中无）、`stun`/`aplPenalty` 等非伤害效果；`rawAmount` 仅随事件给出，未进战报字段。
-- §20.4 所列其余 M9 打磨项（`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz`、任务包数据模型）仍待后续 Stage。（UI 回放/战报/快照接入已在 Stage 19 完成，见 §23。）
+- §20.4 所列其余 M9 打磨项（`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz`、任务包数据模型）仍待后续 Stage。（UI 回放/战报/快照接入已在 Stage 19 完成，见 §23；`unique` 动作重建已在 Stage 21 完成，见 §25；`.rosz` 已在 Stage 22 完成，见 §26；`updateOrderBelief` 历史接入已在 Stage 23 完成，见 §27。）
 
 ## 23. M9 打磨切片：战报 / 回放查看 / 快照接入界面（Stage 19，已实现）
 
@@ -1052,7 +1052,49 @@
 - `unique` 费用只支持 AP；CP 费用能力、按数据卡区分「本激活限一次」例外（`repeatExceptions`）或反制限制差异目前由数据层/调用方负责，引擎不特判。
 - AI 候选枚举不产出 `unique`（无数据），效用评分也不为 `unique` 打分（评分表有占位项但无候选）。
 - 数据卡能力的持久化（能力定义随对局存盘）未做：快照只存 `abilityId`，重放需调用方提供同一注册表。
-- 其余 M9 打磨项（`updateOrderBelief` 历史接入、前端 LLM 设置页、任务计分）仍待后续 Stage。（`.rosz` ZIP 只读导入已在 Stage 22 完成，见 §26。）
+- 其余 M9 打磨项（`updateOrderBelief` 历史接入、前端 LLM 设置页、任务计分）仍待后续 Stage。（`.rosz` ZIP 只读导入已在 Stage 22 完成，见 §26；`updateOrderBelief` 历史接入已在 Stage 23 完成，见 §27。）
+
+## 27. M9 打磨切片：`updateOrderBelief` 历史信念更新接入（Stage 23，已实现）
+
+依据：v4 §4.5 的 `updateOrderBelief(obs, history): Record<string, OrderDist>` 接口与 §12/§16.1/§17.4 记录的「`enemyOrderBelief` 只用先验、历史更新未接入」。本阶段**不引入任何规则取值**：v4 只给了「对手上一轮在 objective 附近没开枪 → 更可能是 conceal」这一个示意，规则书（[LR] p.1 / §4）只给出「Conceal 不能 Shoot/Charge」「Guard 要求 Engage」，并没有概率模型；下面的更新规则是**工程启发式**，在 `rules-notes` 里显式标注，不宣称是官方规则，也不读敌方真实 order。
+
+### 27.1 公开历史与更新函数（`src/ai/observation.ts`）
+
+- **`OrderHistoryAction = { actorId, kind, tp }`** 与 **`OrderHistory = { actions: readonly OrderHistoryAction[] }`**：只含公开字段（行动者、动作种类、TP），不含 order、骰点、隐藏台账。`historyFromActions(actions, tp)` 辅助构造。
+- **`updateOrderBelief(obs, history)`**（纯函数、确定性）：
+  1. 基线取 `initialBeliefs`（普通敌方 `0.5/0.5`，`onGuard` 敌方 `0.9/0.1`）；
+  2. 只看 **当前 `obs.tp`** 的敌方在场干员动作（order 每个 TP 重新分配，[LR] p.1 ⇒ 旧 TP 证据作废）；
+  3. 敌方本 TP 做过 **Shoot / Charge / Guard**（Engage 专属：Conceal 不能 Shoot/Charge，[LR] p.1；Guard 要求 Engage，[TW] p.7）⇒ 记为 `{ engage: 0.95, conceal: 0.05 }`；
+  4. 敌方本 TP 有动作但不含 Engage 专属动作 ⇒ 略偏 Conceal `{ engage: 0.4, conceal: 0.6 }`；
+  5. 本 TP 未行动 / 不在场 ⇒ 保留基线；其他阵营与未知 id 的动作忽略；
+  6. 概率夹在 `[0.05, 0.95]`（保留为分布，避免期望值乘成 0/1），保留 3 位小数。
+- **`observe(state, perspective, legalActions, params, { history? })`**：传 `history` 时把 `enemyOrderBelief` 换成 `updateOrderBelief(obs, history)` 的结果；**不传时与引入前完全一致**（纯先验）。观测形状（顶层键集合）、防泄漏断言（`assertObservationSafe`）都不变。
+
+### 27.2 评分接入（`src/ai/utility.ts`）
+
+- **`threatAt`** 用 `enemyOrderBelief[enemy.id].engage` 缩放该敌方的远程威胁：Conceal order 不能 Shoot ⇒ 期望暴露按 `P(engage)` 折算。先验 0.5/0.5 时比引入前低一半（正是「敌方可能 Conceal」的保守估计）；`onGuard` 敌方 0.9 时更高。
+
+### 27.3 驱动接入（`src/ai/driver.ts`）
+
+- `GameRuntime` 增加 `history: OrderHistoryAction[]`：每次成功提交（`takeStep`）后追加 `{ actorId, kind, tp }`（来自公开的 `AiStepRecord.tp` 与所选动作，不含骰点/order）。
+- `decide`、行为树取观测与 `prepareLlmIntent` 的观测都把 `{ history: { actions: runtime.history } }` 传给 `observe`；历史只增不改 ⇒ 同种子同权重仍确定性（N2 不受影响）。
+
+### 27.4 测试与验收对照（`tests/m9Belief.test.ts`，8 项）
+
+- 不传历史仍为纯先验；空历史与先验相同；`updateOrderBelief` 返回防御性拷贝（改结果不影响观测）。
+- Shoot / Charge / Guard 线索 ⇒ `0.95/0.05`（多线索叠加仍夹上限）；`reposition / dash / fight / end_activation` ⇒ `0.4/0.6`。
+- 旧 TP 证据作废、友方与未知 id 忽略；`onGuard` 先验 `0.9/0.1` 在本 TP 无动作时保留、有 Engage 线索时同为 `0.95/0.05`。
+- `observe(..., { history })` 把更新值放进观测；顶层键集合与无历史时一致；`assertObservationSafe` 通过；观测 JSON 不含种子原文、敌方视图不含 `order`。
+- 信念影响评分：`threatAt` 对 Engage 线索升高、Conceal 线索降低，且差值按 `P(engage)` 线性（`(engage−neutral)/(neutral−conceal) = 0.45/0.1`）。
+- AI 对局：`runAiGame` 同种子两次动作序列与终局哈希一致、`replayGame` 重放一致（N2 不受历史接入影响）。
+- 全量：`pnpm typecheck`、`pnpm test`（33 文件 412 项，其中 Stage 23 新增 8 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 27.5 缺口与未做项（截至 Stage 23）
+
+- 信念更新是**工程启发式**，不是官方规则；规则书没有概率模型，权重（0.95 / 0.4 与夹取区间）是调参数，未经对局校准。
+- 只使用「Engage 专属动作」这一类公开线索；未使用「敌方本 TP 结束激活却没开枪」「与 objective 的相对位置」「曾进入掩体」等更细线索（v4 示意里提到 objective 附近未开枪，暂无任务数据可用）。
+- `updateOrderBelief` 不改变候选枚举与合法动作（引擎闸门不看信念）；也不写入 `ReplayLog`/`GameState`（纯派生数据，重放不需要）。
+- 前端 LLM 设置页、密钥加密存储与连通性测试 UI（v4 §5）与任务计分仍待后续 Stage。
 
 ## 26. M9 打磨切片：`.rosz`（ZIP）只读导入（Stage 22，已实现）
 

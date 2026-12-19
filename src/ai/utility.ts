@@ -591,7 +591,11 @@ export function expectedFightDamage(
   );
 }
 
-/** 敌方对某站位/干员的期望伤害暴露（按目标当前伤口归一，0..约 1）。 */
+/**
+ * 敌方对某站位/干员的期望伤害暴露（按目标当前伤口归一，0..约 1）。
+ * 用 `enemyOrderBelief` 的 P(engage) 缩放：Conceal order 不能 Shoot（[LR] p.1），
+ * 只能按概率计威胁（信念由 `updateOrderBelief` 用公开历史更新，§27）。
+ */
 export function threatAt(obs: Observation, target: CombatantView, position: Point): number {
   const at: CombatantView = { ...target, position };
   let threat = 0;
@@ -605,7 +609,8 @@ export function threatAt(obs: Observation, target: CombatantView, position: Poin
       const exp = expectedShootDamage(obs, enemy, at, weapon);
       best = Math.max(best, exp.toTarget);
     }
-    threat += best / Math.max(1, target.woundsCurrent);
+    const engageChance = obs.enemyOrderBelief[enemy.id]?.engage ?? 0.5;
+    threat += (best * engageChance) / Math.max(1, target.woundsCurrent);
   }
   return threat;
 }
