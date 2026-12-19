@@ -27,6 +27,7 @@ import {
 } from "./actions";
 import { BOARD_EDGES, type BoardEdge } from "./dropZone";
 import type { RuleParams } from "./params";
+import { getUniqueAbility, uniqueAction, type UniqueAbilityRegistry } from "./unique";
 import type { Action, ActionKind, ActionSpec, Point, SpendCpReason } from "./types";
 
 /** 回放/动作参数相关错误（replay 层抛出，与 SnapshotError 区分）。 */
@@ -46,7 +47,8 @@ export class ReplayError extends Error {
  * - 重建（actionFromSpec）调用 actions.ts 里同一套动作工厂，保证重放与实战走同一入口；
  * - 跨版本（N6）在 replay/snapshot 层检查，不在本文件。
  *
- * `unique`（数据卡专属动作，无工厂）不在 ActionSpec 的覆盖范围内。
+ * `unique`（数据卡专属动作）自 Stage 21（§25）起纳入覆盖：spec 携带 `abilityId`
+ * 与可选目标参数，重建时由 `uniqueAction` + 传入的能力注册表还原；不传注册表则明确拒绝。
  */
 
 const SPEC_KINDS = [
@@ -75,6 +77,7 @@ const SPEC_KINDS = [
   "pass_gambit",
   "start_deployment",
   "roll_initiative",
+  "unique",
 ] as const;
 
 type SpecKind = (typeof SPEC_KINDS)[number];
@@ -341,6 +344,19 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       spec = { ...spec, ployId: c.nonEmptyString(raw.ployId, "action.ployId") };
       break;
     }
+    case "unique": {
+      const abilityId = c.nonEmptyString(raw.abilityId, "action.abilityId");
+      const targetId = c.optionalNonEmptyString(raw.targetId, "action.targetId");
+      const hasTo = raw.to !== undefined;
+      const to = hasTo ? c.point(raw.to, "action.to") : undefined;
+      spec = {
+        ...spec,
+        abilityId,
+        ...(targetId !== undefined ? { targetId } : {}),
+        ...(to !== undefined ? { to } : {}),
+      };
+      break;
+    }
     case "guard":
     case "end_activation":
     case "counteract":
@@ -357,11 +373,23 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
   return { ok: true, spec: spec as unknown as ActionSpec };
 }
 
+export interface ActionFromSpecOptions {
+  /**
+   * 数据卡专属动作（`unique`）的能力注册表（§25）。
+   * 不传时按生产空注册表处理 ⇒ 含 `unique` 的日志会被明确拒绝（不静默跳过）。
+   */
+  uniqueAbilities?: UniqueAbilityRegistry;
+}
+
 /**
  * 从 ActionSpec 重建可提交动作（调用同一套动作工厂）。
  * 调用前应已通过 checkActionSpec；未通过则抛 ReplayError。
  */
-export function actionFromSpec(raw: unknown, params: RuleParams): Action {
+export function actionFromSpec(
+  raw: unknown,
+  params: RuleParams,
+  options: ActionFromSpecOptions = {},
+): Action {
   const checked = checkActionSpec(raw);
   if (!checked.ok) throw new ReplayError(`动作参数非法：${checked.error}`);
   const spec = checked.spec;
@@ -453,6 +481,37 @@ export function actionFromSpec(raw: unknown, params: RuleParams): Action {
       return startDeployment(spec.id);
     case "roll_initiative":
       return rollInitiative(spec.id);
+    case "unique": {
+      const registry = options.uniqueAbilities;
+      if (!registry) {
+        throw new ReplayError(
+          `数据卡专属动作 ${spec.abilityId} 需要能力注册表才能重建；` +
+            `当前未提供（生产注册表为空，本地官方 PDF 无数据卡专属动作数值，§12/§25）`,
+        );
+      }
+      const definition = getUniqueAbility(spec.abilityId, registry);
+      if (!definition) {
+        throw new ReplayError(
+          `未注册的数据卡能力 ${spec.abilityId}（注册表内：${Object.keys(registry).join(", ") || "空"}）`,
+        );
+      }
+      if (definition.target === "operative" && spec.targetId === undefined) {
+        throw new ReplayError(`数据卡能力 ${spec.abilityId} 需要目标干员（targetId 缺失）`);
+      }
+      if (definition.target === "point" && spec.to === undefined) {
+        throw new ReplayError(`数据卡能力 ${spec.abilityId} 需要落点（to 缺失）`);
+      }
+      return uniqueAction(
+        spec.actorId,
+        spec.abilityId,
+        {
+          ...(spec.targetId !== undefined ? { targetId: spec.targetId } : {}),
+          ...(spec.to !== undefined ? { to: spec.to } : {}),
+        },
+        registry,
+        spec.id,
+      );
+    }
   }
 }
 

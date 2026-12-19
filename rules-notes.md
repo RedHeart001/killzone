@@ -465,7 +465,7 @@
 | 官方胜利条件、平局与全灭规则 | 本地可核实免费 PDF（[LR] p.1–3、[UL]、[LG]、[TW]）只写「一局 4 个 TP（除非任务包另有说明）」与「胜负由任务包决定」，**没有通用终局胜负/平局/全灭规则，也没有无任务模式的官方胜负条款**。Stage 10 的 `BattleResult` / `computeBattleResult` 只是显式标注 `basis: "vp_comparison"` 的工程表示（高 VP 胜、相等平局；开放对战 0–0 平局），不宣称是官方规则；任务包胜利条件接入时替换此口径（§14） |
 | 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13、§14） |
 | 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14）。Stage 20（§24）起任务模式可由 `MissionDefinition` 开局（部署区/objective/terrain 来自任务数据），计分钩子仍为空 |
-| 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）。仍缺：`unique`（数据卡专属动作）无重建工厂；快照导入只校验载荷形状与步骤头，未在导入时重放全量动作 |
+| 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）；Stage 21（§25）补齐 `unique`（数据卡专属动作）的通用重建工厂与 `ReplayOptions.uniqueAbilities`（生产能力注册表为空）。仍缺：快照导入只校验载荷形状与步骤头，未在导入时重放全量动作；`unique` 能力定义不随对局存盘 |
 | 战报统计边界 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。Stage 18（§22）补齐**双方伤害输出**（经可选 `DamageObserver` 在重放期间统计实际扣伤，区分对敌输出/承伤、友军误伤与 Hot 自伤；`GameState` 仍不存战斗流水，无回放时 `damageSource = "unavailable"`）并修复中途 `initial` 的 `survivedTps`（以 `completedTps(initial)` 为基数）；Stage 19（§23）把战报刷新、只读逐步回放查看与快照导入导出接入界面（右侧栏复盘面板）。仍缺：实时 `commit` 不落伤害流水；overkill 名义伤害与非伤害效果未统计 |
 | Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
@@ -556,7 +556,7 @@
 
 ### 15.1 可序列化动作参数（`types.ts`、`actions.ts`、`src/engine/actionSpec.ts`）
 
-- **`ActionSpec`**：`Action` 的可序列化参数对象，`Action.spec` 由 `actions.ts` 的每个动作工厂填写（`reposition/dash/fall_back/charge` 带 `to` 与可选 `teleport` / `hatch`；`finish_move/deploy` 带 `to`；`shoot` 带 `targetId` 与可选 `weaponId` / `secondaryTargetIds`；`fight/hatchway_fight` 带目标与可选武器；`operate_hatch/breach` 带 `accessPointId`；`on_guard_interrupt` 带 `variant` 与对应可选字段；`spend_cp` 带 `cpCost / diceCount / reason`；`activate` 带 `order`；`choose_drop_zone` 带 `edge`；`choose_initiative` 带 `chosenTeam`；`strategic_gambit` 带 `ployId`；其余流程/Zero-arg 动作只需 `id/kind/actorId`）。`"unique"`（数据卡专属动作，无工厂）不在 `ActionSpec` 覆盖范围内。`SpendCpReason = Exclude<CpReason, "start" | "strategy_phase_gain">` 收紧 `spend_cp` 的 reason 取值。
+- **`ActionSpec`**：`Action` 的可序列化参数对象，`Action.spec` 由 `actions.ts` 的每个动作工厂填写（`reposition/dash/fall_back/charge` 带 `to` 与可选 `teleport` / `hatch`；`finish_move/deploy` 带 `to`；`shoot` 带 `targetId` 与可选 `weaponId` / `secondaryTargetIds`；`fight/hatchway_fight` 带目标与可选武器；`operate_hatch/breach` 带 `accessPointId`；`on_guard_interrupt` 带 `variant` 与对应可选字段；`spend_cp` 带 `cpCost / diceCount / reason`；`activate` 带 `order`；`choose_drop_zone` 带 `edge`；`choose_initiative` 带 `chosenTeam`；`strategic_gambit` 带 `ployId`；其余流程/Zero-arg 动作只需 `id/kind/actorId`）。`"unique"`（数据卡专属动作）自 Stage 21（§25）起纳入覆盖：spec 带 `abilityId` 与可选 `targetId`/`to`，重建需传入能力注册表。`SpendCpReason = Exclude<CpReason, "start" | "strategy_phase_gain">` 收紧 `spend_cp` 的 reason 取值。
 - **`ReplayStep.action?: ActionSpec`**：`commit` 把 `action.spec` 深拷贝写入步骤（`engine.ts`）；可选字段是为了兼容手工构造的测试步骤，但 `snapshot.ts` 的导出/导入与 `replayGame` 都要求真实对局/快照里的每一步都带 `action`（缺失即拒，N6 提示旧日志无法重放）。
 - **`checkActionSpec(raw)`**：运行时形状校验（字段路径报错），返回 `{ok, spec}` 或 `{ok:false, error}`；**`specMatchesStepMeta(spec, step)`** 核对 `id/kind/actorId` 与步骤头一致；**`actionFromSpec(spec, params)`** 调用同一套动作工厂重建 `Action`，保证重放与实战走同一入口；相关错误统一为 `ReplayError`。
 
@@ -565,7 +565,7 @@
 - **`replayGame(initial, log, params = KT3_PARAMS, { upTo?, onStep? })`**：从给定初始状态逐步重跑。拒绝条件（抛 `ReplayError`，不返回部分结果）：日志 edition 与 `params.edition` / `initial.edition` 不一致（N6 明确提示）、`log.seed !== initial.rng.seed`、`upTo` 越界、步骤 `seq` 不等于下标、步骤缺 `action`、`action` 与步骤头不符、重建的动作被引擎闸门拒绝、重放结果的 `phase` / `actionKind` / `actorId` / `actionId` / `cost`（AP 与 CP）/ `rngDraws` 与录制值任一不符、结束时累计 `rngDraws !== state.rng.drawn`。返回 `{ state, hashes, steps }`（每步重放后的 `stateHash` 与前后指纹）。
 - **`createReplaySession(initial, log, params)`**（可单步）：`advance()` 每次只重放并校验一步（到末尾返回 `null`），`runTo(n)` 前进到第 n 步（不能倒退、越界抛 `ReplayError`），暴露 `index / state / hashes / done`。
 - **`parse` / `serialize`** 不变（N6 跨版本仍抛普通 `Error` 拒绝重放）。**`snapshot.ts`** 的 `validateReplay` 会校验 `step.action` 形状并与步骤头比对；导出/导入还要求每步带 `action`（`checkReplayMetadata`）。
-- **不做的**：导入快照时不重跑全量动作（只校验载荷形状、步骤头、种子与累计 `rngDraws`，并由调用方用 `replayGame` 按需重放）；`unique` 动作无重建工厂。
+- **不做的**：导入快照时不重跑全量动作（只校验载荷形状、步骤头、种子与累计 `rngDraws`，并由调用方用 `replayGame` 按需重放）。`unique` 动作的重建工厂与 `ReplayOptions.uniqueAbilities` 已在 Stage 21（§25）补齐。
 
 ### 15.3 战报（`src/engine/report.ts`）
 
@@ -754,7 +754,7 @@
 ### 18.8 缺口与未做项（截至 Stage 14）
 
 - 任务包/objective/VP/部署区/任务图数据在本地 [KA]/[TW] 中缺失：仅支持 `mode: "open_play"` 无任务开放对战；终局按 `vp_comparison` 工程口径（开放对战恒 0–0 平局）；界面无任务选择或 VP 计分输入。
-- 无 ploy 数据：Strategy gambits 只能 Pass；数据卡专属动作 `unique` 无重建工厂；`spend_cp`/战略诡计效果与任务数据相关能力保持 §12/§15/§16 的缺口。
+- 无 ploy 数据：Strategy gambits 只能 Pass；`spend_cp`/战略诡计效果与任务数据相关能力保持 §12/§15/§16 的缺口。数据卡专属动作 `unique` 的通用重建工厂已在 Stage 21（§25）补齐（生产能力注册表为空）。
 - LLM：可插拔 provider、备选链、意图解析与行为树在库层已由 §17 完成；M6 界面只提供本地开放对战操作，未做 LLM 设置页（提供商/地址/密钥/模型配置）、密钥加密存储、连通性测试 UI 或界面内 AI 接管/自动推演控制（v4 §5 的界面配置项待后续阶段）；不写死任何密钥，测试不联网。
 - 3D 棋盘是 v4 可选项，本阶段未做；仅 Canvas 2D 主形态。
 - 界面回放/战报导出、快照导入导出尚未接到 UI（引擎/重放/战报/快照能力已分别在 Stage 10/11 完成），整局回放仅保存在内存 store。——**已于 Stage 19（§23）接入**：右侧栏新增复盘面板（战报刷新、只读逐步回放查看、快照导出文本/粘贴导入），`UiGameSession.initial` 记录初始状态供重放统计；覆盖范围与未做项见 §23.5。
@@ -866,7 +866,7 @@
 - 仍无第二支官方队伍数据（本地官方 PDF 仅 Legionaries）与任务包数据（[KA]/[TW] 无任务图/objective/VP）；下一支持续切片可补任务包数据模型/校验与合成任务包回归，或在获得官方 PDF 后按同一注册表接入真实队伍与任务包。
 - `.ros` 导入导出仍按 Legionaries 单 force 实现（§13.2/§13.4）；新增队伍需同步扩展 `.ros` 队伍识别与字段映射（或后续改为按 `TeamDefinition` 通用解析）。
 - 知识库采纳结果与编译期 `src/data/legionaries.ts` / `TEAM_REGISTRY` 仍未自动同步（§19.5 口径不变：采纳后按变更内容人工改数据并跑全量测试）。
-- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成，UI 回放/战报/快照接入已在 Stage 19（§23）完成，任务包数据模型与合成任务包回归已在 Stage 20（§24）完成。
+- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成，UI 回放/战报/快照接入已在 Stage 18/19（§22/§23）完成，任务包数据模型与合成任务包回归已在 Stage 20（§24）完成，`unique` 通用重建工厂已在 Stage 21（§25）完成。
 
 ## 21. M9 打磨切片：引擎层棋盘边界统一实现口径（Stage 17，已实现）
 
@@ -979,7 +979,7 @@
 
 - 界面回放是「只读跳到第 N 步看摘要」，不把历史状态渲染回棋盘/不提供播放器式的对象动画；也不支持从该历史帧分叉重写对局（分支对局）。
 - 快照导出/导入只走界面内的文本框（无浏览器文件下载/上传对话框，也不自动写盘）；导入后是否带回放 `initial` 取决于能否用同种子重建开放对战初始状态（非默认军表/任务模式对局会退化终局口径）。
-- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、`unique` 动作无重建工厂、前端 LLM 设置页未做、`.rosz` 未支持）——与 §18.8/§12 一致。（任务包数据模型已在 Stage 20 完成，见 §24；界面仍未接任务选择。）
+- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、前端 LLM 设置页未做、`.rosz` 未支持）——与 §18.8/§12 一致。（任务包数据模型已在 Stage 20 完成，见 §24；`unique` 重建工厂已在 Stage 21 完成，见 §25；界面仍未接任务选择。）
 
 ## 24. M9 打磨切片：任务包数据模型与合成任务包回归（Stage 20，已实现）
 
@@ -1012,4 +1012,44 @@
 - 生产任务数据仍为空：本地 [KA]/[TW] 只有地形页，任务图 / objective 坐标 / VP 计分 / 任务胜利条件仍需完整任务包 PDF；拿到后按同一 `MissionDefinition` 注册即可（不改引擎）。
 - 任务计分未实现：`settleTurningPointVp` 仍为空钩子（不按 objective 控制自动加 VP，也不判定 objective 控制归属）；`ObjectiveState.controller` 与 `controlledTps` 无引擎写入路径。
 - 任务模式的部署区只按 `alpha`/`beta` 槽位给定（不支持按阵营位互换/镜像选择），且不做任务专属部署规则（如分批顺序差异）。
-- 界面仍只开无任务开放对战（无任务选择 UI）；`.ros` 导入导出、LLM 设置页、`unique` 重建工厂等缺口与 §12/§18.8/§23.5 一致。
+- 界面仍只开无任务开放对战（无任务选择 UI）；`.ros` 导入导出、LLM 设置页等缺口与 §12/§18.8/§23.5 一致。（`unique` 重建工厂已在 Stage 21 完成，见 §25。）
+
+## 25. M9 打磨切片：数据卡专属动作 `unique` 的通用重建工厂（Stage 21，已实现）
+
+依据：§12「快照与重放边界」与 §15.1「`unique`（数据卡专属动作，无工厂）不在 ActionSpec 覆盖范围内」记录的最后一个引擎层回放缺口。本地官方 PDF 只印了数据卡专属能力的**名称与简介**（[LG] p.1–3），没有任何数值/效果规则，因此本阶段**不实现任何真实数据卡能力**：只提供可序列化动作形状与重建机制，生产注册表为空，用**测试专用合成能力**验证整条链路。
+
+### 25.1 能力定义与注册表（`src/engine/unique.ts`）
+
+- **`UniqueAbilityDefinition`**：`{ id, name, apCost, target: "none" | "operative" | "point", canExecute?(state, ctx, args), apply(next, ctx, args), source }`。`source` 强制给出页码（合成数据写 `synthetic`）；`apply` 收到的是引擎已克隆的新状态，返回 `{ aborted: true, reason }` 时引擎丢弃新状态、不扣 AP（与其它动作同一口径）。
+- **`validateUniqueAbilityDefinition` / `buildUniqueAbilityRegistry` / `getUniqueAbility`**：与队伍/任务注册表同形（冻结、拒绝重复 id 与非法定义、只查自有属性）。
+- **`UNIQUE_ABILITY_REGISTRY` 为空**（没有官方数据就不提供任何能力）。
+- **`uniqueAction(actorId, abilityId, args, registry, id?)`**：构造 `kind: "unique"` 的 `Action` 与可序列化 `spec`（`abilityId` + 可选 `targetId`/`to`）；未注册能力、缺目标干员、缺落点（或落点非有限数）直接抛错。局面合法性仍由引擎闸门（APL、每次激活一次、是否在激活中、counteract 的 1AP 限制）+ 定义自带的 `canExecute` 判定。
+- **费用只支持 AP**：CP 费用的数据卡能力需要新的 `CpReason` 取值（牵动 `CP_REASONS` 与 CP 台账审计），等有真实数据再一并加入，不先编理由。
+
+### 25.2 动作参数与重建（`types.ts`、`actionSpec.ts`、`replay.ts`）
+
+- `ActionSpec` 增加 `unique` 变体：`{ id, kind: "unique", actorId, abilityId, targetId?, to? }`；`checkActionSpec` 校验 `abilityId` 必填非空、`targetId` 非空（若给）、`to` 为有限坐标（若给）。
+- **`actionFromSpec(raw, params, { uniqueAbilities? })`**：`unique` 分支需传入能力注册表——**不传则抛 `ReplayError`**（说明生产注册表为空、无官方数据），传空注册表则报「未注册的数据卡能力」，定义要求目标而 spec 缺目标也明确抛错；绝不静默跳过。
+- **`ReplayOptions.uniqueAbilities`** 由 `replayGame` 与 `createReplaySession` 透传到 `actionFromSpec`；不传时行为与引入前完全一致（旧日志无 `unique` 步骤 ⇒ 不受影响，冻结旧回放回归不变）。`createReplaySession` 现在也接受 `ReplayOptions`（此前只有三个参数）。
+- `GameState` 形状不变、`snapshot` schema 不变：含 `unique` 步骤的会话可正常导出/导入（`step.action` 按 `ActionSpec` 校验与步骤头比对）。
+
+### 25.3 测试与验收对照（`tests/m9Unique.test.ts`，9 项）
+
+- 注册表：生产 `UNIQUE_ABILITY_REGISTRY` 为空、原型键返回 null、冻结；三条合成能力定义自洽可注册查询。
+- 校验：空 id/缺 name/缺 source/`apCost` 非整数或负/`target` 非法/缺 `apply`/`canExecute` 非函数、注册表重复 id 与非法定义均给出对应错误。
+- 工厂：未注册能力、缺少目标干员、缺少落点（含 NaN 落点）均抛错；构造的 `Action`/`spec` 形状正确且 `spec` 为独立拷贝；`actionFromSpec` 用同一注册表重建等价动作。
+- 无目标能力：`commit` 扣 1AP、写入 `actionsUsed`、状态生效、不消耗随机数（`rngDraws = 0`）；同一动作第二次被闸门拒绝且状态哈希不变；`replayGame`（带注册表）与 `createReplaySession` 重放得到同一终局哈希。
+- 需目标能力：0AP 可提交，`canExecute` 敌友限制与目标不存在时的拒绝（不抛错）；重放一致。
+- 需落点能力：spec 经 JSON 往返保留坐标；**不传注册表**重放抛 `ReplayError`（提示「需要能力注册表才能重建」）、传空注册表提示「未注册的数据卡能力」、spec 缺落点提示「需要落点」。
+- `checkActionSpec`：缺 `abilityId`、空白 `targetId`、不完整 `to` 均拒绝；合法 spec 规范化输出。
+- 快照：含 `unique` 步骤的会话导出/导入后状态哈希一致、`step.action` 保留 `abilityId`/`targetId`，导入后带注册表重放到同一状态。
+- 候选枚举：生产空注册表下 `enumerateCandidates` 不产出 `unique`；手动提交合成能力仍走同一套引擎闸门。
+- 全量：`pnpm typecheck`、`pnpm test`（31 文件 399 项，其中 Stage 21 新增 9 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 25.4 缺口与未做项（截至 Stage 21）
+
+- 生产仍无任何真实数据卡专属动作（[LG] 只印名称/简介，无规则文本）：能力注册表为空，`unique` 只能在测试中通过合成能力使用。
+- `unique` 费用只支持 AP；CP 费用能力、按数据卡区分「本激活限一次」例外（`repeatExceptions`）或反制限制差异目前由数据层/调用方负责，引擎不特判。
+- AI 候选枚举不产出 `unique`（无数据），效用评分也不为 `unique` 打分（评分表有占位项但无候选）。
+- 数据卡能力的持久化（能力定义随对局存盘）未做：快照只存 `abilityId`，重放需调用方提供同一注册表。
+- 其余 M9 打磨项（`updateOrderBelief` 历史接入、前端 LLM 设置页、`.rosz` ZIP、任务计分）仍待后续 Stage。

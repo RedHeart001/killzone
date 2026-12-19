@@ -1,4 +1,5 @@
 import { actionFromSpec, ReplayError, specMatchesStepMeta } from "./actionSpec";
+import type { UniqueAbilityRegistry } from "./unique";
 import { stateHash } from "./canonical";
 import { commit } from "./engine";
 import { KT3_PARAMS, type RuleParams } from "./params";
@@ -79,6 +80,11 @@ export interface ReplayOptions {
    * 不传时行为与未引入该回调前完全一致，不改变状态哈希与回放结果。
    */
   onDamage?: DamageObserver;
+  /**
+   * 数据卡专属动作（`unique`）的能力注册表（§25）。
+   * 日志里含 `unique` 步骤时必须提供，否则重建失败并抛 ReplayError（不静默跳过）。
+   */
+  uniqueAbilities?: UniqueAbilityRegistry;
 }
 
 function checkLogAgainstInitial(initial: GameState, log: ReplayLog, params: RuleParams): void {
@@ -109,6 +115,7 @@ function stepForward(
   index: number,
   params: RuleParams,
   onDamage?: DamageObserver,
+  uniqueAbilities?: UniqueAbilityRegistry,
 ): { state: GameState; entry: ReplayStepResult } {
   const where = `回放第 ${index} 步`;
   if (step.seq !== index) {
@@ -125,7 +132,9 @@ function stepForward(
 
   let action;
   try {
-    action = actionFromSpec(step.action, params);
+    action = actionFromSpec(step.action, params, {
+      ...(uniqueAbilities !== undefined ? { uniqueAbilities } : {}),
+    });
   } catch (error) {
     if (error instanceof ReplayError) throw new ReplayError(`${where}: ${error.message}`);
     throw error;
@@ -224,6 +233,7 @@ export function replayGame(
       index,
       params,
       options.onDamage,
+      options.uniqueAbilities,
     );
     state = next;
     totalDraws += entry.step.rngDraws;
@@ -261,6 +271,7 @@ export function createReplaySession(
   initial: GameState,
   log: ReplayLog,
   params: RuleParams = KT3_PARAMS,
+  options: ReplayOptions = {},
 ): ReplaySession {
   checkLogAgainstInitial(initial, log, params);
   const total = log.steps.length;
@@ -270,7 +281,14 @@ export function createReplaySession(
 
   const advance = (): GameState | null => {
     if (index >= total) return null;
-    const { state: next, entry } = stepForward(state, log.steps[index]!, index, params);
+    const { state: next, entry } = stepForward(
+      state,
+      log.steps[index]!,
+      index,
+      params,
+      options.onDamage,
+      options.uniqueAbilities,
+    );
     state = next;
     hashes.push(entry.stateHashAfter);
     index += 1;

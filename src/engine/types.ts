@@ -483,7 +483,8 @@ export interface Action {
 
 /**
  * 可序列化的动作参数（M7）：重建动作所需的全部非状态输入。
- * 与 ActionKind 一一对应；`"unique"`（数据卡专属动作）暂不提供工厂，故不在其中。
+ * 与 ActionKind 一一对应；`"unique"`（数据卡专属动作）自 Stage 21（§25）起携带
+ * `abilityId` 与可选目标参数，重建时由 `uniqueAction` + 能力注册表还原。
  * 坐标用 Point 字面量，参数对象按 kind 区分，可无歧义 JSON 往返。
  */
 export type ActionSpec =
@@ -552,6 +553,18 @@ export type ActionSpec =
     }
   | { id: string; kind: "choose_initiative"; actorId: string; chosenTeam: TeamId }
   | { id: string; kind: "strategic_gambit"; actorId: string; ployId: string }
+  | {
+      /**
+       * 数据卡专属动作（M9 打磨 §25）：`abilityId` 指向一份注册的数据卡能力定义；
+       * 目标参数按该定义的 `target` 种类携带（操员 id / 落点 / 无）。
+       */
+      id: string;
+      kind: "unique";
+      actorId: string;
+      abilityId: string;
+      targetId?: string;
+      to?: Point;
+    }
   | {
       id: string;
       kind:
