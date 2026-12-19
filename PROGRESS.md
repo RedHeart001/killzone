@@ -1,0 +1,112 @@
+# KillZone Local 项目进度记录
+
+> 更新时间：2026-12-19
+> 当前里程碑：M9 / v4 打磨阶段
+> 最新 HEAD：`67e4b49`（Stage 31b）
+> 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
+
+## 1. 当前验证基线
+
+| 检查项 | 状态 |
+|---|---|
+| `pnpm typecheck` | 通过 |
+| `pnpm test` | **42 个测试文件 / 472 项全部通过** |
+| `pnpm build` | 通过（Next.js 生产构建） |
+| 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
+| 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
+| 数据边界 | 官方 PDF 与 `data/sources/`、`data/parsed/` 均已 gitignore，不入库、不分发 |
+
+## 2. 总体完成情况
+
+### 基础引擎与流程
+
+- 第 3 版确定性纯函数引擎（N2：种子可复现；N6：edition 跨版本拒绝）。
+- 回合流程：`setup → deploy → turning_point ×4 → game_end`，Strategy / Firefight 子阶段、部署、initiative、CP 发放、Gambit、交替激活、Counteract、On Guard 等。
+- 通用动作：Reposition / Dash / Fall Back / Charge / Shoot / Fight / Guard，含 AP 成本、每次激活限一次、Injured、掩体/可见性/视线与几何判定。
+- Close Quarters / Killzone: Tomb World 规则：Operate Hatch、Hatchway Fight、Breach、传送 pad、Guard/On Guard 等；Killzone: Armageddon 地形规则仅记录在规则笔记中。
+- `GameState` 状态模型、`stateHash` 规范化哈希、CP/VP 台账与 `auditState` 审计。
+- 快照导出/导入（中断恢复、版本/哈希/结构校验）与回放日志（`ActionSpec` 可重建动作、逐步骤重放、单步查看）。
+- 战报：VP/CP 曲线、objective 控制时长、存亡/失能、存活 TP、伤害来源统计（含可选 `DamageObserver`，不写入状态哈希）。
+
+### 军表与数据驱动
+
+- Legionaries 官方数据卡与武器档案；`.ros` XML 导入导出、`.rosz` ZIP 只读导入（无第三方依赖，拒绝 ZIP64/加密/路径穿越等）。
+- 通用 `TeamDefinition` / `TeamRegistry` 与数据驱动开局；当前生产队伍数据仍只有 Legionaries。
+- 通用 `MissionDefinition` 数据模型、校验、注册表与 `createMissionGame`；生产 `MISSION_REGISTRY` 当前为空（不编造坐标/假任务）。
+- 通用 `unique` 数据卡专属动作重建工厂；生产 `UNIQUE_ABILITY_REGISTRY` 为空。
+
+### AI 与 LLM
+
+- `Observation` 脱敏观测、候选动作枚举、确定性效用评分、行为树（setup/部署/战略阶段）与 Firefight 效用决策。
+- `updateOrderBelief` 公开历史信念更新（工程启发式，不读敌方真实 order）。
+- LLM 领域层：provider 配置校验、密钥密文/尾号/指纹台账、脱敏视图、连通性测试分类、备用链与回退。
+- 服务端 LLM 设置：SQLite `llm_provider/llm_secret/llm_assignment`、AES-256-GCM 本地密钥加密、`/api/llm/*` 路由、`/llm` 设置页。
+- AI 使用已保存配置：`readinessFor`、备用链装配、`POST /api/llm/ai-game` 服务端自演（无提供商时不发网络请求）。
+- 棋盘界面内 AI 推演面板：`AI 推演一步` / `AI 自动推演到终局`（无 LLM；每步仍走 `dispatchAction → applyAction → commit` 单入口）。
+
+### 界面与知识库
+
+- 2D 棋盘界面（Next.js + React）：Canvas 绘制、移动/攻击/部署高亮、测距工具、动作面板、战报/回放/快照复盘面板、AI 推演面板。
+- 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
+- 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
+
+## 3. M9 打磨阶段完成记录（Stage 16–31b）
+
+| Stage | 内容 | 提交 |
+|---|---|---|
+| 16 | 数据驱动队伍注册表、旧回放冻结回归 | — |
+| 17 | 棋盘边界校验统一到引擎 `src/engine/board.ts` | — |
+| 18 | 战报伤害输出统计、修复中途 `survivedTps` | `40791a7` |
+| 19 | 战报/回放查看/快照导入导出接入界面右侧栏 | `c8be9d8` |
+| 20 | 任务包数据模型 `MissionDefinition` 与合成任务包回归 | `8f2476f` |
+| 21 | `unique` 数据卡能力通用重建工厂（生产注册表为空） | `3eee173` |
+| 22 | `.rosz` ZIP 只读导入 | `d99dfac` |
+| 23 | `updateOrderBelief` 公开历史信念更新接入 | `dfd0d64` |
+| 24 | LLM 提供商配置/密钥台账/连通性测试领域层 | `042b12d` |
+| 25 | `/llm` 设置页、服务端密钥存储与 `/api/llm/*` 路由 | `d5a88dd` |
+| 26 | AI 使用已保存 LLM 配置与服务端自演 | `3ac85fc` |
+| 27 | 棋盘界面内 AI 推演（单步/自动到终局） | `6eb55b4` |
+| 28 | 官方 Hivestorm「The Great Gun Fires」规则数据 + 数据驱动 VP 结算 | `7526f88` |
+| 29 | 任务每 TP Move 属性修正（TP1 +1″ / TP4 −2″） | `52e3f24` |
+| 30 | TP4 Aftershock Dash 掷骰失误（1D6 出 1 最多走 1″） | `6b6479f` |
+| 31a | Facing the Firing 随机 Massif Ballistus edge + TP3 地形几何工具 + Light 地形类型 | `fe5dc4f` |
+| 31b | TP3 Devastating Report：Ready step D3+1 伤害与 Shockwave token | `67e4b49` |
+
+### Stage 28–31b 关键约定
+
+- 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
+- 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
+- 任务可选字段（`missionRules`、`massifBallistusEdge`、`ObjectiveState.transmitting`）均纳入快照校验与往返。
+- 任务规则数据只登记官方文本可核对部分；任何几何近似（TP3 intervening terrain 判定）在 `rules-notes.md` 显式标注为工程近似，不冒充官方三维 targeting lines。
+- D3 口径：掷 1D6 后除以 2 向上取整（`ceil(D6/2)`）；D6/D3 掷骰统一走 `rng.ts` 的 `preRoll/resolve` 并记入 `ReplayStep.rngDraws`。
+
+## 4. 当前缺口与后续待办
+
+### 任务/规则数据
+
+- Hivestorm 官方 2 页 PDF 不含任务地图、objective marker 数量/坐标、部署区多边形；引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book。
+- 生产 `MISSION_REGISTRY` 仍为空；界面尚无任务包选择/任务模式开局入口。
+- 已通过网络检索确认（标注为在线二手来源，待官方 PDF 页码核对）：
+  - Core Rules Markers：objective marker 40mm；contesting 按 control range；控制权按 contesting operatives 总 APL 严格多数；action 期间控制不变。
+  - Approved Ops 2026 的 `Transmission` crit op 文案与 Hivestorm 一致；官方 Approved Ops 2026 Tournament Companion PDF 含 Armageddon/Volkus/Tomb World/Hivesprawl 地图，可作为后续坐标转译来源。
+- 尚未实现：
+  - `ObjectiveState` 的 APL 控制判定与 `controlledTps` 写入路径。
+  - `INITIATE TRANSMISSION` 动作（`ActionKind` / `ActionSpec` / 快照 / 回放）。
+  - TP1 SUPPORT 规则距离 +3″（引擎尚无 SUPPORT 规则族）。
+  - 真实任务地图/objective 坐标人工转译与生产任务数据注册。
+
+### 其它
+
+- 仍无第二支官方队伍数据；`.ros` 导入导出仍只支持 Legionaries 单 force 子集；`.rosz` 无导出。
+- `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
+- LLM 仅服务端自演，未接管当前棋盘会话；AI 推演未区分「只接管某一阵营」；无暂停/单步回退继续。
+- 界面尚未显示 `massifBallistusEdge` / Shockwave token / 完整任务规则面板与战报 VP 规则说明。
+- 3D 棋盘（可选）未做。
+
+## 5. 常用验证命令
+
+```bash
+pnpm typecheck
+pnpm test
+pnpm build
+```
