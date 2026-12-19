@@ -1,4 +1,11 @@
 import { enumerateCandidates } from "../ai/candidates";
+import {
+  chooseAiAction,
+  createAiTurnState,
+  type AiChoice,
+  type AiTurnState,
+  type DecisionSource,
+} from "../ai/driver";
 import { createOpenPlayGame } from "../data/openPlay";
 import {
   DEFAULT_GAME_SEED,
@@ -89,6 +96,7 @@ export type {
   TeamId,
 };
 export type { BoardEdge, CoverGrade };
+export type { AiChoice, AiTurnState, DecisionSource };
 export { BOARD_EDGES, DEFAULT_GAME_SEED, KT3_PARAMS, defaultOperativeLabel, pointOnBoard };
 
 export interface UiGameSession {
@@ -827,4 +835,32 @@ export function replayStepLabel(session: UiGameSession, index: number): string |
 /** 回放总步数（供界面显示进度而不用碰 engine 类型）。 */
 export function replayLength(session: UiGameSession): number {
   return session.replay.steps.length;
+}
+
+// ---------------------------------------------------------------------------
+// AI 推演（§31）：只**选**动作，提交仍走 dispatchAction → applyAction → commit 单入口
+// ---------------------------------------------------------------------------
+
+/**
+ * 为当前对局状态挑一个 AI 动作（只读：不提交、不改状态、不掷骰）。
+ * 与整局 AI 驱动共用同一套行为树 + 效用评分 + 兜底策略（§16/§17/§27）。
+ */
+export function aiNextAction(
+  session: UiGameSession,
+  turn: AiTurnState = createAiTurnState(session.replay),
+): AiChoice {
+  return chooseAiAction(session.state, session.params, turn);
+}
+
+/** 建一份 AI 推演运行时（权重来自回放日志的 llmWeights，无 LLM 时为空）。 */
+export function newAiTurn(session: UiGameSession): AiTurnState {
+  return createAiTurnState(session.replay);
+}
+
+/** 把刚提交的 AI 动作记进公开历史（§27 的 order 信念用）。 */
+export function extendAiTurn(turn: AiTurnState, action: Action, tp: number): AiTurnState {
+  return {
+    tpWeights: turn.tpWeights,
+    history: [...turn.history, { actorId: action.actorId, kind: action.kind, tp }],
+  };
 }

@@ -482,7 +482,7 @@
 | On Guard 打断窗口与放弃、重试 | 规则只写「once during each enemy activation」；当前实现：放弃窗口不消耗该次机会，后续每个敌方动作后均可再次开窗；只有实际打断才消耗并置 `guardInterruptUsed`（§10.3） |
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
-| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分；Stage 24（§28）补 LLM 提供商配置/密钥台账/连通性测试领域层，Stage 25（§29）接上服务端 SQLite 台账、本地 AES-256-GCM 密钥加密、5 条 `/api/llm/*` 路由与 `/llm` 设置页 UI，Stage 26（§30）把已存配置接到 `runAiGameAsync`（按 `llm_assignment` 组备用链 + `POST /api/llm/ai-game` 服务端自演 + 设置页就绪度与自演按钮）。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
+| M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分；Stage 24（§28）补 LLM 提供商配置/密钥台账/连通性测试领域层，Stage 25（§29）接上服务端 SQLite 台账、本地 AES-256-GCM 密钥加密、5 条 `/api/llm/*` 路由与 `/llm` 设置页 UI，Stage 26（§30）把已存配置接到 `runAiGameAsync`（按 `llm_assignment` 组备用链 + `POST /api/llm/ai-game` 服务端自演 + 设置页就绪度与自演按钮）；Stage 27（§31）在 2D 棋盘界面加「AI 推演一步 / 自动推演到终局」面板（只选动作，提交仍走 Action 单入口，不带 LLM）。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
 | 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。Stage 17（§21）将 30×22″ 棋盘边界校验统一到引擎层 `src/engine/board.ts`（`pointOnBoard` / `circleFitsOnBoard`），移动/部署/传送与界面预览共用同一口径，旧回放冻结回归仍通过。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
@@ -979,7 +979,7 @@
 
 - 界面回放是「只读跳到第 N 步看摘要」，不把历史状态渲染回棋盘/不提供播放器式的对象动画；也不支持从该历史帧分叉重写对局（分支对局）。
 - 快照导出/导入只走界面内的文本框（无浏览器文件下载/上传对话框，也不自动写盘）；导入后是否带回放 `initial` 取决于能否用同种子重建开放对战初始状态（非默认军表/任务模式对局会退化终局口径）。
-- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、`.rosz` 未支持）——与 §18.8/§12 一致。（任务包数据模型已在 Stage 20 完成，见 §24；`unique` 重建工厂已在 Stage 21 完成，见 §25；`.rosz` 已在 Stage 22 完成，见 §26；前端 LLM 设置页已在 Stage 25 完成，见 §29；界面仍未接任务选择。）
+- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、`.rosz` 未支持）——与 §18.8/§12 一致。（任务包数据模型已在 Stage 20 完成，见 §24；`unique` 重建工厂已在 Stage 21 完成，见 §25；`.rosz` 已在 Stage 22 完成，见 §26；前端 LLM 设置页已在 Stage 25 完成，见 §29；棋盘界面内 AI 推演已在 Stage 27 完成，见 §31；界面仍未接任务选择。）
 
 ## 24. M9 打磨切片：任务包数据模型与合成任务包回归（Stage 20，已实现）
 
@@ -1231,11 +1231,54 @@
 
 ### 30.5 缺口与未做项（截至 Stage 26）
 
-- **仅服务端触发**：自演只在设置页点按钮（`POST /api/llm/ai-game`）时跑；**棋盘界面里没有「AI 接管 / 自动推演一局」按钮**，人类对局的 `session` 也没有接 `runAiGameAsync`。
+- **仅服务端触发**：自演只在设置页点按钮（`POST /api/llm/ai-game`）时跑；**棋盘界面里没有「AI 接管 / 自动推演一局」按钮**，人类对局的 `session` 也没有接 `runAiGameAsync`——棋盘界面内的**无 LLM** AI 推演已在 Stage 27（§31）补上；「带 LLM 接管当前会话」仍未接。
 - 自演只跑默认双方军表（`defaultAlphaRoster` / `defaultBetaRoster`）的开放对战，不接任务模式（§24）或自定义军表。
 - 指派用途（purpose）是自由字符串，没有内置枚举（如 `firefight` / `deploy`）；自演固定按一个 purpose 取链。
 - `resolveAssignmentProvider` 每次调用都重新解密构造 provider（无缓存），高频调用会有轻微开销；对局内是每 TP 一次调用，不构成问题。
 - 任务计分仍缺官方数据（§12）；3D 棋盘（可选）未做。
+
+## 31. M9 打磨切片：棋盘界面内的 AI 推演（Stage 27，已实现）
+
+依据：§30.5 的「棋盘界面里没有 AI 接管 / 自动推演按钮」缺口。本阶段把 M4/M5 的 AI 决策层接到 2D 棋盘界面，**不新增规则取值**，也**不新增引擎写入口**：AI 只负责「挑一个动作」，提交仍走既有的 `dispatchAction → applyAction → commit` 单入口（`tests/m6Architecture.test.ts` 的静态断言继续成立）。
+
+### 31.1 单步决策出口（`src/ai/driver.ts`）
+
+- 新增 **`AiTurnState = { tpWeights, history }`**（`createAiTurnState(replay?)` 从回放日志取 `llmWeights` 作权重、历史为空）、**`AiChoice = { action, source, totalScore }`**、**`chooseAiAction(state, params, turn?, options?)`**（纯选动作：调用同一套 `decide`，无候选时返回 `fallbackAction`；不提交、不改状态、不掷骰）、**`recordAiHistory(turn, action, tp)`**。
+- 与整局 `runAiGame` / `runAiGameAsync` 共用 `decide`、兜底策略、权重合并与 §27 公开历史，因此**决策口径完全一致**（测试里同种子终局哈希相同）。
+- 顺手把 `driver.ts` 的 `node:perf_hooks` import 去掉，改用全局 `performance`（让 UI 侧经桥接层引用该模块时不再牵着 Node 内建）。
+
+### 31.2 桥接层与控制器（`src/ui/engineBridge.ts`、`gameController.ts`、`gameStore.ts`）
+
+- `engineBridge` 只导出只读包装：`aiNextAction(session, turn?)`（`chooseAiAction` 转发）、`newAiTurn(session)`、`extendAiTurn(turn, action, tp)`，并重导出 `AiChoice / AiTurnState / DecisionSource`。
+- `UiState` 增加 `ai: AiTurnState`：`createInitialUiState` 用 `newAiTurn` 初始化；`dispatchAction` 成功后把该动作追加进公开历史（`extendAiTurn(state.ai, action, prev.tp)`）——**人类动作与 AI 动作同样进历史**（§27 的 order 信念口径）。
+- 控制器新增两个纯状态机函数（每一步都经 `dispatchAction`）：
+  - **`aiStep(state)`**：`aiNextAction` 挑动作 → `dispatchAction` 提交 → 追加一条「AI 推演」info 日志（含来源与评分）与 notice；对局已结束时拒绝并记 error；被引擎拒绝时把拒绝详情写进日志（不改状态）。
+  - **`aiAutoPlay(state, maxSteps = AI_AUTO_MAX_STEPS)`**：循环 `aiStep` 到 `game_end`；若某步没有推进（状态未变）立即停下并报错避免死循环；到上限仍未结束则明确报错「超过步数上限 N」（不静默截断）；完成时记「AI 自动推演完成」info。
+- `gameStore` 把 `aiStep` / `aiAutoPlay` 接成 action（与既有 action 同形）。
+
+### 31.3 面板（`src/ui/AiPanel.tsx`、`GameShell.tsx`）
+
+- 右侧栏在动作面板下方新增「AI 推演」面板：`AI 推演一步` / `AI 自动推演到终局` 两个按钮 + 一行提示（无 LLM；同种子同局面动作一致；每步仍经 Action 单入口）。对局结束时两按钮禁用、提示改为「对局已结束」。
+- 组件只读 `useGameStore`，不 import 引擎；`tests/m6Architecture.test.ts` 的组件白名单加入 `AiPanel`。带 LLM 的自演仍在 `/llm` 设置页的 `POST /api/llm/ai-game`（§30），界面内不发起网络请求。
+
+### 31.4 测试与验收对照（`tests/m9AiTakeover.test.ts` 7 项、`tests/m9AiUi.test.tsx` 2 项）
+
+- `aiStep`：setup → deploy 一步，回放 1 步、日志有 action + 「AI 推演」info、公开历史记 `{actorId:"system", kind:"start_deployment", tp:0}`。
+- `aiAutoPlay`：到 `game_end`（TP 4、有 result）、步数 > 50、历史长度 = 回放步数、`replayGame(initial, replay)` 终局哈希与实战一致（N2）。
+- 与整局驱动同口径：`aiAutoPlay(createInitialUiState(seed))` 的终局哈希与 `runAiGame({seed, ...})` 的 `hash` **相同**，动作种类序列也相同。
+- 确定性：同种子两次 `aiAutoPlay` 的 `actionId` 序列与终局哈希一致。
+- 结束后：`aiStep` 拒绝（状态不变、error + error 日志）；`aiAutoPlay` 直接返回。
+- 上限：`aiAutoPlay(ui, 3)` 停在非终局、error 含「超过步数上限 3」、回放恰 3 步；`AI_AUTO_MAX_STEPS > 500`。
+- 新会话 `ai` 为 `{ history: [], tpWeights: {} }`。
+- 组件（jsdom）：点「AI 推演一步」→ 进 deploy、回放 1 步、日志出现「AI 推演」；点「AI 自动推演到终局」→ `game_end`、日志出现「AI 自动推演完成」；结束后两按钮 `disabled` 且提示变更。
+- 全量：`pnpm typecheck`、`pnpm test`（39 文件 453 项，其中 Stage 27 新增 9 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 31.5 缺口与未做项（截至 Stage 27）
+
+- 界面内 AI 推演**不带 LLM**（只用默认权重 + 行为树 + 效用评分）；带 LLM 的意图层要经 `/llm` 设置页的 `POST /api/llm/ai-game`（服务端自演，不接当前会话）。
+- AI 推演会替**当前行动方**做决定（不区分人类 / AI 阵营），没有「只接管某一阵营」的开关；也没有「暂停 / 单步回退到某步再从那里继续」（回放查看仍是只读的，§23.5）。
+- 自动推演是同步循环跑完（一局约百步，实测在测试里 < 1s），没有分帧/进度条；超大步数会阻塞主线程（有 `AI_AUTO_MAX_STEPS` 上限兜底）。
+- AI 仍不枚举 `unique` / `spend_cp` / `strategic_gambit`（无数据，§16.2）；任务计分仍缺官方数据（§12）；3D 棋盘（可选）未做。
 
 ## 26. M9 打磨切片：`.rosz`（ZIP）只读导入（Stage 22，已实现）
 

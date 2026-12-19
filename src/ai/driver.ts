@@ -1,4 +1,3 @@
-import { performance } from "node:perf_hooks";
 import { baseGap, distance } from "../geometry";
 import {
   chooseDropZone,
@@ -125,6 +124,59 @@ export interface AiGameResult {
   maxDecisionMs: number;
   totalDecisionMs: number;
   hash: string;
+}
+
+/**
+ * 单步推演用的运行时状态（§31：棋盘界面「AI 推演」用）。
+ *
+ * 与整局 `runAiGame` 的口径一致（同一套 `decide` / 兜底 / 权重 / 公开历史），
+ * 但把「选一个动作」和「提交」拆开：本模块只**选**动作，提交仍由调用方走引擎唯一入口
+ * （界面里是 `dispatchAction → applyAction → commit`），从而不破坏 Action 单入口。
+ *
+ * `history` 是公开动作历史（§27 的 order 信念用），`tpWeights` 是每个 TP 的效用权重
+ * （无 LLM 时为空；界面推演只用默认权重，带 LLM 的自演走服务端 `/api/llm/ai-game`）。
+ */
+export interface AiTurnState {
+  tpWeights: Record<number, Weights>;
+  history: OrderHistoryAction[];
+}
+
+export function createAiTurnState(replay?: ReplayLog): AiTurnState {
+  return {
+    tpWeights: replay ? { ...replay.llmWeights } : {},
+    history: [],
+  };
+}
+
+export interface AiChoice {
+  action: Action;
+  source: DecisionSource;
+  totalScore: number;
+}
+
+/**
+ * 为当前状态挑一个 AI 动作（不提交、不改状态、不掷骰）。
+ * 与整局驱动共用 `decide`（行为树 + 效用评分）与兜底动作：候选为空时返回兜底动作。
+ */
+export function chooseAiAction(
+  state: GameState,
+  params: RuleParams,
+  turn: AiTurnState = createAiTurnState(),
+  options: AiGameOptions = {},
+): AiChoice {
+  const ctx: Context = { params };
+  const decision = decide(state, ctx, options, turn.tpWeights, turn.history);
+  const best = decision.ranked[0];
+  if (best) return { action: best.action, source: decision.source, totalScore: best.score.total };
+  return { action: fallbackAction(state, params), source: "fallback", totalScore: 0 };
+}
+
+/** 把刚提交的 AI 动作记进公开历史（与整局驱动的运行时历史同口径）。 */
+export function recordAiHistory(turn: AiTurnState, action: Action, tp: number): AiTurnState {
+  return {
+    tpWeights: turn.tpWeights,
+    history: [...turn.history, { actorId: action.actorId, kind: action.kind, tp }],
+  };
 }
 
 interface Decision {

@@ -199,7 +199,7 @@ describe("M6 架构：UI 与引擎之间只有 Action 一个入口（v4 §4.6）
           spec === "./gameStore" ||
           spec === "./gameController" ||
           spec === "./renderBoard" ||
-          /^\.\/(ActionPanel|BoardCanvas|EventLog|GameShell|MeasurePanel|OperativePanel|ReportPanel|StatusBars)$/.test(
+          /^\.\/(ActionPanel|AiPanel|BoardCanvas|EventLog|GameShell|MeasurePanel|OperativePanel|ReportPanel|StatusBars)$/.test(
             spec,
           );
         expect(fromBridgeOrView || localUi || spec === "react", `${name} 不得 import ${spec}`).toBe(true);

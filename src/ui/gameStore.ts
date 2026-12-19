@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type { Action, MovePreviewKind, Point } from "./engineBridge";
 import {
+  aiAutoPlay,
+  aiStep,
   boardClick,
   clearDeployPreview,
   clearMeasure,
@@ -53,6 +55,10 @@ export interface GameActions {
   replayStepBy: (delta: number) => void;
   exportSnapshotText: () => void;
   importSnapshotText: (raw: string) => void;
+  /** AI 推演一步（只选动作，提交仍走 dispatchAction 单入口）。 */
+  aiStep: () => void;
+  /** AI 自动推演到终局（或步数上限）。 */
+  aiAutoPlay: () => void;
 }
 
 export type GameStore = UiState & GameActions;
@@ -86,4 +92,6 @@ export const useGameStore = create<GameStore>()((set) => ({
   replayStepBy: (delta) => set((s) => replayStepBy(s, delta)),
   exportSnapshotText: () => set((s) => exportSnapshotText(s)),
   importSnapshotText: (raw) => set((s) => importSnapshotText(s, raw)),
+  aiStep: () => set((s) => aiStep(s)),
+  aiAutoPlay: () => set((s) => aiAutoPlay(s)),
 }));

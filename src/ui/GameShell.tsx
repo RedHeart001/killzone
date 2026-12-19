@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import type { FormEvent } from "react";
 import { ActionPanel } from "./ActionPanel";
+import { AiPanel } from "./AiPanel";
 import { BoardCanvas } from "./BoardCanvas";
 import { EventLog } from "./EventLog";
 import { useGameStore } from "./gameStore";
@@ -188,6 +189,7 @@ export function GameShell() {
 
         <div className="side-column">
           <ActionPanel view={view} />
+          <AiPanel />
           <ActivationQueue queue={view.activationQueue} />
           <ReportPanel />
           <EventLog log={log} />

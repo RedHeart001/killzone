@@ -1,13 +1,16 @@
 import {
   DEFAULT_GAME_SEED,
   actionSpecOf,
+  aiNextAction,
   applyAction,
   createUiGame,
   edgeForPoint,
   exportSessionSnapshot,
+  extendAiTurn,
   inCounteractWindow,
   legalActionsFor,
   measureLine,
+  newAiTurn,
   previewDeploy,
   previewMove,
   replayFrameAt,
@@ -16,6 +19,7 @@ import {
   restoreSessionSnapshot,
   type Action,
   type ActionSpec,
+  type AiTurnState,
   type DeployPreview,
   type GameState,
   type MeasureResult,
@@ -70,6 +74,8 @@ export interface UiState {
   nextLogId: number;
   /** 复盘面板（战报 / 回放游标 / 快照导出导入）；只读查询，不改对局状态。 */
   report: ReportPanelState;
+  /** AI 推演运行时（§31）：公开动作历史 + 每 TP 权重；只影响「选哪个动作」，不改状态。 */
+  ai: AiTurnState;
 }
 
 /**
@@ -151,6 +157,7 @@ function uiStateForSession(session: UiGameSession, seedDraft: string): UiState {
     ],
     nextLogId: 2,
     report: initialReportPanel(),
+    ai: newAiTurn(session),
   };
 }
 
@@ -297,6 +304,8 @@ export function dispatchAction(state: UiState, action: Action): UiState {
     notice: notes.length > 0 ? notes[notes.length - 1]! : null,
     // 对局状态变了：复盘面板里已算出的战报/回放帧/快照文本都已过期，清空待重新刷新。
     report: { ...initialReportPanel(), open: state.report.open },
+    // 公开动作历史（§27 信念用）：每个成功提交的动作都记一条，供 AI 推演下一步用。
+    ai: extendAiTurn(state.ai, action, prev.tp),
   };
 }
 
@@ -342,6 +351,83 @@ export function refreshReport(state: UiState): UiState {
  * 跳到回放某个步数（0 = 初始状态，total = 末尾），只读查看该步之后的状态摘要。
  * 缺少 initial、序号越界或重放校验失败时不改对局状态，返回 error + 日志。
  */
+/**
+ * AI 推演：让 AI 为当前局面挑一个动作并**通过 `dispatchAction` 提交**（Action 单入口不变）。
+ * 只选一笔，不改写状态；返回 `aiSource` 说明它是行为树 / 效用评分 / 兜底哪一路。
+ */
+export function aiStep(state: UiState): UiState {
+  if (state.session.state.phase === "game_end") {
+    return rejectWithLog(state, "AI 推演被拒绝", "对局已经结束，没有可推演的下一步");
+  }
+  const choice = aiNextAction(state.session, state.ai);
+  const dispatched = dispatchAction(state, choice.action);
+  if (dispatched.error !== null) {
+    return {
+      ...dispatched,
+      ...appendLog(state, "error", "AI 推演动作被引擎拒绝", dispatched.error),
+    };
+  }
+  const sourceLabel =
+    choice.source === "behavior_tree"
+      ? "行为树"
+      : choice.source === "utility"
+        ? "效用评分"
+        : choice.source === "fallback_policy"
+          ? "确定性兜底策略"
+          : "兜底";
+  const patch = appendLog(dispatched, "info", "AI 推演", `来源：${sourceLabel}（评分 ${choice.totalScore.toFixed(2)}）`);
+  return {
+    ...dispatched,
+    ...patch,
+    notice: `AI 推演（${sourceLabel}）：${describeAction(choice.action, state.session.state, state.session.params)}`,
+  };
+}
+
+/** 每次最多推演的步数上限（防止界面卡死；超过会提示）。 */
+export const AI_AUTO_MAX_STEPS = 2000;
+
+/**
+ * AI 自动推演到终局（或达到步数上限）：循环 `aiStep`，每一步都经 `dispatchAction` 单入口。
+ * 返回的 `steps` 是本次实际推演的动作条数；超上限时不静默截断而是明确报错。
+ */
+export function aiAutoPlay(state: UiState, maxSteps: number = AI_AUTO_MAX_STEPS): UiState {
+  let current = state;
+  let steps = 0;
+  while (current.session.state.phase !== "game_end" && steps < maxSteps) {
+    const next = aiStep(current);
+    if (next.session === current.session) {
+      // 没有推进（被拒或兜底失败）：停下来并报告，避免死循环
+      return {
+        ...next,
+        error: next.error ?? "AI 推演没有推进对局状态",
+      };
+    }
+    current = next;
+    steps += 1;
+  }
+  if (current.session.state.phase !== "game_end") {
+    const patch = appendLog(
+      current,
+      "error",
+      "AI 自动推演超步数上限",
+      `已推演 ${steps} 步仍未到 game_end（上限 ${maxSteps}）`,
+    );
+    return { ...current, ...patch, error: `AI 自动推演超过步数上限 ${maxSteps}`, notice: null };
+  }
+  const patch = appendLog(
+    current,
+    "info",
+    "AI 自动推演完成",
+    `共 ${steps} 步 · 终局 ${current.session.state.phase} · TP ${current.session.state.tp}`,
+  );
+  return {
+    ...current,
+    ...patch,
+    error: null,
+    notice: `AI 自动推演完成：${steps} 步到终局（TP ${current.session.state.tp}）`,
+  };
+}
+
 export function seekReplay(state: UiState, index: number): UiState {
   const total = replayLength(state.session);
   if (!Number.isInteger(index) || index < 0 || index > total) {
