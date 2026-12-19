@@ -221,6 +221,38 @@ export interface ObjectiveState {
   controller: TeamId | null;
   /** 累计被各方控制的 TP 数，战报的 objective 控制时长由此聚合。 */
   controlledTps: Record<TeamId, number>;
+  /**
+   * 是否处于 transmitting（Hivestorm「The Great Gun Fires」INITIATE TRANSMISSION：
+   * 直到下个 TP 开始；缺省视为 false，不写入旧状态/旧快照哈希）。
+   */
+  transmitting?: boolean;
+}
+
+/**
+ * 任务 VP 条件（引擎只识别这些数据驱动的条件，不内置具体任务）。
+ * - controls_any_transmitting：己方控制至少 1 个 transmitting objective marker；
+ * - controls_more_transmitting_than_enemy：己方控制的 transmitting objective marker 数严格多于敌方。
+ */
+export type MissionVpConditionKind =
+  | "controls_any_transmitting"
+  | "controls_more_transmitting_than_enemy";
+
+export interface MissionVpRule {
+  id: string;
+  condition: MissionVpConditionKind;
+  /** 满足条件时结算的 VP（正整数）。 */
+  vp: number;
+}
+
+/**
+ * 任务对局进入 `GameState` 的最小运行时规则子集。
+ * 仅当 `mode === "mission"` 且任务定义带 `rules` 时才写入 `GameState.missionRules`；
+ * 开放对战与不带 rules 的旧任务包不写该键 ⇒ 旧回放与旧状态哈希不变（§32）。
+ */
+export interface MissionRuntimeRules {
+  /** 从第几个 TP 的**结束**开始结算 VP（Hivestorm: 2 = "after the first"）。 */
+  vpFromTp: number;
+  vpRules: MissionVpRule[];
 }
 
 /** 第 3 版的 CP 收支项（rules-notes §6）。 */
@@ -356,6 +388,10 @@ export interface GameState {
   mode: GameMode;
   /** 双方阵营 id（顺序只用于掷骰归属，不表示先后）。 */
   teams: TeamId[];
+  /**
+   * 任务运行时规则（仅 mission 且任务定义带 rules 时存在；缺省不写键 ⇒ 旧状态哈希不变）。
+   */
+  missionRules?: MissionRuntimeRules;
   phase: Phase;
   /** 当前 Turning Point 序号；setup/deploy 阶段为 0。 */
   tp: number;

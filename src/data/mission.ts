@@ -1,4 +1,11 @@
-import type { ObjectiveState, Point, TerrainFeature, TeamId } from "../engine/types";
+import type {
+  MissionRuntimeRules,
+  MissionVpConditionKind,
+  ObjectiveState,
+  Point,
+  TerrainFeature,
+  TeamId,
+} from "../engine/types";
 import type { RuleParams } from "../engine/params";
 
 /**
@@ -35,6 +42,99 @@ export interface MissionDropZoneDef {
 /** 任务地形：沿用引擎既有 TerrainFeature 形状（Blocking/Heavy/Accessible/...）。 */
 export interface MissionTerrainDef extends TerrainFeature {}
 
+export type MissionVpConditionDef =
+  | { kind: "controls_any_transmitting" }
+  | { kind: "controls_more_transmitting_than_enemy" };
+
+export interface MissionVpRuleDef {
+  id: string;
+  condition: MissionVpConditionDef;
+  /** 满足条件时结算的 VP（正整数）。 */
+  vp: number;
+  /** 规则出处（官方 PDF 页码）。 */
+  source: string;
+}
+
+export interface MissionActionDef {
+  id: string;
+  name: string;
+  /** AP 费用（官方卡面，如 Hivestorm 1AP）。 */
+  ap: number;
+  /** 禁止执行的 TP 列表（空数组 = 无 TP 限制）。 */
+  forbiddenTurningPoints: readonly number[];
+  /** 处于敌方 control range 内时不能执行。 */
+  forbiddenInEnemyControlRange: boolean;
+  /** 动作效果（当前登记 Hivestorm 的 transmitting 效果，尚未接引擎动作写入路径）。 */
+  effect: "objective_transmitting_until_next_tp";
+  source: string;
+}
+
+export type MissionTurningPointRuleDef =
+  | {
+      tp: number;
+      kind: "move_stat_modifier";
+      deltaIn: number;
+      duration: "until_end_of_tp";
+      source: string;
+    }
+  | {
+      tp: number;
+      kind: "support_distance_modifier";
+      deltaIn: number;
+      nonCumulativeWith: readonly string[];
+      source: string;
+    }
+  | { tp: number; kind: "no_extra_rule"; source: string }
+  | {
+      tp: number;
+      kind: "ready_step_damage";
+      dice: "D3+1";
+      condition: "no_intervening_heavy_terrain_to_massif_ballistus_edge";
+      source: string;
+    }
+  | {
+      tp: number;
+      kind: "shockwave_token";
+      condition: "no_intervening_light_or_heavy_terrain_to_massif_ballistus_edge";
+      blocksActivationUntilFriendlyWithoutTokenExpended: boolean;
+      removedWhenOperativeWithTokenExpended: boolean;
+      source: string;
+    }
+  | {
+      tp: number;
+      kind: "dash_stumble";
+      dice: "D6";
+      onRoll: number;
+      maxMoveIn: number;
+      source: string;
+    };
+
+export interface MissionSetupRuleDef {
+  kind: "random_massif_ballistus_edge";
+  when: "set_up_the_battle";
+  pool: "neutral_killzone_edge";
+  source: string;
+}
+
+/**
+ * 任务包的结构化规则数据（官方文本可核对部分）。
+ * 只有 `vpFromTp` / `vpRules` 会翻译进 `GameState.missionRules` 参与当前引擎结算；
+ * 其余字段登记官方取值与出处，未接引擎的项在 rules-notes 里显式列缺口（§32）。
+ */
+export interface MissionRulesDef {
+  /** 从第几个 TP 的结束开始结算 VP（"At the end of each turning point after the first" ⇒ 2）。 */
+  vpFromTp: number;
+  vpRules: readonly MissionVpRuleDef[];
+  missionActions?: readonly MissionActionDef[];
+  turningPointRules?: readonly MissionTurningPointRuleDef[];
+  setupRules?: readonly MissionSetupRuleDef[];
+  /** 战斗在几个 TP 后结束（"The battle ends after four turning points have been completed" ⇒ 4）。 */
+  battleEndsAfterTp?: number;
+  /** 规则出处（官方 PDF 页码）。 */
+  source: string;
+  note?: string;
+}
+
 export interface MissionDefinition {
   id: string;
   name: string;
@@ -45,6 +145,8 @@ export interface MissionDefinition {
   dropZones: readonly MissionDropZoneDef[];
   objectives: readonly MissionObjectiveDef[];
   terrain: readonly MissionTerrainDef[];
+  /** 结构化任务规则（可选；Hivestorm 官方规则见 `data/missions/hivestorm.ts`）。 */
+  rules?: MissionRulesDef;
   /** 规则出处（整个任务包的官方页码；本地免费 PDF 无任务数据，合成测试包用 "synthetic"）。 */
   source: string;
   /** 说明/缺口注记（可选，写进 rules-notes 时对齐）。 */
@@ -82,6 +184,222 @@ const TERRAIN_KIND_SET = new Set([
   "exposed",
   "insignificant",
 ]);
+
+const MISSION_VP_CONDITION_KINDS: readonly MissionVpConditionKind[] = [
+  "controls_any_transmitting",
+  "controls_more_transmitting_than_enemy",
+];
+const MISSION_ACTION_EFFECTS = ["objective_transmitting_until_next_tp"] as const;
+const TURNING_POINT_RULE_KINDS = [
+  "move_stat_modifier",
+  "support_distance_modifier",
+  "no_extra_rule",
+  "ready_step_damage",
+  "shockwave_token",
+  "dash_stumble",
+] as const;
+const SETUP_RULE_KINDS = ["random_massif_ballistus_edge"] as const;
+
+function isNonEmptyText(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function checkSource(value: unknown, where: string, errors: string[]): void {
+  if (!isNonEmptyText(value)) errors.push(`${where} 缺少 source（规则出处）`);
+}
+
+function validateMissionRules(rules: unknown, missionId: string): string[] {
+  const errors: string[] = [];
+  const where = `任务 ${missionId} 的 rules`;
+  if (!isRecord(rules)) return [`${where} 应为对象`];
+  checkSource(rules.source, where, errors);
+  if (!isPositiveInteger(rules.vpFromTp)) {
+    errors.push(`${where}.vpFromTp 应为正整数（收到 ${String(rules.vpFromTp)}）`);
+  }
+  if (rules.battleEndsAfterTp !== undefined && !isPositiveInteger(rules.battleEndsAfterTp)) {
+    errors.push(`${where}.battleEndsAfterTp 应为正整数（收到 ${String(rules.battleEndsAfterTp)}）`);
+  }
+  if (rules.note !== undefined && typeof rules.note !== "string") {
+    errors.push(`${where}.note 应为字符串`);
+  }
+
+  if (!Array.isArray(rules.vpRules)) {
+    errors.push(`${where}.vpRules 应为数组`);
+  } else {
+    const seenIds = new Set<string>();
+    rules.vpRules.forEach((rule, index) => {
+      const rulePath = `${where}.vpRules[${index}]`;
+      if (!isRecord(rule)) {
+        errors.push(`${rulePath} 不是对象`);
+        return;
+      }
+      if (!isNonEmptyText(rule.id)) errors.push(`${rulePath} 缺少 id`);
+      else if (seenIds.has(rule.id)) errors.push(`${rulePath} 的 id 重复：${rule.id}`);
+      else seenIds.add(rule.id);
+      const condition = isRecord(rule.condition) ? rule.condition.kind : undefined;
+      if (
+        typeof condition !== "string" ||
+        !(MISSION_VP_CONDITION_KINDS as readonly string[]).includes(condition)
+      ) {
+        errors.push(`${rulePath}.condition.kind 非法：${String(condition)}`);
+      }
+      if (!isPositiveInteger(rule.vp)) {
+        errors.push(`${rulePath}.vp 应为正整数（收到 ${String(rule.vp)}）`);
+      }
+      checkSource(rule.source, rulePath, errors);
+    });
+  }
+
+  if (rules.missionActions !== undefined) {
+    if (!Array.isArray(rules.missionActions)) {
+      errors.push(`${where}.missionActions 应为数组`);
+    } else {
+      const seenIds = new Set<string>();
+      rules.missionActions.forEach((action, index) => {
+        const actionPath = `${where}.missionActions[${index}]`;
+        if (!isRecord(action)) {
+          errors.push(`${actionPath} 不是对象`);
+          return;
+        }
+        if (!isNonEmptyText(action.id)) errors.push(`${actionPath} 缺少 id`);
+        else if (seenIds.has(action.id)) errors.push(`${actionPath} 的 id 重复：${action.id}`);
+        else seenIds.add(action.id);
+        if (!isNonEmptyText(action.name)) errors.push(`${actionPath} 缺少 name`);
+        if (!isNonNegativeInteger(action.ap)) {
+          errors.push(`${actionPath}.ap 应为非负整数（收到 ${String(action.ap)}）`);
+        }
+        if (!Array.isArray(action.forbiddenTurningPoints)) {
+          errors.push(`${actionPath}.forbiddenTurningPoints 应为数组`);
+        } else {
+          action.forbiddenTurningPoints.forEach((tp, tpIndex) => {
+            if (!isPositiveInteger(tp)) {
+              errors.push(`${actionPath}.forbiddenTurningPoints[${tpIndex}] 应为正整数`);
+            }
+          });
+        }
+        if (typeof action.forbiddenInEnemyControlRange !== "boolean") {
+          errors.push(`${actionPath}.forbiddenInEnemyControlRange 应为布尔值`);
+        }
+        if (
+          typeof action.effect !== "string" ||
+          !(MISSION_ACTION_EFFECTS as readonly string[]).includes(action.effect)
+        ) {
+          errors.push(`${actionPath}.effect 非法：${String(action.effect)}`);
+        }
+        checkSource(action.source, actionPath, errors);
+      });
+    }
+  }
+
+  if (rules.turningPointRules !== undefined) {
+    if (!Array.isArray(rules.turningPointRules)) {
+      errors.push(`${where}.turningPointRules 应为数组`);
+    } else {
+      rules.turningPointRules.forEach((rule, index) => {
+        const rulePath = `${where}.turningPointRules[${index}]`;
+        if (!isRecord(rule)) {
+          errors.push(`${rulePath} 不是对象`);
+          return;
+        }
+        if (!isPositiveInteger(rule.tp)) {
+          errors.push(`${rulePath}.tp 应为正整数（收到 ${String(rule.tp)}）`);
+        }
+        if (
+          typeof rule.kind !== "string" ||
+          !(TURNING_POINT_RULE_KINDS as readonly string[]).includes(rule.kind)
+        ) {
+          errors.push(`${rulePath}.kind 非法：${String(rule.kind)}`);
+          return;
+        }
+        checkSource(rule.source, rulePath, errors);
+        switch (rule.kind) {
+          case "move_stat_modifier":
+            if (typeof rule.deltaIn !== "number" || !Number.isFinite(rule.deltaIn)) {
+              errors.push(`${rulePath}.deltaIn 应为有限数值`);
+            }
+            if (rule.duration !== "until_end_of_tp") {
+              errors.push(`${rulePath}.duration 非法：${String(rule.duration)}`);
+            }
+            break;
+          case "support_distance_modifier":
+            if (typeof rule.deltaIn !== "number" || !Number.isFinite(rule.deltaIn)) {
+              errors.push(`${rulePath}.deltaIn 应为有限数值`);
+            }
+            if (
+              !Array.isArray(rule.nonCumulativeWith) ||
+              !rule.nonCumulativeWith.every((item) => isNonEmptyText(item))
+            ) {
+              errors.push(`${rulePath}.nonCumulativeWith 应为非空字符串数组`);
+            }
+            break;
+          case "no_extra_rule":
+            break;
+          case "ready_step_damage":
+            if (rule.dice !== "D3+1") errors.push(`${rulePath}.dice 非法：${String(rule.dice)}`);
+            if (rule.condition !== "no_intervening_heavy_terrain_to_massif_ballistus_edge") {
+              errors.push(`${rulePath}.condition 非法：${String(rule.condition)}`);
+            }
+            break;
+          case "shockwave_token":
+            if (rule.condition !== "no_intervening_light_or_heavy_terrain_to_massif_ballistus_edge") {
+              errors.push(`${rulePath}.condition 非法：${String(rule.condition)}`);
+            }
+            if (typeof rule.blocksActivationUntilFriendlyWithoutTokenExpended !== "boolean") {
+              errors.push(`${rulePath}.blocksActivationUntilFriendlyWithoutTokenExpended 应为布尔值`);
+            }
+            if (typeof rule.removedWhenOperativeWithTokenExpended !== "boolean") {
+              errors.push(`${rulePath}.removedWhenOperativeWithTokenExpended 应为布尔值`);
+            }
+            break;
+          case "dash_stumble":
+            if (rule.dice !== "D6") errors.push(`${rulePath}.dice 非法：${String(rule.dice)}`);
+            if (!isPositiveInteger(rule.onRoll)) errors.push(`${rulePath}.onRoll 应为正整数`);
+            if (typeof rule.maxMoveIn !== "number" || !Number.isFinite(rule.maxMoveIn) || rule.maxMoveIn < 0) {
+              errors.push(`${rulePath}.maxMoveIn 应为非负有限数值`);
+            }
+            break;
+        }
+      });
+    }
+  }
+
+  if (rules.setupRules !== undefined) {
+    if (!Array.isArray(rules.setupRules)) {
+      errors.push(`${where}.setupRules 应为数组`);
+    } else {
+      rules.setupRules.forEach((rule, index) => {
+        const rulePath = `${where}.setupRules[${index}]`;
+        if (!isRecord(rule)) {
+          errors.push(`${rulePath} 不是对象`);
+          return;
+        }
+        if (
+          typeof rule.kind !== "string" ||
+          !(SETUP_RULE_KINDS as readonly string[]).includes(rule.kind)
+        ) {
+          errors.push(`${rulePath}.kind 非法：${String(rule.kind)}`);
+        }
+        if (rule.when !== "set_up_the_battle") {
+          errors.push(`${rulePath}.when 非法：${String(rule.when)}`);
+        }
+        if (rule.pool !== "neutral_killzone_edge") {
+          errors.push(`${rulePath}.pool 非法：${String(rule.pool)}`);
+        }
+        checkSource(rule.source, rulePath, errors);
+      });
+    }
+  }
+
+  return errors;
+}
 
 /**
  * 校验一份任务定义的内部自洽（不核对官方规则数值）。
@@ -170,7 +488,26 @@ export function validateMissionDefinition(mission: MissionDefinition): string[] 
     });
   }
 
+  if (mission.rules !== undefined) {
+    errors.push(...validateMissionRules(mission.rules, id || "(无 id)"));
+  }
+
   return errors;
+}
+
+/**
+ * 把任务定义的结构化规则翻译成 `GameState.missionRules` 的运行时子集（深拷贝）。
+ * 只保留引擎当前结算用到的 `vpFromTp` 与 `vpRules`；其余规则元数据留在数据层。
+ */
+export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRules {
+  return {
+    vpFromTp: rules.vpFromTp,
+    vpRules: rules.vpRules.map((rule) => ({
+      id: rule.id,
+      condition: rule.condition.kind,
+      vp: rule.vp,
+    })),
+  };
 }
 
 /** 组装并校验任务注册表：拒绝空 id、重复 id 与定义错误。 */

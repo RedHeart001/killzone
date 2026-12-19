@@ -91,6 +91,10 @@ const ACCESS_POINT_STATUSES = ["closed", "open"] as const;
 const PENDING_MOVE_KINDS = ["dash", "reposition"] as const;
 const BATTLE_OUTCOMES = ["win", "draw"] as const;
 const BATTLE_BASES = ["vp_comparison"] as const;
+const MISSION_VP_CONDITIONS = [
+  "controls_any_transmitting",
+  "controls_more_transmitting_than_enemy",
+] as const;
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -358,6 +362,26 @@ function validateObjective(raw: unknown, path: string, teams: readonly string[])
     if (!teams.includes(key)) throw new SnapshotError(`快照字段 ${path}.controlledTps 含未知阵营 ${key}`);
     integerAt(value, `${path}.controlledTps.${key}`, 0);
   }
+  if ("transmitting" in objective && objective.transmitting !== undefined) {
+    booleanAt(objective.transmitting, `${path}.transmitting`);
+  }
+}
+
+function validateMissionRuntimeRules(raw: unknown): void {
+  const path = "state.missionRules";
+  const rules = recordAt(raw, path);
+  integerAt(rules.vpFromTp, `${path}.vpFromTp`, 1);
+  const vpRules = arrayAt(rules.vpRules, `${path}.vpRules`);
+  const seenIds = new Set<string>();
+  vpRules.forEach((rawRule, index) => {
+    const rulePath = `${path}.vpRules[${index}]`;
+    const rule = recordAt(rawRule, rulePath);
+    const id = nonEmptyStringAt(rule.id, `${rulePath}.id`);
+    if (seenIds.has(id)) throw new SnapshotError(`快照字段 ${rulePath} 的 id 重复：${id}`);
+    seenIds.add(id);
+    oneOfAt(rule.condition, MISSION_VP_CONDITIONS, `${rulePath}.condition`);
+    integerAt(rule.vp, `${rulePath}.vp`, 1);
+  });
 }
 
 function validateTerrain(raw: unknown, path: string): void {
@@ -418,7 +442,13 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
       `快照版本不符：快照状态版本是 ${edition}，当前引擎是 ${expectedEdition}。拒绝恢复（N6）。`,
     );
   }
-  oneOfAt(state.mode, MODES, "state.mode");
+  const mode = oneOfAt(state.mode, MODES, "state.mode");
+  if ("missionRules" in state && state.missionRules !== undefined) {
+    if (mode !== "mission") {
+      throw new SnapshotError("快照字段 state.missionRules 只允许出现在 mission 模式对局");
+    }
+    validateMissionRuntimeRules(state.missionRules);
+  }
   const teams = stringArrayAt(state.teams, "state.teams");
   if (teams.length < 2) throw new SnapshotError("快照字段 state.teams 至少需要 2 个阵营");
   if (new Set(teams).size !== teams.length) throw new SnapshotError("快照字段 state.teams 含重复阵营");

@@ -10,6 +10,7 @@
 | **[UE]** | `eng_02-12_kt_key_downloads_universal_equipment-*.pdf` | Universal Equipment，Last Updated 02/12/2026，共 7 页 |
 | **[KA]** | `eng_09-12_kill_team_mission_packs_killzone_armageddon-*.pdf` | Mission Pack: Killzone Armageddon，Last Updated 09/12/2026，共 6 页（**仅地形/规则页，无任务图与计分**） |
 | **[TW]** | `eng_28-10_kill_team_mission_packs_killzone_tomb_world-*.pdf` | Mission Pack: Killzone Tomb World，Last Updated 28/10/2026，共 9 页（**仅地形与 Close Quarters 规则，无任务图与计分**） |
+| **[HG]** | `data/sources/official/missions/killteam_missionpacks_hivestorm_eng_07.10.24.pdf`（gitignored） | Hivestorm Launch Event Mission: The Great Gun Fires，07/10/2024，共 2 页（**含真实任务规则；不含地图/坐标/crit op**；§32） |
 
 页码一律指 **PDF 页序**（不是印刷页码）。数据卡右下角圆圈里的数字（本批全部是 **32**）是卡牌编号，不是点数；本批 Legionaries 规则页未印点数，本文不填点数。
 
@@ -455,16 +456,16 @@
 
 | 项 | 状态 |
 |---|---|
-| 任务包 objective 定义、VP 计分、部署区坐标、任务地图 | **本地 PDF 无法补齐**：[KA]（6 页）与 [TW]（9 页）都只有地形/特殊规则页，没有任务与计分数据。需获取完整任务包 PDF；在此之前 M2 只能做**无任务遭遇战**（[LR] p.1 明确允许「不玩任务、只学基础机制」）或留接口等数据。Stage 20（§24）已建立任务包数据模型 `MissionDefinition` 与校验/注册表/开局入口 `createMissionGame`（生产 `MISSION_REGISTRY` 故意为空，不内置假任务；合成任务包回归见 `tests/m9Mission.test.ts`）；任务图坐标与计分规则仍待官方数据 |
+| 任务包 objective 定义、VP 计分、部署区坐标、任务地图 | 本地 [KA]（6 页）与 [TW]（9 页）只有地形/特殊规则页；但官方下载页（`POST /api/search/downloads/`，`gameSystem: "kill-team"`）列有 16 份 Mission Packs，可直接下载官方 PDF。Stage 20（§24）建立任务包数据模型 `MissionDefinition` 与校验/注册表/开局入口 `createMissionGame`；Stage 28（§32）从官方 **Hivestorm The Great Gun Fires**（[HG] p.1–2）抽取并登记真实规则数据（VP 两条条件、Mission action、每 TP 规则、setup 规则），并把 `settleTurningPointVp` 接成数据驱动结算。**仍缺**：官方 2 页任务 PDF 不含任务地图 / objective marker 数量与坐标 / 部署区多边形，且引用的 `Transmission crit op` 与 `game sequence` 在付费 `Team Core Book`；因此生产 `MISSION_REGISTRY` 仍为空、不编造坐标（合成任务包回归见 `tests/m9Mission.test.ts`、`tests/m9HivestormMission.test.ts`） |
 | CP 是否有上限 | Lite Rules 与 Update Log 均无，**需完整核心规则书（付费），无法从免费件核实**；暂按无上限实现并标注 |
 | 完整核心规则书的地形/Visible/Cover 细则 | 免费件只有零散定义；现有引擎的 `cover.lightRatio/heavyRatio` 是工程近似阈值，待用真实地形校准 |
 | 基座直径 / baseRadius | 官方套件尺寸表未读，测试夹具用 1" 占位 |
-| Hivestorm 任务包 | 官方资源返回 **403**，未纳入 |
+| Hivestorm 任务包 | 旧记录「官方资源返回 403」已过时：2026-12 可经 `https://assets.warhammer-community.com/rules-downloads/kill-team/mission-packs/hivestorm-mission/killteam_missionpacks_hivestorm_eng_07.10.24.pdf` 下载到本地（gitignored）。2 页 PDF 的 p.2 规则已抽取/登记（§32）；**不含**任务地图、objective marker 数量/坐标、部署区多边形，p.1 引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book，仍为缺口 |
 | 完整 Legionaries 点数与点数上限 | 本批 [LG] 未印点数，官方点数与点数上限需另找官方来源；军表模型只原样保留 `.ros` 声明的非负 `points`（可空），不推算点数、不校验点数上限（§13） |
 | `.rosz` 与 `.ros` 支持子集 | Stage 9 只支持未压缩 `.ros` XML、Legionaries 单 force 子集；Stage 22（§26）新增 `.rosz`（ZIP）**只读**导入 `src/data/rosz.ts`（`importRosz` / `readZipEntries`，无第三方依赖：自读 ZIP 中央目录，支持 STORED/DEFLATE、拒绝 ZIP64/加密/路径穿越，归档内必须恰好 1 个 `.ros`）。只识别干员 selection、数据卡装备选项与 Mark of Chaos，未知干员/装备/Mark、重复选项与畸形 XML 一律拒绝（不静默忽略），BattleScribe 其它元数据忽略；导出仍只有 `.ros` 文本（不写 `.rosz`），往返保留编成与声明点数（§13、§26） |
 | 官方胜利条件、平局与全灭规则 | 本地可核实免费 PDF（[LR] p.1–3、[UL]、[LG]、[TW]）只写「一局 4 个 TP（除非任务包另有说明）」与「胜负由任务包决定」，**没有通用终局胜负/平局/全灭规则，也没有无任务模式的官方胜负条款**。Stage 10 的 `BattleResult` / `computeBattleResult` 只是显式标注 `basis: "vp_comparison"` 的工程表示（高 VP 胜、相等平局；开放对战 0–0 平局），不宣称是官方规则；任务包胜利条件接入时替换此口径（§14） |
-| 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13、§14） |
-| 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14）。Stage 20（§24）起任务模式可由 `MissionDefinition` 开局（部署区/objective/terrain 来自任务数据），计分钩子仍为空 |
+| 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局。Stage 28（§32）起带 `rules` 的任务模式按数据条件结算 VP；任务地图/objective 坐标/控制判定仍缺官方数据、不臆造（§13、§14、§32） |
+| 任务模式 VP 结算钩子 | Stage 28（§32）起 `MissionDefinition.rules` 可带官方规则数据；`createMissionGame` 只把运行时子集 `{vpFromTp, vpRules}` 放进 `GameState.missionRules`（仅 mission 且带 rules 时写该键，旧状态哈希不变）。`settleTurningPointVp` 从 `vpFromTp` 起按 `vpRules` 顺序结算 transmitting objective 条件（Hivestorm [HG] p.2：任意 transmitting +1VP、multi 严格多于敌方 +1VP，可叠加）并 `addVp` 入账审计；进入下个 TP 时清 `transmitting`。**仍缺**：`ObjectiveState.controller` 与 `transmitting` 没有引擎动作写入路径（INITIATE TRANSMISSION 动作、objective 控制判定口径未实现，后者需核心规则书；§12、§13、§14、§32） |
 | 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）；Stage 21（§25）补齐 `unique`（数据卡专属动作）的通用重建工厂与 `ReplayOptions.uniqueAbilities`（生产能力注册表为空）。仍缺：快照导入只校验载荷形状与步骤头，未在导入时重放全量动作；`unique` 能力定义不随对局存盘 |
 | 战报统计边界 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。Stage 18（§22）补齐**双方伤害输出**（经可选 `DamageObserver` 在重放期间统计实际扣伤，区分对敌输出/承伤、友军误伤与 Hot 自伤；`GameState` 仍不存战斗流水，无回放时 `damageSource = "unavailable"`）并修复中途 `initial` 的 `survivedTps`（以 `completedTps(initial)` 为基数）；Stage 19（§23）把战报刷新、只读逐步回放查看与快照导入导出接入界面（右侧栏复盘面板）。仍缺：实时 `commit` 不落伤害流水；overkill 名义伤害与非伤害效果未统计 |
 | Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
@@ -1009,8 +1010,8 @@
 
 ### 24.4 缺口与未做项（截至 Stage 20）
 
-- 生产任务数据仍为空：本地 [KA]/[TW] 只有地形页，任务图 / objective 坐标 / VP 计分 / 任务胜利条件仍需完整任务包 PDF；拿到后按同一 `MissionDefinition` 注册即可（不改引擎）。
-- 任务计分未实现：`settleTurningPointVp` 仍为空钩子（不按 objective 控制自动加 VP，也不判定 objective 控制归属）；`ObjectiveState.controller` 与 `controlledTps` 无引擎写入路径。
+- 生产任务数据仍为空：本地 [KA]/[TW] 只有地形页，任务图 / objective 坐标 / 部署区多边形仍需官方任务包 PDF（Stage 28 §32 已从 Hivestorm 官方 2 页 PDF 登记规则数据并接 VP 结算，但该 PDF 不含地图/坐标；生产 `MISSION_REGISTRY` 仍为空）。
+- 任务计分在 Stage 20 时未实现；Stage 28（§32）起 `settleTurningPointVp` 已按数据条件结算 VP（Hivestorm transmitting 两条条件），但 `ObjectiveState.controller` 与 `controlledTps` 仍无引擎写入路径，INITIATE TRANSMISSION 动作与 objective 控制判定仍缺官方核心规则口径。
 - 任务模式的部署区只按 `alpha`/`beta` 槽位给定（不支持按阵营位互换/镜像选择），且不做任务专属部署规则（如分批顺序差异）。
 - 界面仍只开无任务开放对战（无任务选择 UI）；`.ros` 导入导出、LLM 设置页等缺口与 §12/§18.8/§23.5 一致。（`unique` 重建工厂已在 Stage 21 完成，见 §25；`.rosz` ZIP 只读导入已在 Stage 22 完成，见 §26。）
 
@@ -1311,3 +1312,53 @@
 - 压缩方式只支持 STORED / DEFLATE；ZIP64、加密、分卷、data descriptor（flag bit 3，压缩长度写在数据之后）的归档直接拒绝——BattleScribe 实际导出的 `.rosz` 通常是标准单卷 DEFLATE，足够覆盖真实文件。
 - 不校验 CRC32（只校验解压长度）；不解析 BattleScribe 的 `.gst` 建表文件（`importRos` 本就不读元数据）。
 - 导入后仍只支持 Legionaries 单 force 子集（§13.2 口径不变），也不支持把 `.rosz` 内容直接转成任务模式军表或 UI 上传入口。
+
+## 32. M9 官方任务规则数据（Hivestorm「The Great Gun Fires」）与数据驱动 VP 结算（Stage 28，已实现）
+
+依据：§12 第 1 行 / [HG] 与 v4「任务包由数据描述、规则取值只来自官方 PDF 并标页码」。本阶段先把已查到的官方任务包来源整理清楚，再落地第一个可严格对齐官方文本的任务规则数据切片：**不编造地图/坐标/控制判定**，不改变开放对战与旧任务包的状态哈希。
+
+### 32.1 官方任务包来源与本地留存（gitignored）
+
+- 官方 Kill Team 下载页：`https://www.warhammer-community.com/en-gb/downloads/kill-team/`；其数据接口为 `POST https://www.warhammer-community.com/api/search/downloads/`，请求体 `{ "index": "downloads_v2", "searchTerm": "", "gameSystem": "kill-team", "language": "english", "page": 1, "hitsPerPage": 500 }`（共 72 条、`totalPages = 1`）。文件直链为 `https://assets.warhammer-community.com/<file>`（`file` 字段原样拼接；加 `/downloads/` 前缀会 403）。
+- Mission Packs 分类共 16 份（含 2 份 Update Log）：Hivestorm The Great Gun Fires、Blood and Zeal、Tomb World Mission Pack、Typhon、Volkus Compound、Deadly Sniper、Lieutenant Titus、The Archivist、Ambull、Joint Ops: Shadowhunt、Joint Ops: Terror on Devlan、Ctesiphus Expedition、Killzone: Armageddon、Killzone: Tomb World、Mission Packs Update Log、Killzone: Tomb World Update Log。本阶段只把 Hivestorm 下载到 `data/sources/official/missions/killteam_missionpacks_hivestorm_eng_07.10.24.pdf`（`data/sources/` 已 gitignore，不入库、不分发；临时抽取结果在 gitignored `data/parsed/`）。
+- 免费 PDF 文本可用 Node 内置 `node:zlib` 解压 `stream...endstream` 后抓 `Tj`/`TJ`，不需要第三方依赖；但**坐标/地图不来自文本抽取**。
+- 抽查说明：Hivestorm 是 **2 页**任务 PDF（p.1 背景与声明、p.2 全部规则），**没有任务地图、objective marker 数量/坐标、部署区多边形**；p.1 明确「This mission is designed to be played using the game sequence and the Transmission crit op from the Team Core Book」——这两项在付费核心书，属于缺口。其它任务包（如 Tomb World、Blood and Zeal、Volkus Compound）多为 NPO/特殊任务包或仍缺核心书引用，本阶段未转成引擎数据。
+
+### 32.2 [HG] p.2 官方规则数据（逐条登记于 `src/data/missions/hivestorm.ts`）
+
+- **MISSION RULES · Facing the Firing**：在 Set up the Battle 步骤随机决定一条中立 killzone edge 同时作为 Massif Ballistus killzone edge。
+- **MISSION RULES · The Great Gun**（每个 TP 应用不同规则）：
+  - TP1 `Hymnals of Firing`：所有 operative Move +1" 直到本 TP 结束；SUPPORT 规则距离要求 +3" 直到本 TP 结束（例 6" → 9"）；不与 Comms Device 通用装备叠加。
+  - TP2 `Calm Before`：No additional rules.
+  - TP3 `Devastating Report`：Strategy phase 的 Ready step，对「与 Massif Ballistus killzone edge 之间在其 control range 内没有 intervening **Heavy** terrain」的每枚 operative 造成 D3+1 伤害（分别掷骰）；随后对「没有 intervening **Light or Heavy** terrain」的每枚 operative 给 1 个 Shockwave token；有 Shockwave token 的友方不能激活/行动，直到所有没有该 token 的友方都已 expended；带 token 的 operative expended 时移除其 token。
+  - TP4 `Aftershock`：所有 operative Move −2"；每次执行 Dash 动作掷 1D6，出 1 则本次最多移动 1"；「The battle ends after four turning points have been completed.」
+- **MISSION ACTION · INITIATE TRANSMISSION（1AP）**：主动干员控制的 1 个 objective marker 变为 transmitting，直到下个 TP 开始；不能在第 1 TP 执行，或处于敌方 operative 的 control range 内时执行。
+- **VICTORY POINTS**：「At the end of each turning point after the first:」——(1) 己方 operative 控制任意 transmitting objective marker ⇒ 1VP；(2) 己方控制的 transmitting objective marker 数多于敌方 ⇒ 1VP（两条各自可叠加结算）。
+
+### 32.3 数据模型与引擎接线
+
+- **`MissionRulesDef`（`src/data/mission.ts`）**：`source` 强制非空；`vpFromTp` / `vpRules`（condition = `controls_any_transmitting` | `controls_more_transmitting_than_enemy`，vp 为正整数，每条带 `source`）；另登记 `missionActions`（ap、禁用 TP、敌方 control range 禁用、effect、source）、`turningPointRules`（move/support/ready-step damage/shockwave/dash stumble 的结构化字段与 source）、`setupRules`、`battleEndsAfterTp`、`note`。`validateMissionDefinition` 对全部字段做形状/取值/重复 id/source 校验；`missionRulesToRuntime` 只取运行时子集 `{ vpFromTp, vpRules }`。
+- **`MissionDefinition.rules?`** 与 **`createMissionGame`**：只有 `mode === "mission"` 且任务定义带 `rules` 时，才写入可选键 `GameState.missionRules`（开放对战与不带 rules 的旧任务包不写该键 ⇒ 旧回放/旧状态哈希不变）。
+- **`ObjectiveState.transmitting?`**：可选布尔字段（缺省视为 false；旧状态/旧快照不写该键）。
+- **`settleTurningPointVp`（`src/engine/engine.ts`）**：开放对战、无 objectives、无 `missionRules`、`tp < vpFromTp` 时直接返回；否则按 `state.teams` 顺序、`vpRules` 顺序判断，满足则 `addVp(..., "mission_objective")` 入账（VP 只增不减，进 `vpLedger`）。Hivestorm 数据 ⇒ TP2/TP3/TP4 结束时：控制任意 transmitting = +1VP；控制数严格多于敌方 = 再 +1VP（1 vs 0 得 2VP；1 vs 1 各 1VP；2 vs 1 时 2 与 1）。
+- **`enterTurningPoint`**：进入下个 TP 时把 `objective.transmitting` 置 false（「until the start of the next turning point」）。
+- **快照（`src/engine/snapshot.ts`）**：校验 `missionRules` 形状（仅 mission 模式允许、vpFromTp ≥ 1、规则 id 唯一、condition 合法、vp ≥ 1）与 `objective.transmitting` 布尔类型；`exportSnapshot` / `importSnapshot` 往返保留这两个字段；畸形值（重算 stateHash 后）仍被结构校验拒绝。
+- **`HIVESTORM_GREAT_GUN_FIRES_RULES`（`src/data/missions/hivestorm.ts`）**：逐条带 `[HG] p.2` 出处；**不是完整任务定义**（没有坐标/部署区/地图），因此生产 `MISSION_REGISTRY` 仍为空，不内置假任务或假坐标。
+
+### 32.4 测试与验收对照（`tests/m9HivestormMission.test.ts`，6 项）
+
+- 规则数据完整性：Hivestorm 规则可校验/注册、每条含 `[HG] p.2`；生产注册表为空；VP 条件/VP 值/TP1–TP4 规则/mission action/setup rule 逐项断言。
+- 畸形 rules 拒绝：缺/空 source、vpFromTp=0、battleEndsAfterTp=0、vpRules 重复 id、vp=0、非法 condition、action ap<0 / 非法 effect / 非法禁用 TP、TP 规则非法 kind/duration、setup 规则非法 pool；注册表重复 id 与非法定义抛错。
+- 运行时接线：带 rules 的任务只写 `{vpFromTp, vpRules}`；不带 rules 的任务与开放对战**不存在 `missionRules` 键**。
+- VP 结算条件：TP1 不结算；TP2 起 1 vs 0 ⇒ 2VP、1 vs 1 ⇒ 各 1VP、2 vs 1 ⇒ 2 与 1、非 transmitting / 无 controller 不计、旧无 rules 任务仍 0–0；`auditVpLedger` 对账通过。
+- 整局流程：真实 Action 打到 TP2 结束触发 `endTurningPoint → settleTurningPointVp`（alpha 2VP、两条流水）；`replayGame` 从 TP2 初始状态重放终局哈希一致且两次逐点哈希一致（N2）；快照往返保留 `missionRules`/`transmitting`；进入 TP3 后 `transmitting` 被清除；`auditState` 通过。
+- 快照拒绝：重算 stateHash 后的畸形 `vp`/`condition`/`transmitting` 与 `open_play` 携带 `missionRules` 均被拒绝。
+- 全量：`pnpm typecheck`、`pnpm test`（40 文件 459 项，其中 Stage 28 新增 6 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 32.5 缺口与未做项（截至 Stage 28）
+
+- **不是可玩的完整 Hivestorm 任务**：官方 2 页 PDF 不含任务地图 / objective marker 数量与坐标 / 部署区多边形，且引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book；因此无法生成完整 `MissionDefinition`，生产 `MISSION_REGISTRY` 仍为空，界面也还没有任务包选择/开局入口。
+- **`ObjectiveState.controller` / `transmitting` 无引擎写入路径**：`INITIATE TRANSMISSION` 尚不是可提交 Action，objective 控制判定（谁 control 一个 objective marker）与 `controlledTps` 累计也仍未实现（控制判定需核心规则书，不臆造）；目前 VP 结算只消费状态中已有的这两个字段（测试用受控场景/手动写入验证）。
+- **每 TP 规则未接引擎**：TP1 Move+1"/SUPPORT+3"、TP3 Ready step D3+1 伤害与 Shockwave token、TP4 Move−2" 与 Dash  stumble、Facing the Firing 随机边仅作为官方结构化数据登记；其中 D3/D6 必须按既有 `rng.ts` 记入 `ReplayStep.rngDraws`（N2），SUPPORT 规则族当前引擎也没有。
+- **其它 15 份 Mission Packs 未转数据**；Approved Ops 2026（地图/地形布局）与 Mission Packs Update Log 只抽查了存在性/勘误，未作为引擎取值来源。
+- 终局仍按 `vp_comparison` 工程口径（`result.basis` 不变）；[HG] p.2 只给 VP 条件与 4 TP 终局，未给平局/全灭细则。

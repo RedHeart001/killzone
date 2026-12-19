@@ -250,18 +250,46 @@ export function enterTurningPoint(state: GameState, tp: number): void {
     op.cannotRetaliate = false;
     op.teleportedThisActivation = false;
   }
+  // transmitting 只持续到下个 TP 开始（[HG] p.2 MISSION ACTION · INITIATE TRANSMISSION；§32）
+  for (const objective of state.objectives) {
+    if (objective.transmitting) objective.transmitting = false;
+  }
+}
+
+/** 某方控制的 transmitting objective 数（Hivestorm VP 条件用；controller 归属见 §32 缺口）。 */
+function transmittingControlledBy(state: GameState, team: TeamId): number {
+  return state.objectives.filter((o) => o.transmitting === true && o.controller === team).length;
 }
 
 /**
- * TP 结束时的 VP 结算钩子。
- * - 无任务开放对战（mode === "open_play"）没有 objectives，也没有任务计分规则：
- *   不结算任何 VP（保持 0–0；[LR] p.1 只允许无任务开局，未给任务 VP 规则）；
- * - 任务包 objective 控制与 VP 计分规则不在本地免费 PDF 中（§12），
- *   这里预留钩子但不臆造规则；待官方任务包数据接入。
+ * TP 结束时的 VP 结算（数据驱动，不内置具体任务规则）。
+ * - 开放对战（mode === "open_play"）或不带 rules 的任务包：不结算任何 VP（保持旧口径）；
+ * - 带 `missionRules` 的任务：从 `missionRules.vpFromTp` 起（Hivestorm = 2，
+ *   "At the end of each turning point after the first"），按 `vpRules` 顺序逐条检查；
+ *   满足即 `addVp` 入账（VP 只增不减，进 `vpLedger`）。
+ * - 目前只结算 transmitting objective 的两条条件（[HG] p.2 VICTORY POINTS，§32）；
+ *   objective 控制归属与 transmitting 标记的写入路径仍缺官方口径 / 未接动作。
  */
 export function settleTurningPointVp(state: GameState): void {
   if (state.mode === "open_play" || state.objectives.length === 0) return;
-  // 任务模式 VP 结算待任务包规则接入（§12 / §13 / §14）。
+  const rules = state.missionRules;
+  if (!rules) return;
+  if (state.tp < rules.vpFromTp) return;
+  for (const team of state.teams) {
+    const own = transmittingControlledBy(state, team);
+    for (const rule of rules.vpRules) {
+      let met = false;
+      if (rule.condition === "controls_any_transmitting") {
+        met = own >= 1;
+      } else if (rule.condition === "controls_more_transmitting_than_enemy") {
+        const enemyBest = state.teams
+          .filter((other) => other !== team)
+          .reduce((best, other) => Math.max(best, transmittingControlledBy(state, other)), 0);
+        met = own > enemyBest;
+      }
+      if (met) addVp(state, team, rule.vp, "mission_objective");
+    }
+  }
 }
 
 /**
