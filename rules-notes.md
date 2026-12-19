@@ -455,7 +455,7 @@
 
 | 项 | 状态 |
 |---|---|
-| 任务包 objective 定义、VP 计分、部署区坐标、任务地图 | **本地 PDF 无法补齐**：[KA]（6 页）与 [TW]（9 页）都只有地形/特殊规则页，没有任务与计分数据。需获取完整任务包 PDF；在此之前 M2 只能做**无任务遭遇战**（[LR] p.1 明确允许「不玩任务、只学基础机制」）或留接口等数据 |
+| 任务包 objective 定义、VP 计分、部署区坐标、任务地图 | **本地 PDF 无法补齐**：[KA]（6 页）与 [TW]（9 页）都只有地形/特殊规则页，没有任务与计分数据。需获取完整任务包 PDF；在此之前 M2 只能做**无任务遭遇战**（[LR] p.1 明确允许「不玩任务、只学基础机制」）或留接口等数据。Stage 20（§24）已建立任务包数据模型 `MissionDefinition` 与校验/注册表/开局入口 `createMissionGame`（生产 `MISSION_REGISTRY` 故意为空，不内置假任务；合成任务包回归见 `tests/m9Mission.test.ts`）；任务图坐标与计分规则仍待官方数据 |
 | CP 是否有上限 | Lite Rules 与 Update Log 均无，**需完整核心规则书（付费），无法从免费件核实**；暂按无上限实现并标注 |
 | 完整核心规则书的地形/Visible/Cover 细则 | 免费件只有零散定义；现有引擎的 `cover.lightRatio/heavyRatio` 是工程近似阈值，待用真实地形校准 |
 | 基座直径 / baseRadius | 官方套件尺寸表未读，测试夹具用 1" 占位 |
@@ -464,7 +464,7 @@
 | `.rosz` 与 `.ros` 支持子集 | Stage 9 只支持未压缩 `.ros` XML、Legionaries 单 force 子集；`.rosz`（ZIP）直接报错；只识别干员 selection、数据卡装备选项与 Mark of Chaos，未知干员/装备/Mark、重复选项与畸形 XML 一律拒绝（不静默忽略），BattleScribe 其它元数据忽略；导出为本项目确定性规范 XML，往返保留编成与声明点数（§13） |
 | 官方胜利条件、平局与全灭规则 | 本地可核实免费 PDF（[LR] p.1–3、[UL]、[LG]、[TW]）只写「一局 4 个 TP（除非任务包另有说明）」与「胜负由任务包决定」，**没有通用终局胜负/平局/全灭规则，也没有无任务模式的官方胜负条款**。Stage 10 的 `BattleResult` / `computeBattleResult` 只是显式标注 `basis: "vp_comparison"` 的工程表示（高 VP 胜、相等平局；开放对战 0–0 平局），不宣称是官方规则；任务包胜利条件接入时替换此口径（§14） |
 | 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局；任务 objective/VP 计分/部署区坐标仍缺数据、不臆造（§13、§14） |
-| 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14） |
+| 任务模式 VP 结算钩子 | `GameState.mode: "mission"` 已进类型与 `settleTurningPointVp` 钩子，`vpLedger` / `addVp` 已可入账审计，但含 objectives 时 `settleTurningPointVp` 仍不改 VP；任务计分规则待官方任务包接入（§12、§13、§14）。Stage 20（§24）起任务模式可由 `MissionDefinition` 开局（部署区/objective/terrain 来自任务数据），计分钩子仍为空 |
 | 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）。仍缺：`unique`（数据卡专属动作）无重建工厂；快照导入只校验载荷形状与步骤头，未在导入时重放全量动作 |
 | 战报统计边界 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。Stage 18（§22）补齐**双方伤害输出**（经可选 `DamageObserver` 在重放期间统计实际扣伤，区分对敌输出/承伤、友军误伤与 Hot 自伤；`GameState` 仍不存战斗流水，无回放时 `damageSource = "unavailable"`）并修复中途 `initial` 的 `survivedTps`（以 `completedTps(initial)` 为基数）；Stage 19（§23）把战报刷新、只读逐步回放查看与快照导入导出接入界面（右侧栏复盘面板）。仍缺：实时 `commit` 不落伤害流水；overkill 名义伤害与非伤害效果未统计 |
 | Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
@@ -866,7 +866,7 @@
 - 仍无第二支官方队伍数据（本地官方 PDF 仅 Legionaries）与任务包数据（[KA]/[TW] 无任务图/objective/VP）；下一支持续切片可补任务包数据模型/校验与合成任务包回归，或在获得官方 PDF 后按同一注册表接入真实队伍与任务包。
 - `.ros` 导入导出仍按 Legionaries 单 force 实现（§13.2/§13.4）；新增队伍需同步扩展 `.ros` 队伍识别与字段映射（或后续改为按 `TeamDefinition` 通用解析）。
 - 知识库采纳结果与编译期 `src/data/legionaries.ts` / `TEAM_REGISTRY` 仍未自动同步（§19.5 口径不变：采纳后按变更内容人工改数据并跑全量测试）。
-- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成，UI 回放/战报/快照接入已在 Stage 19（§23）完成。
+- M9 其他打磨项（战报伤害输出与中途 `survivedTps`、`unique` 动作重建、`updateOrderBelief` 历史接入、前端 LLM 设置页、UI 回放/战报/快照接入、`.rosz` 等）仍列在 §12/§15/§18，留待后续 Stage；引擎层棋盘边界统一已在 Stage 17（§21）完成，战报伤害输出与中途 `survivedTps` 已在 Stage 18（§22）完成，UI 回放/战报/快照接入已在 Stage 19（§23）完成，任务包数据模型与合成任务包回归已在 Stage 20（§24）完成。
 
 ## 21. M9 打磨切片：引擎层棋盘边界统一实现口径（Stage 17，已实现）
 
@@ -979,4 +979,37 @@
 
 - 界面回放是「只读跳到第 N 步看摘要」，不把历史状态渲染回棋盘/不提供播放器式的对象动画；也不支持从该历史帧分叉重写对局（分支对局）。
 - 快照导出/导入只走界面内的文本框（无浏览器文件下载/上传对话框，也不自动写盘）；导入后是否带回放 `initial` 取决于能否用同种子重建开放对战初始状态（非默认军表/任务模式对局会退化终局口径）。
-- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、`unique` 动作无重建工厂、前端 LLM 设置页未做、`.rosz` 未支持）——与 §18.8/§12 一致。
+- 界面仍只开无任务开放对战（无任务包、无 ploy 数据、`unique` 动作无重建工厂、前端 LLM 设置页未做、`.rosz` 未支持）——与 §18.8/§12 一致。（任务包数据模型已在 Stage 20 完成，见 §24；界面仍未接任务选择。）
+
+## 24. M9 打磨切片：任务包数据模型与合成任务包回归（Stage 20，已实现）
+
+依据：表 6-1 M9「每加一支队伍 / 任务包，引擎单测全绿、旧回放不破」的另一半，以及 §12 第 1 行「任务包 objective/VP/部署区/任务图本地免费 PDF 无法补齐」。本阶段**不引入任何规则取值、不编造任务数据**：只建立任务包的数据模型与校验，并用**测试专用合成任务包**验证数据驱动路径；生产任务注册表有意为空。
+
+### 24.1 任务包数据模型（`src/data/mission.ts`）
+
+- **`MissionDefinition`**：`{ id, name, source, note?, dropZones: { slot, polygon }[], objectives: { id, kind, zone, source? }[], terrain: TerrainFeature[] }`；部署区 `slot` 固定 `alpha` / `beta`（对局两方），objective `kind` 沿用引擎既有 `primary` / `secondary`，地形沿用既有 `TerrainFeature`（不新增类型）。
+- **`validateMissionDefinition(mission)`**（纯校验，返回错误清单）：`id`/`name`/`source` 必填非空（`source` 强制给出页码或标注 `synthetic`）；`dropZones` 必须恰好覆盖 alpha 与 beta、不得重复/未知 slot、多边形至少 3 点且坐标为有限数值；`objectives` 可空但 id 不得重复、`kind` 合法、zone ≥ 3 点；`terrain` 可空但 id 不重复、`kind` 属于既有 `TerrainKind` 全集、outline ≥ 3 点。
+- **`buildMissionRegistry(missions)` / `getMissionDefinition(id, registry)`**：与 `buildTeamRegistry` 同形（冻结注册表、拒绝重复 id 与非法定义、只查自有属性防原型键）；**`MISSION_REGISTRY` 为空**（本地无任务数据，绝不内置假任务）。
+- **`missionToSetupData(mission)`**：把定义**深拷贝**翻译成引擎既有状态字段形状（`dropZones` / `objectives`（`controller: null`、`controlledTps: {}`）/ `terrain`），不判定任务控制、不结算 VP（§14 口径不变）。
+- **`checkMissionDropZonesOnBoard(mission, params)`**：部署区顶点是否都在 30″×22″ 棋盘内（数据自检，不替代引擎落点校验）。
+
+### 24.2 任务模式开局（`src/data/missionGame.ts`）
+
+- **`createMissionGame({ seed, alpha, beta, mission, params?, baseRadiusIn?, teams? })`**：先 `validateMissionDefinition` + `checkMissionDropZonesOnBoard`，再复用 `createOpenPlayGame` 建基础状态，最后覆盖 `mode: "mission"`、`dropZones`（任务给定，`choose_drop_zone` 因 `mode !== "open_play"` 被引擎闸门拒绝）、`objectives`、`terrain`。
+- **GameState 形状不变**（不新增字段）⇒ `stateHash`、快照 schema、旧回放完全不受影响；任务计分仍不臆造：`settleTurningPointVp` 保持空钩子，终局仍 `basis: "vp_comparison"`（§14）。
+
+### 24.3 测试与 M9 验收对照（`tests/m9Mission.test.ts`，5 项）
+
+- 注册表：`MISSION_REGISTRY` 为空、原型键返回 null、冻结；合成任务定义自洽可注册查询、部署区在棋盘内。
+- 校验：缺 id/name/source、缺 beta 槽位、slot 重复、未知 slot、objective kind 非法/重复 id/zone 不足 3 点/NaN 坐标、terrain kind 非法、部署区越界、注册表重复 id 与非法定义均给出对应错误。
+- `missionToSetupData` 深拷贝：修改返回数据不污染任务定义。
+- 开局：`mode=mission`、部署区/目标/地形来自任务、12 枚干员、VP 0–0；`start_deployment` 后 `choose_drop_zone` 被拒并给出「只在无任务开放对战合法」；非法任务定义与越界部署区在开局即抛错。
+- M9 核心验收（任务包侧）：合成任务包完整对局 4 TP → `game_end`（VP 0–0、`vp_comparison` 平局），`replayGame` 两次逐点哈希一致、快照往返哈希一致且保留 objectives/terrain、战报聚合任务 objective（`controlledTps` 全 0，不臆造）且 12 枚存活 4 TP、`damageSource = "replay"`——对应「每加一个任务包，引擎单测全绿」；冻结旧回放回归（§20.2）仍通过对应「旧回放不破」。
+- 全量：`pnpm typecheck`、`pnpm test`（30 文件 390 项，其中 Stage 20 新增 5 项）、`pnpm build` 均通过；冻结旧回放回归仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 24.4 缺口与未做项（截至 Stage 20）
+
+- 生产任务数据仍为空：本地 [KA]/[TW] 只有地形页，任务图 / objective 坐标 / VP 计分 / 任务胜利条件仍需完整任务包 PDF；拿到后按同一 `MissionDefinition` 注册即可（不改引擎）。
+- 任务计分未实现：`settleTurningPointVp` 仍为空钩子（不按 objective 控制自动加 VP，也不判定 objective 控制归属）；`ObjectiveState.controller` 与 `controlledTps` 无引擎写入路径。
+- 任务模式的部署区只按 `alpha`/`beta` 槽位给定（不支持按阵营位互换/镜像选择），且不做任务专属部署规则（如分批顺序差异）。
+- 界面仍只开无任务开放对战（无任务选择 UI）；`.ros` 导入导出、LLM 设置页、`unique` 重建工厂等缺口与 §12/§18.8/§23.5 一致。
