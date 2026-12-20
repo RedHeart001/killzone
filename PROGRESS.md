@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`a3a0b99`（Stage 36）
+> 最新 HEAD：`df7b32f`（Stage 37）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -80,7 +80,7 @@
 | 34 | 棋盘 AI 仅接管单一阵营（关闭 / Alpha / Beta）与 AI 面板接管控件 | `2f376ed` |
 | 35 | 棋盘会话 LLM 战术意图接管（脱敏摘要、服务端校验/已保存配置、N1 回退与 `ReplayLog.llmWeights`） | `39ab7d1` |
 | 36 | `.rosz`（ZIP）导出与读写往返（确定性输出、CRC32、无第三方依赖） | `a3a0b99` |
-| 37 | LLM 意图请求取消接入 `AbortSignal`（关闭开关/重置/导入/新请求即中止底层 HTTP） | 待回填 |
+| 37 | LLM 意图请求取消接入 `AbortSignal`（关闭开关/重置/导入/新请求即中止底层 HTTP） | `df7b32f` |
 
 ### Stage 28–37 关键约定
 
