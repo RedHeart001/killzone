@@ -18,7 +18,6 @@ import {
 import { TEAM_REGISTRY } from "../src/data/teams";
 import {
   CHAPTER_TACTIC_IDS,
-  effectiveAccurateRetain,
   isChapterTacticId,
   tacticGrantsRending,
   tacticGrantsSaturate,
@@ -26,7 +25,12 @@ import {
   tacticHardyCritOnFive,
 } from "../src/engine/chapterTactics";
 import { stateHash } from "../src/engine/canonical";
-import { rollAttackDice, rollDefenceDice, resolveShootSequence } from "../src/engine/combat";
+import {
+  effectiveAccurateRetain,
+  rollAttackDice,
+  rollDefenceDice,
+  resolveShootSequence,
+} from "../src/engine/combat";
 import { KT3_PARAMS } from "../src/engine/params";
 import { exportSnapshot, importSnapshot } from "../src/engine/snapshot";
 import type { ActionKind, GameState, Operative, Weapon } from "../src/engine/types";
@@ -88,7 +92,7 @@ function op(over: Partial<Operative> = {}): Operative {
 }
 
 describe("Stage 43 Chapter Tactics：数据与承载（§48）", () => {
-  it("数据表登记 8 项官方 Chapter Tactics，id 与引擎白名单一致；已接入 4 项", () => {
+  it("数据表登记 8 项官方 Chapter Tactics，id 与引擎白名单一致（Stage 44 后已接入 7 项，剩 STEALTHY）", () => {
     expect(AOD_CHAPTER_TACTICS).toHaveLength(8);
     expect(AOD_CHAPTER_TACTICS.map((t) => t.id)).toEqual([...CHAPTER_TACTIC_IDS]);
     expect(AOD_CHAPTER_TACTICS.map((t) => t.name)).toEqual([
@@ -104,10 +108,14 @@ describe("Stage 43 Chapter Tactics：数据与承载（§48）", () => {
     expect(AOD_CHAPTER_TACTICS.every((t) => t.source.startsWith("[AOD] p."))).toBe(true);
     expect([...AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS].sort()).toEqual([
       "aggressive",
+      "dueller",
       "hardy",
+      "mobile",
+      "resolute",
       "sharpshooter",
       "siege_specialist",
     ]);
+    expect(AOD_CHAPTER_TACTICS.filter((t) => !t.implemented).map((t) => t.id)).toEqual(["stealthy"]);
     expect(implementedChapterTacticIds().sort()).toEqual([...AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS].sort());
     // 引擎侧白名单判定
     for (const id of CHAPTER_TACTIC_IDS) expect(isChapterTacticId(id)).toBe(true);

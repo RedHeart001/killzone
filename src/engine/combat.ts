@@ -11,13 +11,15 @@ import type {
   Weapon,
 } from "./types";
 import {
-  effectiveAccurateRetain,
+  tacticGrantsDueller,
   tacticGrantsRending,
   tacticGrantsSaturate,
   tacticGrantsSharpshooter,
   tacticHardyCritOnFive,
+  tacticIgnoresAplChanges,
 } from "./chapterTactics";
 import {
+  accurateRetainCount,
   effectiveHitStat,
   effectiveLethalThreshold,
   hasRule,
@@ -100,6 +102,17 @@ interface RolledDie {
   value: number;
   state: AttackDieState;
   rerolled: boolean;
+}
+
+/**
+ * SHARPSHOOTER 带来的额外 Accurate 1，与武器自带 Accurate 合并（[AOD] p.5）：
+ * [LR] p.3「多个 Accurate x 可视为 Accurate 2」——无自带 Accurate 时保留 1 颗；
+ * 已有 Accurate 时按 2 与自带取较好者（自带 Accurate 3 不因叠加变差）。
+ */
+export function effectiveAccurateRetain(op: Operative, weapon: Weapon): number {
+  const base = accurateRetainCount(weapon);
+  if (!tacticGrantsSharpshooter(op, weapon)) return base;
+  return base === 0 ? 1 : Math.max(base, 2);
 }
 
 /**
@@ -911,6 +924,8 @@ export function resolveFight(
     const selfHp = wounds(selfId);
     const oppHp = wounds(oppId);
     const oppBrutal = hasRule(oppWeapon, "brutal");
+    const selfDueller = tacticGrantsDueller(attackerTurn ? attacker : defender);
+    const oppResolute = tacticIgnoresAplChanges(attackerTurn ? defender : attacker);
 
     type FightChoice =
       | { action: "strike"; die: "normal" | "critical" }
@@ -929,15 +944,17 @@ export function resolveFight(
       const killerCrit = oppC > 0 && oppWeapon.dmgCrit >= selfHp;
       const killerNormal = oppN > 0 && oppWeapon.dmgNormal >= selfHp;
       const canBlockTarget = (target: "normal" | "critical"): boolean => {
-        if (target === "critical") return selfC > 0;
+        // DUELLER（[AOD] p.4）：normal success 可以 1 挡 1 挡掉 critical（敌方武器带 Brutal 时无效）。
+        if (target === "critical") return selfC > 0 || (selfDueller && selfN > 0 && !oppBrutal);
         return selfC > 0 || (selfN > 0 && !oppBrutal);
       };
       let target: "normal" | "critical" | null = null;
       if (killerCrit && canBlockTarget("critical")) target = "critical";
       else if (killerNormal && canBlockTarget("normal")) target = "normal";
       if (target) {
+        // 能用 normal 挡时优先用 normal（挡 critical 只在 DUELLER 且敌方无 Brutal 时可用）。
         const blockDie: "normal" | "critical" =
-          target === "normal" && selfN > 0 && !oppBrutal ? "normal" : "critical";
+          selfN > 0 && !oppBrutal && (target === "normal" || selfDueller) ? "normal" : "critical";
         choice = { action: "block", die: blockDie, target };
       }
     }
@@ -957,7 +974,8 @@ export function resolveFight(
       }
 
       let shockDiscard: "normal" | "critical" | undefined;
-      if (choice.die === "critical" && hasRule(selfWeapon, "shock") && !shockUsed[turn]) {
+      // RESOLUTE（[AOD] p.4）：不受敌方 Shock 武器规则影响 ⇒ 不弃对方骰。
+      if (choice.die === "critical" && hasRule(selfWeapon, "shock") && !shockUsed[turn] && !oppResolute) {
         shockUsed[turn] = true;
         if (oppN > 0) {
           if (attackerTurn) dn--;

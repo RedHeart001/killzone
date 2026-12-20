@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe("Stage 43 Chapter Tactics 选择 UI（jsdom，§48）", () => {
-  it("默认双方 Legionaries：不显示 Chapter Tactic 选择器；切到 Angels of Death 才出现 4 个已接入选项", () => {
+  it("默认双方 Legionaries：不显示 Chapter Tactic 选择器；切到 Angels of Death 才出现已接入选项", () => {
     render(<Page />);
     expect(screen.queryByTestId("alpha-primary-tactic")).toBeNull();
     expect(screen.queryByTestId("beta-primary-tactic")).toBeNull();
@@ -53,6 +53,9 @@ describe("Stage 43 Chapter Tactics 选择 UI（jsdom，§48）", () => {
     expect([...primary.options].map((o) => o.value)).toEqual([
       "",
       "aggressive",
+      "dueller",
+      "resolute",
+      "mobile",
       "hardy",
       "sharpshooter",
       "siege_specialist",
@@ -60,6 +63,9 @@ describe("Stage 43 Chapter Tactics 选择 UI（jsdom，§48）", () => {
     expect([...primary.options].map((o) => o.textContent)).toEqual([
       "（未选）",
       "AGGRESSIVE",
+      "DUELLER",
+      "RESOLUTE",
+      "MOBILE",
       "HARDY",
       "SHARPSHOOTER",
       "SIEGE SPECIALIST",

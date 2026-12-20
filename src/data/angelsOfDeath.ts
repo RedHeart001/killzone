@@ -15,9 +15,10 @@ import type { Weapon, WeaponRule } from "../engine/types";
  *   删除「ELIMINATOR SNIPER 与 HEAVY INTERCESSOR GUNNER 不能同时编入」的限制；
  * - 无阵营选项系统（operativeChoice = null）：本队无需每名干员选 Mark。
  *
- * 规则原文见 rules-notes §45/§48，不在代码中复述。数据卡专属能力只登记标识，未接入引擎；
- * Astartes（重复 Shoot/Fight，Stage 42）与 Chapter Tactics 的 AGGRESSIVE / SHARPSHOOTER /
- * SIEGE SPECIALIST / HARDY（Stage 43）已接入引擎，其余 Chapter Tactics / ploys / 专属能力未接入。
+ * 规则原文见 rules-notes §45/§48/§49，不在代码中复述。数据卡专属能力只登记标识，未接入引擎；
+ * Astartes（重复 Shoot/Fight，Stage 42）、Chapter Tactics 的 AGGRESSIVE / SHARPSHOOTER /
+ * SIEGE SPECIALIST / HARDY（Stage 43）与 DUELLER / RESOLUTE / MOBILE（Stage 44）已接入引擎；
+ * STEALTHY、SIEGE SPECIALIST 的 assist 半边、ploys、专属能力未接入。
  */
 
 export type AngelOfDeathRole =
@@ -436,14 +437,14 @@ export const AOD_CHAPTER_TACTICS: readonly AodChapterTacticDef[] = [
     name: "DUELLER",
     text: "Whenever this operative is fighting or retaliating, each of your normal successes can block one unresolved critical success (unless the enemy operative's weapon has the Brutal weapon rule).",
     source: "[AOD] p.4, p.10",
-    implemented: false,
+    implemented: true,
   },
   {
     id: "resolute",
     name: "RESOLUTE",
     text: "You can ignore any changes to this operative's APL stat and it isn't affected by enemy operatives' Shock weapon rule.",
     source: "[AOD] p.4, p.10",
-    implemented: false,
+    implemented: true,
   },
   {
     id: "stealthy",
@@ -457,7 +458,7 @@ export const AOD_CHAPTER_TACTICS: readonly AodChapterTacticDef[] = [
     name: "MOBILE",
     text: "This operative can perform the Fall Back action for 1 less AP. This operative can perform the Charge action while within control range of an enemy operative, and can leave that operative's control range to do so (but then normal requirements for that move apply).",
     source: "[AOD] p.5",
-    implemented: false,
+    implemented: true,
   },
   {
     id: "hardy",

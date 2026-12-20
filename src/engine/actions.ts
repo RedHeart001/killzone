@@ -1,5 +1,6 @@
 import { circleFitsInZone, distance } from "../geometry";
 import { circleFitsOnBoard } from "./board";
+import { tacticAllowsChargeInControlRange, tacticReducesFallBackAp } from "./chapterTactics";
 import {
   baseTouchesAccessPoint,
   findAccessPoint,
@@ -473,6 +474,13 @@ export function fallBack(
     actorId,
     cost: { ap },
     spec,
+    // Chapter Tactic MOBILE（[AOD] p.5）：Fall Back 少花 1AP。
+    effectiveCost(state, prm) {
+      const op = findOperative(state, actorId);
+      const base = prm.apCost.fallBack;
+      if (!op || !tacticReducesFallBackAp(op)) return { ap: base };
+      return { ap: Math.max(0, base - 1) };
+    },
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
@@ -540,7 +548,14 @@ export function charge(
       ) {
         return false;
       }
-      if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
+      // Chapter Tactic MOBILE（[AOD] p.5）：可在敌方 control range 内开始 Charge（可离开其 control range，
+      // 但落点仍须满足 Charge 的通常要求：停在至少一名敌方 control range 内）。
+      if (
+        enemiesInControlRange(state, op, params.controlRangeIn).length > 0 &&
+        !tacticAllowsChargeInControlRange(op)
+      ) {
+        return false;
+      }
       if (opts.teleport) {
         const t = teleportResult(state, actorId, params);
         if (!t) return false;

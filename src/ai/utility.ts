@@ -669,6 +669,8 @@ function inAnyEnemyControlRange(obs: Observation, actor: CombatantView): boolean
 }
 
 function effectiveAplOf(op: OperativeView): number {
+  // Chapter Tactic RESOLUTE（[AOD] p.4）：忽略 APL 属性的改动（与引擎 effectiveApl 同口径）。
+  if (op.chapterTactics.includes("resolute")) return Math.max(0, op.aplBase);
   const penalty = op.aplPenalties.reduce((sum, p) => sum + p.amount, 0);
   return Math.max(0, op.aplBase - (op.statuses.includes("stunned") ? 1 : 0) - penalty);
 }

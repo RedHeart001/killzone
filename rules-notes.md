@@ -2015,7 +2015,7 @@
 
 - 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。
 - 队伍选择不写入 `GameState`/快照/回放：导入快照按干员 `keywords` 推断回填（若快照含自定义/合成队伍则回落 `legionaries`，`initial` 重建可能失败但不阻塞恢复）。
-- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。
+- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入**。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY` 仍缺（§12/§32.5 不变）；TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
 
 ## 47. M9 打磨切片：Angels of Death 的 Astartes 规则（Stage 42，已实现）
@@ -2123,8 +2123,50 @@
 ### 48.6 口径说明与缺口（截至 Stage 43）
 
 - **SIEGE SPECIALIST 只接入前半（Saturate）**：后半「Whenever this operative is fighting or retaliating, enemy operatives cannot assist」因引擎**尚无 assist 机制**（全仓库无 assist 概念）暂无效果位；待 assist 机制落地后再接。
-- **未接入的 4 项**：DUELLER（1 normal 挡 1 crit，需改 `allocateDefence`）、RESOLUTE（`effectiveApl` 与 `resolveFight` 的 Shock）、STEALTHY（掩体多保留/保留为 critical）、MOBILE（Fall Back −1AP 与在敌方 control range 内 Charge）；它们已在 `AOD_CHAPTER_TACTICS` 登记（`implemented: false`）且快照白名单接受，但引擎不产生效果、界面不提供选择（Stage 44/45）。
+- **未接入的 4 项**：DUELLER（1 normal 挡 1 crit）、RESOLUTE（`effectiveApl` 与 `resolveFight` 的 Shock）、STEALTHY（掩体多保留/保留为 critical）、MOBILE（Fall Back −1AP 与在敌方 control range 内 Charge）；它们已在 `AOD_CHAPTER_TACTICS` 登记且快照白名单接受。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入**；STEALTHY 仍待 Stage 45。
 - **主/副无机制差异**：引擎只按集合判定两项都生效；规范化排序后同一组选择得到同一状态哈希。主/副选同一项在界面/控制器被拒（不叠加），但手工构造的快照若同侧只含一项仍合法。
 - **写键条件**：`chapterTactics` 只写 AOD 干员且只在非空时写 ⇒ 未选战规的 AOD 干员与 Stage 42 逐位一致；Legionaries 干员永不写该键。切换队伍到非 AOD 时界面槽位保留但不生效（新局军表不带战规）。
 - **AI 评分未计入战规加成**：`src/ai/utility.ts` 的 `attackExpectation` 等仍只按武器自带规则估算；对带 SHARPSHOOTER / AGGRESSIVE / SIEGE SPECIALIST / HARDY 的对局只是估值偏差（不影响引擎合法性与结算）。
 - **其余缺口不变**：ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分 / 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口 / 界面不显示 `astartesRepeatUsed`。
+
+## 49. M9 打磨切片：Angels of Death 的 Chapter Tactics 第二批（Stage 44，已实现）
+
+依据：§48.6 的缺口；[AOD] p.4–5 与 p.10 勘误版的 **DUELLER / RESOLUTE / MOBILE**。数据表 `AOD_CHAPTER_TACTICS` 中这三项 `implemented` 置 `true`（已接入 **7/8**，仅剩 STEALTHY 与 SIEGE SPECIALIST 的 assist 半边，§49.3）。**不改 `GameState` 字段、不写旧状态新键** ⇒ 未选战规的干员行为与状态哈希不变，冻结旧回放哈希不变。
+
+### 49.1 规则原文（[AOD] p.4–5，p.10 勘误）
+
+- **DUELLER**：「Whenever this operative is fighting or retaliating, each of your normal successes can block one unresolved critical success (unless the enemy operative's weapon has the Brutal weapon rule).」
+- **RESOLUTE**：「You can ignore any changes to this operative's APL stat and it isn't affected by enemy operatives' Shock weapon rule.」
+- **MOBILE**：「This operative can perform the Fall Back action for 1 less AP.」「This operative can perform the Charge action while within control range of an enemy operative, and can leave that operative's control range to do so (but then normal requirements for that move apply).」
+
+### 49.2 实现（`src/engine/chapterTactics.ts`、`actions.ts`、`combat.ts`、`engine.ts`、`src/ai/utility.ts`）
+
+- `chapterTactics.ts` 新增 `tacticGrantsDueller(op)`、`tacticIgnoresAplChanges(op)`、`tacticReducesFallBackAp(op)`、`tacticAllowsChargeInControlRange(op)`（均为 `hasChapterTactic` 的语义化包装）。`effectiveAccurateRetain` 从 `chapterTactics.ts` 移到 `combat.ts`（避免 `engine.ts → chapterTactics.ts → weapons.ts → engine.ts` 循环依赖；`chapterTactics.ts` 现只 import types）。
+- **MOBILE**：
+  - `fallBack` 新增 `effectiveCost(state, prm)`：`tacticReducesFallBackAp(op)` 时 `ap = max(0, params.apCost.fallBack − 1)`（2 → 1）；`actionCost` / 闸门 / 扣费 / 回放步成本统一走解析后成本（同 Breach 减费机制）。
+  - `charge.canExecute`：「起始不能在敌方 control range 内」的检查在 `tacticAllowsChargeInControlRange(op)` 时跳过；落点仍须满足 Charge 的通常要求（`Move + 2"` 上限、可放置、且停在至少一名敌方 control range 内）——因此可以离开原敌方的 control range，但必须停进某名敌方的 control range。
+- **DUELLER**（`resolveFight` 的固定策略，`allocateDefence` 不改——DUELLER 只适用 fighting/retaliating，不适用 Shoot）：
+  - `selfDueller = tacticGrantsDueller(当前行动方)`；`canBlockTarget("critical")` 对 DUELLER 额外允许 `selfN > 0 && !oppBrutal`（1 个 normal 挡 1 个未解决 critical；敌方武器带 Brutal 时无效）。
+  - 能挡且可选用 normal 时**优先用 normal 挡**（`selfN > 0 && !oppBrutal && (target === "normal" || selfDueller)`），保留 critical。
+  - 攻击方（fighting）与防守方（retaliating）都按各自 `chapterTactics` 判定（对称代码路径）。
+- **RESOLUTE**：
+  - `effectiveApl(op)`：`tacticIgnoresAplChanges(op)` 时直接 `max(0, op.aplBase)`——Stun（−1）与 `aplPenalties`（如 Breach APL −1）都不扣；`aplRemaining` 仍减去实际 `aplSpent`。Stun 状态本身仍会被施加并显示（只是不影响该干员 APL）。
+  - `resolveFight` 的 Shock 弃骰分支要求 `!oppResolute`：敌方武器带 Shock 时（如 Thunder hammer）不会弃掉 RESOLUTE 方的攻击骰。
+  - AI `utility.ts` 的 `effectiveAplOf` 同步按 `OperativeView.chapterTactics.includes("resolute")` 处理。
+- 数据表：`AOD_CHAPTER_TACTICS` 的 `dueller` / `resolute` / `mobile` 标 `implemented: true`；`AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS` 自动变为 7 项（界面选择器与 `setGameChapterTactics` 白名单随之扩展，无需改 UI 代码）。
+
+### 49.3 测试（`tests/m9ChapterTacticsAdv.test.ts` 6 项；Stage 43 的 2 个测试文件同步已接入选项；全量 56 文件 604 项）
+
+- MOBILE：Fall Back 无战规 `actionCost` 2AP / 提交后 `cost {ap:2}`、`aplSpent 2`；有战规 `actionCost` 1AP / `cost {ap:1}`、`aplSpent 1`、位置到位；control range 内 Charge 无战规被拒、有战规可离开 b1 停进 b2 control range（`cost {ap:1}`）；落点不在任何敌方 control range 内仍被拒。
+- DUELLER：攻击方 DUELLER 用 1 normal 挡掉防守方 killer critical（`log[0] = {actor:"attacker", action:"block", die:"normal", blocked:"critical"}`、双方 0 伤）；同场景无战规不能挡（先打 3 伤，随后被 5 伤 critical 击杀：`damageToAttacker 5`、`damageToDefender 3`）；敌方 Power fist（Brutal）时 DUELLER 不能挡 critical（`log` 为两次 strike、`damageToAttacker 7`）。
+- RESOLUTE：Stun + `aplPenalties 1` 下无战规 `effectiveApl 1` / `aplRemaining(已花 1)=0`；有战规 `effectiveApl 3` / `aplRemaining(已花 1)=2`、`(已花 3)=0`；Thunder hammer 的 Shock 对无 RESOLUTE 防守方弃掉其 normal（`log[0].shockDiscard="normal"`、`damageToAttacker 0`），对有 RESOLUTE 的防守方不弃（`log[0]` 无 `shockDiscard`、防守方反击 3 伤、`log[1] = {actor:"defender", action:"strike", die:"normal", damage:3}`）。
+- 数据与 UI 同步：已接入 7 项、仅 `stealthy` 为 `implemented:false`；jsdom 选择器选项扩为 7 个（`AGGRESSIVE / DUELLER / RESOLUTE / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST`）。
+- 回归：其余测试全部通过；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+- 全量：`pnpm typecheck`、`pnpm test`（56 文件 604 项，其中 Stage 44 新增 6 项）、`pnpm build` 均通过。
+
+### 49.4 口径说明与缺口（截至 Stage 44）
+
+- **DUELLER 与固定 Fight 策略**：引擎的确定性 Fight 策略「能击杀优先 Strike」，因此攻击方首手若持有可击杀的 critical 会直接击杀，防守/反击方通常没有机会用 normal 去挡对手的 killer critical；DUELLER 在实测中最直接生效的是攻击方用 normal 挡反击方的 killer critical（§49.3 用例）。反击方的挡骰分支是对称代码路径，口径一致。
+- **RESOLUTE 的 Stun 状态**：`statuses` 里仍会记 `"stunned"`（状态标记与 UI 显示不变、`stunTurns` 照常计时），只是 `effectiveApl` 忽略它；引擎中 Stun 的其它效果目前只有 APL −1，因此没有遗漏的效果位。若未来加入「Stun 影响其它判定」的规则，需要按 RESOLUTE 文本再审。
+- **MOBILE 的 Charge 落点**：仍必须停在至少一名敌方 control range 内（Charge 的通常要求「but then normal requirements for that move apply」）；传送型 Charge 与既有口径一致（在传送后最终站位判定）。
+- **剩余缺口**：STEALTHY（掩体多保留 1 枚或把 1 枚保留为 critical；Stage 45）、SIEGE SPECIALIST 的「敌方不能 assist」半边（无 assist 机制）、ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分 / 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口；AI 效用估值仍未计入 Chapter Tactics 对骰面的加成（仅 `effectiveAplOf` 已同步 RESOLUTE）。

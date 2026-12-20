@@ -1,5 +1,4 @@
 import type { ActionKind, Operative, Weapon } from "./types";
-import { accurateRetainCount } from "./weapons";
 
 /**
  * Angels of Death 的 Chapter Tactics（[AOD] p.4–5）引擎侧标识与判定口径。
@@ -8,9 +7,9 @@ import { accurateRetainCount } from "./weapons";
  *   这里只放引擎 id 与「对结算的影响」的纯函数，不复述数值。
  * - 选择结果落在 `Operative.chapterTactics`（可选数组；缺省不写 ⇒ 旧状态哈希不变）。
  * - 分阶段接入（rules-notes §48/§49）：
- *   已接入 AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST（前半 Saturate）/ HARDY；
- *   DUELLER / RESOLUTE / STEALTHY / MOBILE 与 SIEGE SPECIALIST 的「敌方不能 assist」半边尚未接入
- *   （id 已登记、可被快照校验接受，但不产生效果）。
+ *   Stage 43 接入 AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST（前半 Saturate）/ HARDY；
+ *   Stage 44 接入 DUELLER / RESOLUTE / MOBILE；
+ *   STEALTHY 与 SIEGE SPECIALIST 的「敌方不能 assist」半边尚未接入（id 已登记、可被快照校验接受）。
  */
 export const CHAPTER_TACTIC_IDS = [
   "aggressive",
@@ -61,14 +60,30 @@ export function tacticGrantsSharpshooter(op: Operative, weapon: Weapon): boolean
 }
 
 /**
- * SHARPSHOOTER 带来的额外 Accurate 1，与武器自带 Accurate 合并：
- * [LR] p.3「多个 Accurate x 可视为 Accurate 2」——无自带 Accurate 时保留 1 颗；
- * 已有 Accurate 时按 2 与自带取较好者（自带 Accurate 3 不因叠加变差）。
+ * [AOD] p.4 DUELLER（p.10 勘误版）：「Whenever this operative is fighting or retaliating, each of
+ * your normal successes can block one unresolved critical success (unless the enemy operative's
+ * weapon has the Brutal weapon rule).」近战/反击时 normal 可以 1 挡 1 挡掉 critical。
  */
-export function effectiveAccurateRetain(op: Operative, weapon: Weapon): number {
-  const base = accurateRetainCount(weapon);
-  if (!tacticGrantsSharpshooter(op, weapon)) return base;
-  return base === 0 ? 1 : Math.max(base, 2);
+export function tacticGrantsDueller(op: Operative): boolean {
+  return hasChapterTactic(op, "dueller");
+}
+
+/**
+ * [AOD] p.4 RESOLUTE（p.10 勘误版）：「You can ignore any changes to this operative's APL stat and
+ * it isn't affected by enemy operatives' Shock weapon rule.」
+ */
+export function tacticIgnoresAplChanges(op: Operative): boolean {
+  return hasChapterTactic(op, "resolute");
+}
+
+/** [AOD] p.5 MOBILE 前半：Fall Back 少花 1AP。 */
+export function tacticReducesFallBackAp(op: Operative): boolean {
+  return hasChapterTactic(op, "mobile");
+}
+
+/** [AOD] p.5 MOBILE 后半：可在敌方 control range 内 Charge，并可离开其 control range。 */
+export function tacticAllowsChargeInControlRange(op: Operative): boolean {
+  return hasChapterTactic(op, "mobile");
 }
 
 /**

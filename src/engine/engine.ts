@@ -2,6 +2,7 @@ import { baseGap, distancePointToSegment, pointInPolygon, visibilityRatio } from
 import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
 import { stateHash } from "./canonical";
+import { tacticIgnoresAplChanges } from "./chapterTactics";
 import type { RuleParams } from "./params";
 import { teleportPadControlRangeLink } from "./teleport";
 import type {
@@ -63,8 +64,10 @@ export function isInjured(op: Operative): boolean {
 /**
  * 生效 APL：Stun 期间 −1（[LR] p.3），并叠加临时 APL 减少（如 Breach，[TW] p.4）。
  * 名字类规则后续可再叠加其他修正；下限 0。
+ * Chapter Tactic RESOLUTE（[AOD] p.4）：忽略任何对 APL 属性的改动（Stun 与 aplPenalties 都不扣）。
  */
 export function effectiveApl(op: Operative): number {
+  if (tacticIgnoresAplChanges(op)) return Math.max(0, op.aplBase);
   const penalty = op.aplPenalties.reduce((sum, p) => sum + p.amount, 0);
   return Math.max(0, op.aplBase - (op.statuses.has("stunned") ? 1 : 0) - penalty);
 }
