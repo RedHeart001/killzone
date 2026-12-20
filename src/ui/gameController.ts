@@ -1,6 +1,7 @@
 import {
   DEFAULT_GAME_SEED,
   actionSpecOf,
+  aiHistoryFromReplay,
   aiNextAction,
   applyAction,
   boardTacticalSummary,
@@ -8,6 +9,7 @@ import {
   edgeForPoint,
   exportSessionSnapshot,
   extendAiTurn,
+  forkSessionAt,
   inCounteractWindow,
   legalActionsFor,
   llmIntentWindow,
@@ -1081,6 +1083,57 @@ export function replayStepBy(state: UiState, delta: number): UiState {
   const total = replayLength(state.session);
   const current = state.report.replayFrame?.index ?? state.report.replayIndex ?? 0;
   return seekReplay(state, current + delta);
+}
+
+/**
+ * 从回放第 index 步分叉继续对局（Stage 39，§44）：
+ * - 会话被截断到第 index 步（`forkSessionAt`），状态由 `initial + 前缀` 重放得到（纯函数 ⇒ 与实战一致）；
+ * - AI 运行时按前缀重建公开动作历史与权重；`aiLlmPendingTp`/`aiLlmLast` 清空，`aiLlmEnabled` 保留；
+ * - 选择/预览/错误/通知全部清空，写 info 日志「从回放继续对局」与 notice；
+ * - 缺 initial、序号越界或重放失败时只记错误日志并保留当前对局（不抛错）。
+ */
+export function resumeFromReplay(state: UiState, index: number): UiState {
+  const total = replayLength(state.session);
+  if (!state.session.initial) {
+    const detail = "当前会话缺少可重放的初始状态，无法从回放继续对局";
+    return rejectWithLog(state, "从回放继续对局被拒绝", detail);
+  }
+  if (!Number.isInteger(index) || index < 0 || index > total) {
+    const detail = `回放步数越界：${String(index)} 不在 0..${total}`;
+    return rejectWithLog(state, "从回放继续对局被拒绝", detail);
+  }
+  const forked = forkSessionAt(state.session, index);
+  if (!forked) {
+    const detail = `回放第 ${index} 步重放失败，日志与初始状态不一致`;
+    return rejectWithLog(state, "从回放继续对局被拒绝", detail);
+  }
+  const history = aiHistoryFromReplay(state.session, index);
+  const dropped = total - index;
+  const detail = `回放到第 ${index} / ${total} 步并从这里继续：丢弃后续 ${dropped} 步，历史 ${history.length} 条，TP ${forked.state.tp}`;
+  const patch = appendLog(state, "info", "从回放继续对局", detail);
+  return {
+    ...state,
+    ...patch,
+    session: forked,
+    selectedOperativeId: null,
+    selectedTargetId: null,
+    moveMode: null,
+    measureResult: null,
+    deployPreview: null,
+    movePreview: null,
+    error: null,
+    notice: `已回退到第 ${index} 步并从该处继续对局（丢弃 ${dropped} 步）`,
+    report: {
+      ...initialReportPanel(),
+      open: state.report.open,
+    },
+    ai: {
+      tpWeights: { ...forked.replay.llmWeights },
+      history,
+    },
+    aiLlmPendingTp: null,
+    aiLlmLast: null,
+  };
 }
 
 /** 生成当前状态的快照 JSON 文本（只读，不下载、不写文件）。 */

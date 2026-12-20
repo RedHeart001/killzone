@@ -133,4 +133,42 @@ describe("M9 打磨：复盘面板 UI（jsdom）", () => {
     expect(screen.queryByTestId("replay-controls")).toBeNull();
     expect(screen.getByTestId("report-panel").textContent).toContain("展开后可查看战报");
   });
+
+  it("Stage 39：查看回放到第 N 步后可「从这里继续对局」，截断后续步骤并从该处推进", () => {
+    render(<Page />);
+    // 推 2 步（开始部署 → 选部署区）
+    fireEvent.click(screen.getByTestId("action-start_deployment"));
+    fireEvent.click(screen.getAllByTestId("action-choose_drop_zone")[0]!);
+    const before = useGameStore.getState();
+    const total = before.session.replay.steps.length;
+    expect(total).toBe(2);
+
+    fireEvent.click(screen.getByTestId("report-toggle"));
+    const resumeBtn = screen.getByTestId("replay-resume") as HTMLButtonElement;
+    expect(resumeBtn.disabled).toBe(true); // 未查看回放帧前不可用
+    fireEvent.click(screen.getByTestId("replay-first"));
+    expect((screen.getByTestId("replay-resume") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId("replay-resume").textContent).toContain("丢弃后续 2 步");
+
+    fireEvent.click(screen.getByTestId("replay-next")); // 到第 1 步
+    expect(screen.getByTestId("replay-position").textContent).toContain("1 / 2");
+    expect(screen.getByTestId("replay-resume").textContent).toContain("丢弃后续 1 步");
+
+    fireEvent.click(screen.getByTestId("replay-resume"));
+    const resumed = useGameStore.getState();
+    expect(resumed.error).toBeNull();
+    expect(resumed.session.replay.steps).toHaveLength(1);
+    expect(resumed.session.state.phase).toBe("deploy");
+    expect(resumed.log.at(-1)?.text).toBe("从回放继续对局");
+    expect(resumed.ai.history).toHaveLength(1);
+    expect(screen.getByTestId("event-log").textContent).toContain("从回放继续对局");
+    // 回放面板统计被清空待刷新，位置显示 0 / 1（steps 已截断）
+    expect(screen.getByTestId("replay-position").textContent).toContain("0 / 1");
+    expect((screen.getByTestId("replay-resume") as HTMLButtonElement).disabled).toBe(true);
+
+    // 分叉后可以继续推进（选部署区重新出现）
+    fireEvent.click(screen.getAllByTestId("action-choose_drop_zone")[0]!);
+    expect(useGameStore.getState().session.replay.steps).toHaveLength(2);
+    expect(useGameStore.getState().error).toBeNull();
+  });
 });

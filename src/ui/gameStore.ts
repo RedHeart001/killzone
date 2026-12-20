@@ -26,6 +26,7 @@ import {
   rejectLlmIntentRequest,
   replayStepBy,
   resetGame,
+  resumeFromReplay,
   seekReplay,
   selectOperative,
   selectTarget,
@@ -149,6 +150,8 @@ export interface GameActions {
   refreshReport: () => void;
   seekReplay: (index: number) => void;
   replayStepBy: (delta: number) => void;
+  /** 从回放第 index 步分叉继续对局（截断后续步骤并按前缀重建 AI 历史/权重；Stage 39，§44）。 */
+  resumeFromReplay: (index: number) => void;
   exportSnapshotText: () => void;
   importSnapshotText: (raw: string) => void;
   /** AI 接管单一阵营（"off" 关闭 / Alpha / Beta；只限制 AI 何时行动，不触碰对局状态）。 */
@@ -280,5 +283,10 @@ export const useGameStore = create<GameStore>()((set) => ({
         signal,
       ),
     );
+  },
+  resumeFromReplay: (index) => {
+    cancelLlmRequest();
+    llmRunEpoch += 1;
+    set((s) => resumeFromReplay(s, index));
   },
 }));

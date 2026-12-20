@@ -16,7 +16,7 @@ import {
   type BoardIntentResult,
   type TacticalSummary,
 } from "../ai/intent";
-import { observe, perspectiveTeam } from "../ai/observation";
+import { observe, perspectiveTeam, type OrderHistoryAction } from "../ai/observation";
 import { DEFAULT_WEIGHTS, mergeWeights } from "../ai/utility";
 import { createOpenPlayGame } from "../data/openPlay";
 import {
@@ -798,6 +798,84 @@ export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PAR
     seed,
     ...(initial ? { initial } : {}),
   };
+}
+
+/**
+ * 把会话截断到回放第 index 步并从这里分叉继续（Stage 39，§44）：
+ * - 只保留前 index 步（`seq` 重编为 0..index-1），丢弃之后的步骤与 `llmWeights` 中大于该处 TP 的记录；
+ * - 状态由 `initial + 前缀步骤` 重放得到（引擎纯函数 ⇒ 与实战第 index 步后的状态逐字节一致）；
+ * - `initial`、`params`、`seed` 不变，因此新会话仍可重放、可导出快照（N2/N6）；
+ * - 缺 `initial`、序号越界或中间步骤重放失败时返回 null（不抛错）。
+ */
+export function forkSessionAt(
+  session: UiGameSession,
+  index: number,
+): UiGameSession | null {
+  if (!session.initial) return null;
+  const total = session.replay.steps.length;
+  if (!Number.isInteger(index) || index < 0 || index > total) return null;
+  try {
+    const state = createReplaySession(session.initial, session.replay, session.params).runTo(index);
+    const keptSteps = session.replay.steps.slice(0, index).map((step, seq) => ({ ...step, seq }));
+    const maxTp = state.tp;
+    const keptWeights: ReplayLog["llmWeights"] = {};
+    for (const key of Object.keys(session.replay.llmWeights)) {
+      const tp = Number(key);
+      // 回到第 0 步（setup）时清空全部权重；否则只保留不晚于该处 TP 的权重记录。
+      if (index === 0) continue;
+      if (Number.isInteger(tp) && tp <= maxTp) keptWeights[tp] = { ...session.replay.llmWeights[tp]! };
+    }
+    const replay: ReplayLog = {
+      ...session.replay,
+      steps: keptSteps,
+      llmWeights: keptWeights,
+    };
+    return {
+      state,
+      replay,
+      params: session.params,
+      seed: session.seed,
+      initial: session.initial,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 由回放前缀重建公开动作历史（Stage 39）：回退/跳到第 index 步后，AI 的 `history` 与
+ * 实战同一步时完全一致（信念更新与 LLM 摘要视角都按同一份公开历史计算）。
+ * `tp` 取该步提交前的 `state.tp`（与 `dispatchAction` 的 `extendAiTurn(state.ai, action, prev.tp)` 同口径）。
+ */
+export function aiHistoryFromReplay(session: UiGameSession, index: number): OrderHistoryAction[] {
+  if (!session.initial) return [];
+  const total = session.replay.steps.length;
+  const limit = Math.max(0, Math.min(index, total));
+  if (limit === 0) return [];
+  const out: OrderHistoryAction[] = [];
+  try {
+    const run = createReplaySession(session.initial, session.replay, session.params);
+    for (let i = 0; i < limit; i++) {
+      const step = session.replay.steps[i]!;
+      out.push({ actorId: step.actorId, kind: step.actionKind, tp: run.state.tp });
+      run.advance();
+    }
+  } catch {
+    return [];
+  }
+  return out;
+}
+
+/** 回放第 index 步的状态（完整 GameState；用于从回放分叉/恢复公开历史；失败返回 null）。 */
+export function replayStateAt(session: UiGameSession, index: number): GameState | null {
+  if (!session.initial) return null;
+  const total = session.replay.steps.length;
+  if (!Number.isInteger(index) || index < 0 || index > total) return null;
+  try {
+    return createReplaySession(session.initial, session.replay, session.params).runTo(index);
+  } catch {
+    return null;
+  }
 }
 
 export interface ReplayFrameOperative {

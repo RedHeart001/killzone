@@ -1842,3 +1842,55 @@
 - `requestTacticalIntentFromSummary` 的取消是「立刻返回 + abort 提供商 signal」，不保证忽略 signal 的提供商进程内真正停止（其 Promise 可能继续跑完，但结果已被丢弃且不再占用调用方）。
 - `purpose/timeoutMs/maxAttempts` 仍未在界面暴露（§40.6 不变）；TP 中途重新规划、对话式追问、流式输出仍不做。
 - 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
+
+## 44. M9 打磨切片：从回放第 N 步分叉继续对局（Stage 39，已实现）
+
+依据：§31.5 / §40.6 / §43.4 反复列着的「无暂停/单步回退继续」缺口。本阶段把复盘面板的只读回放升级为「可从这里继续」：引擎纯函数 ⇒ 重放到第 N 步的状态与实战第 N 步后逐字节一致，因此可以截断回放前缀并从该局面继续对局。**不新增官方规则取值、不改引擎/Action/Counteract 等任何规则裁决、不改 `GameState` 字段；唯一写入口仍是 `dispatchAction → applyAction → commit`**。
+
+### 44.1 桥接层（`src/ui/engineBridge.ts`）
+
+- **`forkSessionAt(session, index): UiGameSession | null`**：
+  - 缺 `initial`、序号非整数或越界（`0..steps.length`）⇒ 返回 `null`（不抛错）；
+  - 用 `createReplaySession(initial, replay, params).runTo(index)` 重放出该步后的 `state`（与 `replayFrameAt` 同一重放口径与校验）；
+  - 新回放：`steps` 只保留前 `index` 步并把 `seq` 重编为 `0..index-1`；`llmWeights` 只保留 `tp <= state.tp` 的记录，`index === 0` 时清空；其余回放字段原样；
+  - 返回 `{ state, replay, params, seed, initial }`（`initial` 不变 ⇒ 分叉后仍可重放、可导出快照，N2/N6）；
+  - 不改传入会话（不可变）；中间步骤重放失败时 `catch` 返回 `null`。
+- **`aiHistoryFromReplay(session, index): OrderHistoryAction[]`**：用 `createReplaySession` 逐步推进，按「该步提交前的 `state.tp`」重建公开动作历史 `{ actorId, kind, tp }`——与 `dispatchAction` 里 `extendAiTurn(state.ai, action, prev.tp)` 的记录口径一致；因此分叉后 AI 的信念更新与 LLM 摘要视角与实战同一步完全相同。缺 `initial`/越界/重放失败返回 `[]`（或可用前缀）。
+- **`replayStateAt(session, index): GameState | null`**：完整 `GameState` 只读查询（同上口径），供测试/调用方核对。
+
+### 44.2 控制器与 store（`src/ui/gameController.ts`、`src/ui/gameStore.ts`）
+
+- **`resumeFromReplay(state, index): UiState`**（纯函数）：
+  - 缺 `initial` ⇒ 错误日志「从回放继续对局被拒绝」（detail：缺少可重放的初始状态）；
+  - 序号越界 ⇒ 同日志（detail：`回放步数越界：N 不在 0..total`）；
+  - `forkSessionAt` 失败 ⇒ 同日志（detail：`回放第 N 步重放失败，日志与初始状态不一致`）；三种情况都**原样保留当前对局**并 `error` 置该 detail；
+  - 成功：替换 `session`，清空 `selectedOperativeId / selectedTargetId / moveMode / measureResult / deployPreview / movePreview`，`error=null`，`report` 重置为 `initialReportPanel()`（保留 `open`，视图重新展开），`ai` 设为 `{ tpWeights: forked.replay.llmWeights, history: aiHistoryFromReplay(...) }`，`aiLlmPendingTp=null`、`aiLlmLast=null`（`aiLlmEnabled` 与 `aiControl` 保留）；
+  - 记 info 日志 **「从回放继续对局」**（detail：`回放到第 N / total 步并从这里继续：丢弃后续 D 步，历史 H 条，TP t`）与 notice **「已回退到第 N 步并从该处继续对局（丢弃 D 步）」**。
+- **store action `resumeFromReplay(index)`**：先 `cancelLlmRequest()` 并递增 `llmRunEpoch`（与 `reset`/`importSnapshotText` 同口径：等待中的 LLM 请求被中止、迟到结果丢弃），再 `set(s => resumeFromReplay(s, index))`。
+- `seekReplay` / `replayStepBy` 仍是**只读**查看，不改会话（既有行为与测试不变）。
+
+### 44.3 复盘面板（`src/ui/ReportPanel.tsx`）
+
+- 回看控件下方新增按钮 **`replay-resume`**：文案「从这里继续对局（丢弃后续 N 步）」；`disabled={frame === null}`（未查看回放帧、无 `initial` 或重放失败时不可用）；点击调用 `resumeFromReplay(frame.index)`。
+- 旁注说明「以第 N 步后的局面为起点继续；后续步骤会被截断（引擎纯函数 ⇒ 可复现）」。
+- 组件仍只 import `engineBridge` / `gameStore` / `viewModel`，不出现 `commit(` / `applyAction(`（M6 静态断言保持）。
+
+### 44.4 测试（`tests/m9ResumeReplay.test.ts` 7 项 + `tests/m9ReportUi.test.tsx` +1 项；全量 49 文件 555 项）
+
+- `forkSessionAt`：对 0/1/10/中段/末尾五种下标，分叉状态哈希等于 `replayFrameAt` 的 `stateHash`；`steps` 长度 = index 且 `seq` 连续；`initial`/`seed` 不变；前缀自身可 `replayGame` 重放并得到同一哈希；越界/非整数/缺 `initial` 返回 `null`。
+- `llmWeights` 截断：第 0 步清空；处于 TP1 时只剩 `[1]`；处于 TP2 时剩 `[1,2]`；原会话未被修改。
+- `aiHistoryFromReplay`：下标 0/1/5/末尾都与 `ai.history.slice(0, index)` 完全一致；越界取可用前缀。
+- `resumeFromReplay`（控制器）：清空选择/预览/LLM pending/last，保留开关与接管设置；状态哈希与回放帧一致且与分叉前不同；`ai.history` 截断一致；分叉后可继续 `aiStep`；导出/导入快照后完整重放同哈希；边界三种拒绝（越界/缺 initial/篡改步骤导致重放失败）保留原会话并记错误日志。
+- 分叉后 `aiAutoPlay` 仍能打到终局且可重放（N2）。
+- `seekReplay` 只读对照（不改会话与回放）。
+- jsdom：推 2 步 → 展开复盘 → 未查看回放帧时按钮禁用；点「初始」后文案含「丢弃后续 2 步」；「下一步」到第 1 步后文案变为「丢弃后续 1 步」；点击后回放截断为 1 步、阶段回到 deploy、AI 历史 1 条、日志含「从回放继续对局」、位置显示 `0 / 1`、按钮重新禁用；分叉后可再次选部署区推进。
+- 架构回归：`tests/m6Architecture.test.ts`（Action 单入口、组件层 import 白名单、`viewModel` 与 `gameController` import 严格相等）与 `tests/m8Architecture.test.ts`（12 条 API 路由）保持通过。
+- 全量：`pnpm typecheck`、`pnpm test`（49 文件 555 项，其中 Stage 39 新增 8 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+### 44.5 缺口与未做项（截至 Stage 39）
+
+- 「暂停」是「回看 + 从这里继续」的语义，不是自动推演的运行中暂停：`aiLlmAutoPlay` 两次 TP 等待之间仍是同步长循环（事件循环不被打断，长局阻塞主线程；受 `AI_AUTO_MAX_STEPS` 保护）。
+- 分叉会**丢弃**后续步骤（不可撤销地覆盖当前会话回放）；没有「保留分支树/多分支回放」或「分叉前自动导出快照」。分叉前想保留原局需先手动导出快照。
+- `llmWeights` 按 `tp <= 分叉处 TP` 保留：若在同一 TP 内回退，该 TP 已记录的权重仍保留（回退到 TP 开场前则不会重复请求该 TP 的 LLM 意图——`prepareLlmIntentRequest` 认为该 TP 已记录）。这是「同 TP 权重一致」的保守选择，未做更细粒度（按步）的权重失效。
+- `resumeFromReplay` 不恢复「截止到分叉步的战报/回放帧」（`report` 被清空待刷新，属预期）；`aiControl` 保持原设置（若分叉点归属与设置不一致，AI 推演会按 Stage 34 规则拒绝/暂停）。
+- 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。

@@ -156,6 +156,7 @@ export function ReportPanel() {
   const refreshReport = useGameStore((s) => s.refreshReport);
   const seekReplay = useGameStore((s) => s.seekReplay);
   const replayStepBy = useGameStore((s) => s.replayStepBy);
+  const resumeFromReplay = useGameStore((s) => s.resumeFromReplay);
   const exportSnapshotText = useGameStore((s) => s.exportSnapshotText);
   const importSnapshotText = useGameStore((s) => s.importSnapshotText);
   const [snapshotDraft, setSnapshotDraft] = useState("");
@@ -286,6 +287,22 @@ export function ReportPanel() {
                 下一步为：{stepLabels[frame.index]}
               </div>
             )}
+            <div className="replay-row replay-resume-row">
+              <button
+                type="button"
+                className="btn btn-small"
+                data-testid="replay-resume"
+                disabled={frame === null}
+                onClick={() => {
+                  if (frame) resumeFromReplay(frame.index);
+                }}
+              >
+                从这里继续对局（丢弃后续 {total - currentIndex} 步）
+              </button>
+              <span className="panel-hint">
+                以第 {currentIndex} 步后的局面为起点继续；后续步骤会被截断（引擎纯函数 ⇒ 可复现）。
+              </span>
+            </div>
           </div>
 
           <div className="snapshot-controls" data-testid="snapshot-controls">
