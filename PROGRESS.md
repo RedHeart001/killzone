@@ -1,8 +1,8 @@
 # KillZone Local 项目进度记录
 
-> 更新时间：2026-12-19
+> 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`67e4b49`（Stage 31b）
+> 最新 HEAD：`327e031`（Stage 32）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **42 个测试文件 / 472 项全部通过** |
+| `pnpm test` | **43 个测试文件 / 482 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -27,6 +27,7 @@
 - `GameState` 状态模型、`stateHash` 规范化哈希、CP/VP 台账与 `auditState` 审计。
 - 快照导出/导入（中断恢复、版本/哈希/结构校验）与回放日志（`ActionSpec` 可重建动作、逐步骤重放、单步查看）。
 - 战报：VP/CP 曲线、objective 控制时长、存亡/失能、存活 TP、伤害来源统计（含可选 `DamageObserver`，不写入状态哈希）。
+- 任务规则数据驱动的引擎能力：objective 控制（APL contesting，[W-CR] 二手口径 + 几何近似）、`controlledTps` 累计、`INITIATE TRANSMISSION` 任务动作，以及 Hivestorm 的 transmitting VP 结算、TP Move 修正、TP4 Dash 失误、随机 Massif Ballistus edge、TP3 Ready step 伤害与 Shockwave token。
 
 ### 军表与数据驱动
 
@@ -50,7 +51,7 @@
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–31b）
+## 3. M9 打磨阶段完成记录（Stage 16–32）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -71,14 +72,18 @@
 | 30 | TP4 Aftershock Dash 掷骰失误（1D6 出 1 最多走 1″） | `6b6479f` |
 | 31a | Facing the Firing 随机 Massif Ballistus edge + TP3 地形几何工具 + Light 地形类型 | `fe5dc4f` |
 | 31b | TP3 Devastating Report：Ready step D3+1 伤害与 Shockwave token | `67e4b49` |
+| 32 | objective 控制（APL contesting）与 `INITIATE TRANSMISSION` 任务动作 | `327e031` |
 
-### Stage 28–31b 关键约定
+### Stage 28–32 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
 - 任务可选字段（`missionRules`、`massifBallistusEdge`、`ObjectiveState.transmitting`）均纳入快照校验与往返。
 - 任务规则数据只登记官方文本可核对部分；任何几何近似（TP3 intervening terrain 判定）在 `rules-notes.md` 显式标注为工程近似，不冒充官方三维 targeting lines。
 - D3 口径：掷 1D6 后除以 2 向上取整（`ceil(D6/2)`）；D6/D3 掷骰统一走 `rng.ts` 的 `preRoll/resolve` 并记入 `ReplayStep.rngDraws`。
+- objective 控制口径来自 Wahapedia 二手转录（`[W-CR]`，待官方核心书 PDF 页码核对）：marker 40mm、control range 内 contest、总 APL 严格多数者控制、平手无人控制、动作进行期间控制不变；contest 几何用 `objective.zone` + marker 中心可见作工程近似（见 `rules-notes.md` §37）。
+- 运行时 `MissionActionRuntime` 不含 `name`/`source`，`missionRulesToRuntime` 仅在 `missionActions` 非空时写该可选键；`initiate_transmission` 已纳入 `ActionSpec` 可重建动作与快照校验。
+- controller 刷新限定在 `mode === "mission"` 且带 `missionRules` 的对局，只在可能改变争夺的动作 commit 完成后与 TP 结束时执行；`endTurningPoint` 先刷新并累计 `controlledTps` 再结算 transmitting VP；开放对战/旧任务状态哈希不变。
 
 ## 4. 当前缺口与后续待办
 
@@ -89,18 +94,19 @@
 - 已通过网络检索确认（标注为在线二手来源，待官方 PDF 页码核对）：
   - Core Rules Markers：objective marker 40mm；contesting 按 control range；控制权按 contesting operatives 总 APL 严格多数；action 期间控制不变。
   - Approved Ops 2026 的 `Transmission` crit op 文案与 Hivestorm 一致；官方 Approved Ops 2026 Tournament Companion PDF 含 Armageddon/Volkus/Tomb World/Hivesprawl 地图，可作为后续坐标转译来源。
-- 尚未实现：
-  - `ObjectiveState` 的 APL 控制判定与 `controlledTps` 写入路径。
-  - `INITIATE TRANSMISSION` 动作（`ActionKind` / `ActionSpec` / 快照 / 回放）。
+- 尚未实现 / 待核对：
+  - contest 几何为工程近似（以 `objective.zone` + marker 中心可见近似 control range），待官方核心规则书 PDF 页码核对后校准。
+  - Hivestorm 任务地图 / objective 坐标 / 部署区多边形缺失，`Transmission crit op` 与 `game sequence` 在付费 Team Core Book；界面尚无任务包选择/任务模式开局入口。
   - TP1 SUPPORT 规则距离 +3″（引擎尚无 SUPPORT 规则族）。
-  - 真实任务地图/objective 坐标人工转译与生产任务数据注册。
+  - 真实任务地图/objective 坐标人工转译（如 Approved Ops 2026）与生产任务数据注册。
+  - 界面尚未展示任务 objective 的 controller / controlledTps / transmitting / `massifBallistusEdge` / Shockwave token 与完整任务规则、VP 规则说明。
 
 ### 其它
 
 - 仍无第二支官方队伍数据；`.ros` 导入导出仍只支持 Legionaries 单 force 子集；`.rosz` 无导出。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
 - LLM 仅服务端自演，未接管当前棋盘会话；AI 推演未区分「只接管某一阵营」；无暂停/单步回退继续。
-- 界面尚未显示 `massifBallistusEdge` / Shockwave token / 完整任务规则面板与战报 VP 规则说明。
+- 界面尚未显示 `massifBallistusEdge` / Shockwave token / objective controller、controlledTps、transmitting / 完整任务规则面板与战报 VP 规则说明。
 - 3D 棋盘（可选）未做。
 
 ## 5. 常用验证命令
