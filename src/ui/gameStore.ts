@@ -54,6 +54,15 @@ function getBoardIntentFetch(): BoardIntentFetch {
 
 /** 每次发起/取消 LLM 意图等待递增：旧请求回来时若代数已变，丢弃结果不改当前状态。 */
 let llmRunEpoch = 0;
+/** 当前等待中的请求控制器（Stage 37，§42）：取消/切开关/重置/导入/新请求时中止底层 HTTP。 */
+let llmAbortController: AbortController | null = null;
+
+/** 中止进行中的 LLM 意图请求（若有）。幂等；不影响代数（调用方自行递增）。 */
+function cancelLlmRequest(): void {
+  const controller = llmAbortController;
+  llmAbortController = null;
+  if (controller && !controller.signal.aborted) controller.abort();
+}
 
 /**
  * 执行一次带等待态的异步控制器调用：
@@ -66,9 +75,13 @@ async function runWithLlmPending(
   run: (
     onPending: (pending: UiState) => void,
     shouldContinue: () => boolean,
+    signal: AbortSignal,
   ) => Promise<UiState>,
 ): Promise<void> {
+  cancelLlmRequest();
   const epoch = ++llmRunEpoch;
+  const controller = new AbortController();
+  llmAbortController = controller;
   // store 里最后一次由本次推演发布的状态（起始态或等待态）；对局推进/重置/导入/关开关后不再匹配。
   let lastPublished = useGameStore.getState();
   const compatible = (state: UiState): boolean =>
@@ -94,7 +107,12 @@ async function runWithLlmPending(
   };
   const shouldContinue = (): boolean =>
     llmRunEpoch === epoch && compatible(useGameStore.getState());
-  const result = await run(onPending, shouldContinue);
+  let result: UiState;
+  try {
+    result = await run(onPending, shouldContinue, controller.signal);
+  } finally {
+    if (llmAbortController === controller) llmAbortController = null;
+  }
   if (llmRunEpoch !== epoch) return;
   const current = useGameStore.getState();
   if (!compatible(current)) {
@@ -158,7 +176,11 @@ export type GameStore = UiState & GameActions;
 export const useGameStore = create<GameStore>()((set) => ({
   ...createInitialUiState(),
   dispatch: (action) => set((s) => dispatchAction(s, action)),
-  reset: (seed) => set((s) => resetGame(s, seed)),
+  reset: (seed) => {
+    cancelLlmRequest();
+    llmRunEpoch += 1;
+    set((s) => resetGame(s, seed));
+  },
   updateSeedDraft: (value) => set((s) => setSeedDraft(s, value)),
   setTool: (tool) => set((s) => setActiveTool(s, tool)),
   selectOperative: (id) => set((s) => selectOperative(s, id)),
@@ -179,13 +201,19 @@ export const useGameStore = create<GameStore>()((set) => ({
   seekReplay: (index) => set((s) => seekReplay(s, index)),
   replayStepBy: (delta) => set((s) => replayStepBy(s, delta)),
   exportSnapshotText: () => set((s) => exportSnapshotText(s)),
-  importSnapshotText: (raw) => set((s) => importSnapshotText(s, raw)),
   setAiControl: (control) => set((s) => setAiControl(s, control)),
   aiStep: () => set((s) => aiStep(s)),
   aiAutoPlay: () => set((s) => aiAutoPlay(s)),
+  // 重置/导入会替换会话：取消等待中的 LLM 请求并丢弃其迟到结果（Stage 37）。
+  importSnapshotText: (raw) => {
+    cancelLlmRequest();
+    llmRunEpoch += 1;
+    set((s) => importSnapshotText(s, raw));
+  },
   setAiLlmEnabled: (enabled) =>
     set((s) => {
       if (s.aiLlmEnabled === enabled) return s;
+      cancelLlmRequest();
       llmRunEpoch += 1;
       return setAiLlmEnabled(s, enabled);
     }),
@@ -196,9 +224,21 @@ export const useGameStore = create<GameStore>()((set) => ({
       set((s) => rejectLlmIntentRequest(s, prepared.detail));
       return;
     }
+    cancelLlmRequest();
     const epoch = ++llmRunEpoch;
+    const controller = new AbortController();
+    llmAbortController = controller;
     set((s) => beginLlmIntent(s, prepared.request));
-    const transport = await sendLlmIntentRequest(prepared.request, getBoardIntentFetch());
+    let transport;
+    try {
+      transport = await sendLlmIntentRequest(
+        prepared.request,
+        getBoardIntentFetch(),
+        controller.signal,
+      );
+    } finally {
+      if (llmAbortController === controller) llmAbortController = null;
+    }
     if (llmRunEpoch !== epoch) return;
     set((s) => finishLlmIntent(s, prepared.request, transport));
   },
@@ -214,8 +254,8 @@ export const useGameStore = create<GameStore>()((set) => ({
       );
       return;
     }
-    await runWithLlmPending(start, (onPending, shouldContinue) =>
-      runAiLlmStep(start, getBoardIntentFetch(), onPending, shouldContinue),
+    await runWithLlmPending(start, (onPending, shouldContinue, signal) =>
+      runAiLlmStep(start, getBoardIntentFetch(), onPending, shouldContinue, signal),
     );
   },
   aiLlmAutoPlay: async () => {
@@ -230,8 +270,15 @@ export const useGameStore = create<GameStore>()((set) => ({
       );
       return;
     }
-    await runWithLlmPending(start, (onPending, shouldContinue) =>
-      runAiLlmAutoPlay(start, getBoardIntentFetch(), AI_AUTO_MAX_STEPS, onPending, shouldContinue),
+    await runWithLlmPending(start, (onPending, shouldContinue, signal) =>
+      runAiLlmAutoPlay(
+        start,
+        getBoardIntentFetch(),
+        AI_AUTO_MAX_STEPS,
+        onPending,
+        shouldContinue,
+        signal,
+      ),
     );
   },
 }));

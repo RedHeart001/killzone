@@ -1728,7 +1728,7 @@
 ### 40.6 缺口与未做项（截至 Stage 35）
 
 - LLM 意图只在每个 TP 开场 Strategy 掷骰前请求/生效；TP 中途不重新规划，不做对话式追问、流式输出或多轮协商；`purpose` 缺省固定 `firefight`（复用 §30 的任务指派），界面未暴露 `purpose/timeoutMs/maxAttempts` 选择。
-- 请求取消是「丢弃迟到结果 + 旧推演不再继续请求/提交」，未给 HTTP 请求接 `AbortSignal` 中止底层网络调用；自动推演在两次 TP 等待之间仍是同步长循环（本地推演快，长局阻塞主线程，仍受 `AI_AUTO_MAX_STEPS` 上限保护）。
+- 请求取消是「丢弃迟到结果 + 旧推演不再继续请求/提交」，未给 HTTP 请求接 `AbortSignal` 中止底层网络调用；自动推演在两次 TP 等待之间仍是同步长循环（本地推演快，长局阻塞主线程，仍受 `AI_AUTO_MAX_STEPS` 上限保护）。——**底层 HTTP `AbortSignal` 已于 Stage 37（§42）接入**（关闭开关/重置/导入/新请求/推演开始时 abort）。
 - `aiLlmEnabled` 与 `aiLlmLast` 只存 `UiState`：`resetGame` 归零关闭、导入快照保留开关但清空 pending/last（权重从快照 `replay.llmWeights` 恢复），不随快照/回放保存开关本身；真实在线提供商仅通过已保存配置与测试打桩验证，无联网集成测试（测试纪律要求不联网）。
 - 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
 
@@ -1759,4 +1759,47 @@
 - `.rosz` 仍只支持 Legionaries 单 force 子集与单 `.ros` 条目；不支持 `.gst`/多 force/多队伍导出（第二支官方队伍数据仍缺，§12）。
 - 导出不写目录条目、不写 extra 字段、不写 UTF-8 文件名 flag（非 ASCII 军表名仍在 XML 内容里，文件名固定 ASCII 默认名）；ZIP64/分卷/加密仍不支持（与导入口径一致）。
 - 界面仍未提供 `.ros` / `.rosz` 上传或下载入口（军表导入导出只在数据层与测试中可用）；导入不校验 CRC32、不解析 `.gst` 建表文件（§26.4 不变）。
+- 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
+
+## 42. M9 打磨切片：LLM 意图请求取消接入 `AbortSignal`（Stage 37，已实现）
+
+依据：§40.6 记录的缺口「请求取消是『丢弃迟到结果 + 旧推演不再继续请求/提交』，未给 HTTP 请求接 `AbortSignal` 中止底层网络调用」。本阶段**不新增官方规则取值、不改引擎/状态/回放/Action 合法性**，只让等待中的棋盘 LLM 意图请求真正可被中止：取消/关闭开关/重置/导入新局时立即 `abort()` 底层 HTTP，且被中止的请求不写权重、不记回退。
+
+### 42.1 控制器传输层（`src/ui/gameController.ts`）
+
+- **`BoardIntentFetch`** 的 `init` 增加可选 `signal?: AbortSignal`（旧调用/旧测试不传 signal 时行为不变）。
+- **`BoardIntentTransportResult`** 的错误分支新增可选 `aborted?: true`：表示请求**被调用方取消**，不是提供商/网络错误（`reason` 仍记 `provider_error` 以保持形状兼容，判定以 `aborted` 为准）。
+- **`sendLlmIntentRequest(request, fetchImpl, signal?)`**：
+  1. 调用前 `signal?.aborted` ⇒ **不发网络请求**，直接返回 `{ ok:false, reason:"provider_error", aborted:true, error:"LLM 意图请求已被调用方取消（AbortSignal）" }`；
+  2. 把 `signal` 透传给 `fetchImpl` 的 `init.signal`；
+  3. 底层抛错时若 `signal?.aborted` ⇒ 归为 `aborted`（不当作 `provider_error` 的网络失败）；`fetch` 返回后若 `signal?.aborted` 同样归为 `aborted`；
+  4. 无 `signal` 时完全保持 §40 原行为（网络异常 ⇒ `provider_error`）。
+- **`finishLlmIntent`**：收到 `aborted` 传输结果时（且 `aiLlmPendingTp === request.tp`）记 **info「LLM 意图请求已取消」**（detail：`TP n · 请求在等待期间被中止（AbortSignal），未写权重，AI 推演改用当前已记录/默认权重`），只清 `aiLlmPendingTp`、`notice`、`error` 归 null；**不写** `ReplayLog.llmWeights` / `ai.tpWeights`、**不更新** `aiLlmLast`、不记「回退默认权重」、不记「已过期」。
+- **`aiLlmStep(state, fetchImpl, onPending?, shouldContinue?, signal?)`** 与 **`aiLlmAutoPlay(state, fetchImpl, maxSteps?, onPending?, shouldContinue?, signal?)`**：新增可选的 `signal` 并透传给 `sendLlmIntentRequest`；若传输结果为 `aborted` ⇒ 调一次 `finishLlmIntent`（记取消、清 pending）后**立即返回**：`aiLlmStep` 不替该 TP 推演一步，`aiLlmAutoPlay` 不再发起后续 TP 请求/推演。其余路径（成功、N1 回退、等待中拒绝、单阵营接管暂停、步数上限）逐字不变。
+
+### 42.2 Store 层取消（`src/ui/gameStore.ts`）
+
+- 模块级 `llmAbortController: AbortController | null` 与 `cancelLlmRequest()`（幂等：取出控制器、置 null、未中止则 `abort()`）。
+- 触发中止的入口（同时递增 `llmRunEpoch`，迟到结果照旧丢弃）：
+  - `setAiLlmEnabled` 值变化时；
+  - `reset`（新开一局）与 `importSnapshotText`（导入快照替换会话）时；
+  - `requestLlmIntent` 发起新请求前（若已有等待中的请求）；
+  - `runWithLlmPending`（`aiLlmStep` / `aiLlmAutoPlay`）开始时。
+- 每个进行中的异步操作各自持有自己的 `AbortController`，结束时只在仍是当前控制器时才清空引用（`finally`）；`signal` 经 `run(onPending, shouldContinue, signal)` 传给控制器层。旧请求若在 `abort()` 后仍迟到返回，`llmRunEpoch` 不匹配 ⇒ 照旧丢弃，不覆盖状态。
+- 关闭开关后 `AbortSignal` 事件的拒绝不会产生 error 横幅、回退日志或权重（测试覆盖）。
+
+### 42.3 测试（`tests/m9LlmBoard.test.ts` +2 项、`tests/m9LlmBoardUi.test.tsx` +2 项；全量 48 文件 544 项）
+
+- 控制器：`sendLlmIntentRequest` 把 `AbortSignal` 透传给 `fetchImpl`；预先中止不发请求直接 `aborted`；请求进行中被中止（底层抛 `AbortError`）同样 `aborted`；不带 signal 时仍是 `provider_error` 且无 `aborted`。
+- 控制器：`finishLlmIntent` 收到 `aborted` ⇒ 记「LLM 意图请求已取消」、`aiLlmPendingTp=null`、`error=null`、不写 `ReplayLog.llmWeights`/`ai.tpWeights`、`aiLlmLast` 不变；`aiLlmStep` 取消后不推演（步数不变）、`aiLlmAutoPlay` 只发起 1 次请求即停。
+- jsdom：等待中的请求收到的 `init.signal` 是 `AbortSignal` 且未中止；关闭开关立刻 `signal.aborted === true` 且清 pending；重新开启再请求后用「新开一局」重置同样中止旧请求且新局归零。
+- jsdom：底层 `fetch` 监听 `AbortSignal` 后以 `AbortError` 拒绝时，关闭开关不产生 error 横幅、不记回退/过期日志、不写权重。
+- 架构回归：`tests/m6Architecture.test.ts` 的 Action 单入口断言（`commit(` 仅 `engineBridge.ts:1`、`applyAction(` 仅 `engineBridge` 定义与 `gameController.dispatchAction` 一次调用、`dispatchAction` 切片内计数 1）、`tests/m8Architecture.test.ts` 的 12 条 API 路由与无定时器断言全部保持通过；无新增 API 路由、无定时器（用 `AbortController`，未用 `setTimeout` 中止）。
+- 全量：`pnpm typecheck`、`pnpm test`（48 文件 544 项，其中 Stage 37 新增 4 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+
+### 42.4 缺口与未做项（截至 Stage 37）
+
+- 取消只作用于客户端 HTTP 请求（`fetch` 的 `AbortSignal`）：服务端 `POST /api/llm/board-intent` 的提供商调用仍由 `timeoutMs`（缺省 4000ms）约束，不会因客户端断开提前中止（会话已结束的调用会白跑一次，但不影响客户端状态）；未给路由接 `request.signal`。
+- `AbortSignal` 只用于取消，不用于「切换为更长超时」等其它语义；`purpose/timeoutMs/maxAttempts` 仍未在界面暴露（§40.6 不变）。
+- TP 中途重新规划、对话式追问、流式输出仍不做；`aiLlmEnabled`/`aiLlmLast` 仍只存 `UiState`。
 - 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。

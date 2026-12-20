@@ -562,7 +562,13 @@ export const BOARD_INTENT_ENDPOINT = "/api/llm/board-intent";
 /** 测试/运行时可注入的 fetch 形状（只要求 POST JSON 并返回可解析 JSON 的响应）。 */
 export type BoardIntentFetch = (
   input: string,
-  init: { method: "POST"; headers: Record<string, string>; body: string },
+  init: {
+    method: "POST";
+    headers: Record<string, string>;
+    body: string;
+    /** Stage 37（§42）：取消等待 / 切换开关 / 重置 / 导入时用于中止底层 HTTP 请求。 */
+    signal?: AbortSignal;
+  },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 export type AiLlmRejectCode = "disabled" | "game_end" | "not_window" | "already_recorded" | "pending";
@@ -582,7 +588,13 @@ export type AiLlmPrepareResult =
 
 export type BoardIntentTransportResult =
   | { ok: true; response: unknown }
-  | { ok: false; reason: "provider_error" | "invalid_schema"; error: string };
+  | {
+      ok: false;
+      reason: "provider_error" | "invalid_schema";
+      error: string;
+      /** Stage 37：请求被 AbortSignal 取消（不是提供商错误，不按 N1 写默认权重）。 */
+      aborted?: true;
+    };
 
 function llmFallbackReasonLabel(reason: string | null): string {
   switch (reason) {
@@ -682,21 +694,32 @@ export function beginLlmIntent(state: UiState, request: AiLlmRequest): UiState {
 export async function sendLlmIntentRequest(
   request: AiLlmRequest,
   fetchImpl: BoardIntentFetch,
+  signal?: AbortSignal,
 ): Promise<BoardIntentTransportResult> {
+  const abortedResult = (): BoardIntentTransportResult => ({
+    ok: false,
+    reason: "provider_error",
+    error: "LLM 意图请求已被调用方取消（AbortSignal）",
+    aborted: true,
+  });
+  if (signal?.aborted) return abortedResult();
   let res: { ok: boolean; status: number; json(): Promise<unknown> };
   try {
     res = await fetchImpl(BOARD_INTENT_ENDPOINT, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ summary: request.summary }),
+      ...(signal !== undefined ? { signal } : {}),
     });
   } catch (error) {
+    if (signal?.aborted) return abortedResult();
     return {
       ok: false,
       reason: "provider_error",
       error: `请求 ${BOARD_INTENT_ENDPOINT} 失败：${error instanceof Error ? error.message : String(error)}`,
     };
   }
+  if (signal?.aborted) return abortedResult();
   let payload: unknown;
   let hasJson = false;
   try {
@@ -736,6 +759,22 @@ export function finishLlmIntent(
   transport: BoardIntentTransportResult,
 ): UiState {
   if (state.aiLlmPendingTp !== request.tp) return state;
+  if (!transport.ok && transport.aborted) {
+    // Stage 37：被调用方取消（AbortSignal）——不记回退、不写权重、不更新 aiLlmLast。
+    const patch = appendLog(
+      state,
+      "info",
+      "LLM 意图请求已取消",
+      `TP ${request.tp} · 请求在等待期间被中止（AbortSignal），未写权重，AI 推演改用当前已记录/默认权重`,
+    );
+    return {
+      ...state,
+      ...patch,
+      aiLlmPendingTp: null,
+      notice: null,
+      error: null,
+    };
+  }
   const game = state.session.state;
   if (
     state.session.seed !== request.baseSeed ||
@@ -870,6 +909,7 @@ export async function aiLlmStep(
   fetchImpl: BoardIntentFetch,
   onPending?: (pending: UiState) => void,
   shouldContinue?: () => boolean,
+  signal?: AbortSignal,
 ): Promise<UiState> {
   if (!state.aiLlmEnabled) return aiStep(state);
   let current = state;
@@ -877,9 +917,13 @@ export async function aiLlmStep(
   if (prepared.ok) {
     current = beginLlmIntent(current, prepared.request);
     onPending?.(current);
-    const transport = await sendLlmIntentRequest(prepared.request, fetchImpl);
+    const transport = await sendLlmIntentRequest(prepared.request, fetchImpl, signal);
     // 等待期间调用方已取消/推进了会话（store 会丢弃结果）：不再应用或提交动作。
     if (shouldContinue && !shouldContinue()) return current;
+    // Stage 37：被调用方取消（AbortSignal）⇒ 记「LLM 意图请求已取消」、不写权重、也不替该 TP 推演。
+    if (!transport.ok && transport.aborted) {
+      return finishLlmIntent(current, prepared.request, transport);
+    }
     current = finishLlmIntent(current, prepared.request, transport);
   } else if (prepared.code === "pending") {
     return rejectLlmIntentRequest(current, prepared.detail);
@@ -898,6 +942,7 @@ export async function aiLlmAutoPlay(
   maxSteps: number = AI_AUTO_MAX_STEPS,
   onPending?: (pending: UiState) => void,
   shouldContinue?: () => boolean,
+  signal?: AbortSignal,
 ): Promise<UiState> {
   if (!state.aiLlmEnabled) return aiAutoPlay(state, maxSteps);
   if (state.aiLlmPendingTp !== null) {
@@ -923,9 +968,13 @@ export async function aiLlmAutoPlay(
       if (prepared.ok) {
         current = beginLlmIntent(current, prepared.request);
         onPending?.(current);
-        const transport = await sendLlmIntentRequest(prepared.request, fetchImpl);
+        const transport = await sendLlmIntentRequest(prepared.request, fetchImpl, signal);
         // 等待期间调用方已取消/推进了会话（store 会丢弃结果）：不再继续请求或提交后续步骤。
         if (shouldContinue && !shouldContinue()) return current;
+        // Stage 37：请求被 AbortSignal 取消 ⇒ 记录取消后立即停止（不再推演后续步骤/请求）。
+        if (!transport.ok && transport.aborted) {
+          return finishLlmIntent(current, prepared.request, transport);
+        }
         current = finishLlmIntent(current, prepared.request, transport);
       } else if (prepared.code === "pending") {
         return rejectLlmIntentRequest(current, prepared.detail);

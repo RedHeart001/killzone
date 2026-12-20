@@ -1186,6 +1186,125 @@ describe("Stage 35 LLM 接管下的 AI 推演（§40）", () => {
     expect(done.notice ?? "").toContain("AI 接管 Alpha");
   }, 60_000);
 
+  it("Stage 37：sendLlmIntentRequest 把 AbortSignal 传给 fetch；已中止/中止后返回 aborted 标记（不归类为提供商错误）", async () => {
+    const atTp = setAiLlmEnabled(reachTpOpening("m9-llm-board-abort"), true);
+    const request = finishRequest(atTp);
+    const seen: Array<{ input: string; init: { method: string; signal?: AbortSignal } }> = [];
+    const transport = await sendLlmIntentRequest(
+      request,
+      async (input, init) => {
+        seen.push({ input, init });
+        return { ok: true, status: 200, json: async () => boardResponse(request.summary) };
+      },
+      new AbortController().signal,
+    );
+    expect(transport.ok).toBe(true);
+    expect(seen[0]!.init.signal).toBeInstanceOf(AbortSignal);
+    expect(seen[0]!.init.signal!.aborted).toBe(false);
+
+    // 预先中止：不发网络请求，直接返回 aborted
+    const pre = new AbortController();
+    pre.abort();
+    let called = 0;
+    const preAborted = await sendLlmIntentRequest(
+      request,
+      async () => {
+        called += 1;
+        throw new Error("不应发起");
+      },
+      pre.signal,
+    );
+    expect(called).toBe(0);
+    expect(preAborted).toMatchObject({
+      ok: false,
+      reason: "provider_error",
+      aborted: true,
+    });
+
+    // 请求进行中被中止：底层 fetch 抛 AbortError ⇒ 同样标记 aborted
+    const mid = new AbortController();
+    const midPromise = sendLlmIntentRequest(
+      request,
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+      mid.signal,
+    );
+    mid.abort();
+    const midAborted = await midPromise;
+    expect(midAborted).toMatchObject({ ok: false, aborted: true });
+
+    // 没有 signal 时行为不变（向后兼容）
+    const noSignal = await sendLlmIntentRequest(request, async () => {
+      throw new Error("offline");
+    });
+    expect(noSignal).toMatchObject({ ok: false, reason: "provider_error" });
+    expect(noSignal.ok || noSignal.aborted).toBeFalsy();
+  });
+
+  it("Stage 37：AbortSignal 取消后 finishLlmIntent 记「LLM 意图请求已取消」，不写权重/不更新 aiLlmLast；aiLlmStep / aiLlmAutoPlay 停止推演", async () => {
+    const start = setAiLlmEnabled(reachTpOpening("m9-llm-board-abort-step"), true);
+    const request = finishRequest(start);
+    const requested = beginLlmIntent(start, request);
+    const cancelled = finishLlmIntent(requested, request, {
+      ok: false,
+      reason: "provider_error",
+      error: "LLM 意图请求已被调用方取消（AbortSignal）",
+      aborted: true,
+    });
+    expect(cancelled.error).toBeNull();
+    expect(cancelled.aiLlmPendingTp).toBeNull();
+    expect(cancelled.session.replay.llmWeights).toEqual({});
+    expect(cancelled.ai.tpWeights).toEqual({});
+    expect(cancelled.aiLlmLast).toBeNull();
+    expect(cancelled.log.at(-1)?.text).toBe("LLM 意图请求已取消");
+    expect(cancelled.log.at(-1)?.detail ?? "").toContain("AbortSignal");
+
+    // aiLlmStep：signal 在中途被中止 ⇒ 记取消、不写权重、也不替该 TP 推演一步
+    const beforeSteps = start.session.replay.steps.length;
+    const controller = new AbortController();
+    const stepped = await aiLlmStep(
+      start,
+      async (_input, init) => {
+        controller.abort();
+        expect(init.signal?.aborted).toBe(true);
+        throw new DOMException("Aborted", "AbortError");
+      },
+      undefined,
+      undefined,
+      controller.signal,
+    );
+    expect(stepped.error).toBeNull();
+    expect(stepped.aiLlmPendingTp).toBeNull();
+    expect(stepped.session.replay.steps).toHaveLength(beforeSteps);
+    expect(stepped.session.replay.llmWeights).toEqual({});
+    expect(stepped.log.at(-1)?.text).toBe("LLM 意图请求已取消");
+
+    // aiLlmAutoPlay：取消后立即停止（不再发起后续 TP 请求/推演）
+    const autoController = new AbortController();
+    let autoCalls = 0;
+    const auto = await aiLlmAutoPlay(
+      start,
+      async () => {
+        autoCalls += 1;
+        autoController.abort();
+        throw new DOMException("Aborted", "AbortError");
+      },
+      undefined,
+      undefined,
+      undefined,
+      autoController.signal,
+    );
+    expect(autoCalls).toBe(1);
+    expect(auto.error).toBeNull();
+    expect(auto.session.replay.steps).toHaveLength(beforeSteps);
+    expect(auto.session.replay.llmWeights).toEqual({});
+    expect(auto.log.at(-1)?.text).toBe("LLM 意图请求已取消");
+  });
+
   it("等待中的请求：aiLlmStep / aiLlmAutoPlay 拒绝并记录中文错误，不覆盖等待状态", async () => {
     const start = setAiLlmEnabled(reachTpOpening("m9-llm-board-pending"), true);
     const pending: UiState = { ...start, aiLlmPendingTp: 1 };

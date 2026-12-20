@@ -47,6 +47,7 @@ interface FetchCall {
   url: string;
   method: string;
   body: Record<string, unknown>;
+  signal?: AbortSignal;
 }
 
 function boardOk(
@@ -106,7 +107,12 @@ function installFetch(
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = init?.method ?? "GET";
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-      const call: FetchCall = { url, method, body };
+      const call: FetchCall = {
+        url,
+        method,
+        body,
+        ...(init?.signal !== undefined && init.signal !== null ? { signal: init.signal } : {}),
+      };
       calls.push(call);
       return handler(body.summary as TacticalSummary, call);
     }),
@@ -542,4 +548,69 @@ describe("Stage 35 棋盘 LLM 意图接管 UI（jsdom，§40）", () => {
     expect((screen.getByTestId("ai-step-btn") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("ai-auto-btn") as HTMLButtonElement).disabled).toBe(true);
   }, 60_000);
+
+  it("Stage 37：等待中的请求带 AbortSignal；关闭开关/重置/导入会中止底层请求且迟到结果被丢弃", async () => {
+    seedAtTpOpening("m9-llm-board-ui-abort");
+    const calls = installFetch(
+      () => new Promise<Response>(() => {}),
+    );
+    render(<Page />);
+    fireEvent.click(screen.getByTestId("ai-llm-intent-btn"));
+    await waitFor(() => expect(useGameStore.getState().aiLlmPendingTp).toBe(1));
+    expect(calls).toHaveLength(1);
+    const signal = calls[0]!.signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal!.aborted).toBe(false);
+
+    // 关闭开关 ⇒ 立刻中止底层请求（不只是丢弃迟到结果）
+    fireEvent.click(screen.getByTestId("ai-llm-toggle"));
+    expect(signal!.aborted).toBe(true);
+    let state = useGameStore.getState();
+    expect(state.aiLlmEnabled).toBe(false);
+    expect(state.aiLlmPendingTp).toBeNull();
+    expect(state.error).toBeNull();
+
+    // 重新开启并请求，再用「新开一局」重置 ⇒ 同样中止旧请求且新局归零
+    fireEvent.click(screen.getByTestId("ai-llm-toggle"));
+    fireEvent.click(screen.getByTestId("ai-llm-intent-btn"));
+    await waitFor(() => expect(useGameStore.getState().aiLlmPendingTp).toBe(1));
+    expect(calls).toHaveLength(2);
+    const secondSignal = calls[1]!.signal!;
+    expect(secondSignal.aborted).toBe(false);
+    act(() => {
+      useGameStore.getState().reset("m9-llm-board-ui-abort-reset");
+    });
+    expect(secondSignal.aborted).toBe(true);
+    state = useGameStore.getState();
+    expect(state.aiLlmEnabled).toBe(false);
+    expect(state.aiLlmPendingTp).toBeNull();
+    expect(state.session.replay.llmWeights).toEqual({});
+    expect(state.error).toBeNull();
+  });
+
+  it("Stage 37：底层 fetch 因 AbortSignal 拒绝时不产生错误横幅/回退日志，也不写权重", async () => {
+    seedAtTpOpening("m9-llm-board-ui-abort-finish");
+    installFetch(
+      (_summary, call) =>
+        new Promise<Response>((_resolve, reject) => {
+          call.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    );
+    render(<Page />);
+    fireEvent.click(screen.getByTestId("ai-llm-intent-btn"));
+    await waitFor(() => expect(useGameStore.getState().aiLlmPendingTp).toBe(1));
+    fireEvent.click(screen.getByTestId("ai-llm-toggle"));
+    await new Promise((r) => setTimeout(r, 10));
+    const state = useGameStore.getState();
+    expect(state.aiLlmEnabled).toBe(false);
+    expect(state.aiLlmPendingTp).toBeNull();
+    expect(state.error).toBeNull();
+    expect(state.session.replay.llmWeights).toEqual({});
+    expect(state.ai.tpWeights).toEqual({});
+    expect(state.log.some((e) => e.text === "LLM 战术意图回退默认权重")).toBe(false);
+    expect(state.log.some((e) => e.text === "LLM 意图结果已过期")).toBe(false);
+    expect(screen.queryByTestId("error-banner")).toBeNull();
+  });
 });
