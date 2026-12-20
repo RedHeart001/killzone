@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`022606d`（Stage 50）
+> 最新 HEAD：`15af844`（Stage 51）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -95,7 +95,7 @@
 | 48 | 官方基座 32/40mm 落地（数据卡 baseMm → baseRadius；冻结旧回放显式 1"） | `440789e` |
 | 49 | Fight assist 内核（`[W-CR]` + SIEGE SPECIALIST 后半 / Butcher 第一条；AI 同口径） | `c82bbd9` |
 | 50 | `.ros/.rosz` 军表界面导入导出（浏览器可用 ZIP、待用军表 → 新开一局生效、会话军表导出） | `022606d` |
-| 51 | S2 Ploy 框架 + 首批效果（`firefight_ploy`、`firefightPloysUsed`、Legionaries 8 条 ploy 数据、Fickle Fates 第一段 / Blood for the Blood God 第二段） | 待回填 |
+| 51 | S2 Ploy 框架 + 首批效果（`firefight_ploy`、`firefightPloysUsed`、Legionaries 8 条 ploy 数据、Fickle Fates 第一段 / Blood for the Blood God 第二段） | `15af844` |
 
 ### Stage 28–49 关键约定
 
