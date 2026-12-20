@@ -1,8 +1,15 @@
-import { deflateRawSync } from "node:zlib";
+import { crc32, deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { RosImportError, exportRos, importRos } from "../src/data/ros";
-import { importRosz, isZipArchive, readZipEntries } from "../src/data/rosz";
-import type { Roster } from "../src/data/roster";
+import {
+  ROSZ_DEFAULT_ENTRY_NAME,
+  exportRosz,
+  importRosz,
+  isZipArchive,
+  readZipEntries,
+  writeZipEntries,
+} from "../src/data/rosz";
+import { RosterValidationError, type Roster } from "../src/data/roster";
 
 /**
  * Stage 22（§26）：`.rosz`（ZIP 压缩包）只读导入。
@@ -210,5 +217,103 @@ describe(".rosz（ZIP）只读导入（§26）", () => {
     expect(() => importRosz(badXml)).toThrow(/未知干员/);
     const malformed = buildZip([{ name: "broken.ros", data: "<roster><forces></roster>", deflate: false }]);
     expect(() => importRosz(malformed)).toThrow(RosImportError);
+  });
+});
+
+describe(".rosz（ZIP）导出（Stage 36，§41）", () => {
+  it("exportRosz 打包为单 .ros 条目：DEFLATE 与 STORED 均可被 importRosz 读回且等于 importRos(XML)", () => {
+    for (const deflate of [true, false]) {
+      const zip = exportRosz(DEFAULT_ROSTER, { deflate });
+      expect(isZipArchive(zip)).toBe(true);
+      const entries = readZipEntries(zip);
+      expect(entries.map((e) => e.name)).toEqual([ROSZ_DEFAULT_ENTRY_NAME]);
+      expect(entries[0]!.data.toString("utf8")).toBe(XML);
+      expect(importRosz(zip)).toEqual(importRos(XML));
+      // 往返：导入再导出仍是同一份 XML
+      expect(exportRos(importRosz(zip))).toBe(XML);
+    }
+  });
+
+  it("导出确定性：同军表重复导出逐字节一致；自定义条目名必须 .ros 结尾且不能含路径穿越", () => {
+    const a = exportRosz(DEFAULT_ROSTER);
+    const b = exportRosz(DEFAULT_ROSTER);
+    expect(Buffer.compare(a, b)).toBe(0);
+    const stored1 = exportRosz(DEFAULT_ROSTER, { deflate: false });
+    const stored2 = exportRosz(DEFAULT_ROSTER, { deflate: false });
+    expect(Buffer.compare(stored1, stored2)).toBe(0);
+    // 压缩与非压缩方式字节不同，但解出的内容一致
+    expect(readZipEntries(stored1)[0]!.data.toString("utf8")).toBe(XML);
+
+    expect(readZipEntries(exportRosz(DEFAULT_ROSTER, { name: "army.ROS" }))[0]!.name).toBe("army.ROS");
+    expect(() => exportRosz(DEFAULT_ROSTER, { name: "army.txt" })).toThrow(RosImportError);
+    expect(() => exportRosz(DEFAULT_ROSTER, { name: "../evil.ros" })).toThrow(/不允许含 \.\./);
+    expect(() => exportRosz(DEFAULT_ROSTER, { name: "/abs.ros" })).toThrow(/绝对路径/);
+    expect(() => exportRosz(DEFAULT_ROSTER, { name: "  " })).toThrow(RosImportError);
+  });
+
+  it("导出的 ZIP 结构字段正确（local header / central directory / EOCD 与 CRC32）", () => {
+    const zip = exportRosz(DEFAULT_ROSTER, { deflate: false });
+    const nameBuf = Buffer.from(ROSZ_DEFAULT_ENTRY_NAME, "utf8");
+    const xmlBuf = Buffer.from(XML, "utf8");
+    expect(zip.readUInt32LE(0)).toBe(0x04034b50);
+    expect(zip.readUInt16LE(8)).toBe(0); // method STORED
+    expect(zip.readUInt32LE(14)).toBe(crc32(xmlBuf) >>> 0);
+    expect(zip.readUInt32LE(18)).toBe(xmlBuf.length);
+    expect(zip.readUInt32LE(22)).toBe(xmlBuf.length);
+    expect(zip.readUInt16LE(26)).toBe(nameBuf.length);
+    expect(zip.readUInt16LE(10)).toBe(0); // 固定 DOS 时间
+    expect(zip.readUInt16LE(12)).toBe((1 << 5) | 1); // 固定 DOS 日期
+
+    const cdOffset = 30 + nameBuf.length + xmlBuf.length;
+    expect(zip.readUInt32LE(cdOffset)).toBe(0x02014b50);
+    expect(zip.readUInt32LE(cdOffset + 16)).toBe(crc32(xmlBuf) >>> 0);
+    expect(zip.readUInt32LE(cdOffset + 20)).toBe(xmlBuf.length);
+    expect(zip.readUInt32LE(cdOffset + 24)).toBe(xmlBuf.length);
+    expect(zip.readUInt16LE(cdOffset + 28)).toBe(nameBuf.length);
+    expect(zip.readUInt32LE(cdOffset + 42)).toBe(0);
+
+    const eocdOffset = zip.length - 22;
+    expect(zip.readUInt32LE(eocdOffset)).toBe(0x06054b50);
+    expect(zip.readUInt16LE(eocdOffset + 8)).toBe(1);
+    expect(zip.readUInt16LE(eocdOffset + 10)).toBe(1);
+    expect(zip.readUInt32LE(eocdOffset + 12)).toBe(46 + nameBuf.length);
+    expect(zip.readUInt32LE(eocdOffset + 16)).toBe(cdOffset);
+  });
+
+  it("非法军表在导出前按 .ros 口径拒绝（RosterValidationError），不产生字节", () => {
+    const bad: Roster = {
+      ...DEFAULT_ROSTER,
+      operatives: DEFAULT_ROSTER.operatives.slice(0, 2),
+    };
+    expect(() => exportRosz(bad)).toThrow(RosterValidationError);
+    expect(() => exportRosz({ ...DEFAULT_ROSTER, team: "unknown-team" })).toThrow(
+      RosterValidationError,
+    );
+  });
+
+  it("writeZipEntries：拒绝空归档、重复条目名、非法路径、超限/超长条目", () => {
+    expect(() => writeZipEntries([])).toThrow(/没有任何条目/);
+    expect(() =>
+      writeZipEntries([
+        { name: "a.ros", data: "x" },
+        { name: "a.ros", data: "y" },
+      ]),
+    ).toThrow(/条目名重复/);
+    expect(() => writeZipEntries([{ name: "../a.ros", data: "x" }])).toThrow(/不允许含 \.\./);
+    expect(() => writeZipEntries([{ name: "C:a.ros", data: "x" }])).toThrow(/绝对路径/);
+    expect(() => writeZipEntries([{ name: "", data: "x" }])).toThrow(/不能为空/);
+    expect(() => writeZipEntries([{ name: "a\u0000.ros", data: "x" }])).toThrow(/NUL/);
+    expect(() =>
+      writeZipEntries([{ name: `${"x".repeat(5)}.ros`, data: Buffer.alloc(16 * 1024 * 1024 + 1) }]),
+    ).toThrow(/过大/);
+    // 目录条目在读取时会被跳过，写出时直接拒绝以保持往返一致
+    expect(() => writeZipEntries([{ name: "meta/", data: "" }])).toThrow(/目录条目/);
+    // 多条目也能读回
+    const multi = writeZipEntries([
+      { name: "meta/catalogue.gst", data: "<gameSystem/>", deflate: false },
+      { name: "a.ros", data: XML, deflate: true },
+    ]);
+    expect(readZipEntries(multi).map((e) => e.name)).toEqual(["meta/catalogue.gst", "a.ros"]);
+    expect(readZipEntries(multi)[1]!.data.toString("utf8")).toBe(XML);
   });
 });

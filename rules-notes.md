@@ -462,7 +462,7 @@
 | 基座直径 / baseRadius | 官方套件尺寸表未读，测试夹具用 1" 占位 |
 | Hivestorm 任务包 | 旧记录「官方资源返回 403」已过时：2026-12 可经 `https://assets.warhammer-community.com/rules-downloads/kill-team/mission-packs/hivestorm-mission/killteam_missionpacks_hivestorm_eng_07.10.24.pdf` 下载到本地（gitignored）。2 页 PDF 的 p.2 规则已抽取/登记（§32）；**不含**任务地图、objective marker 数量/坐标、部署区多边形，p.1 引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book，仍为缺口 |
 | 完整 Legionaries 点数与点数上限 | 本批 [LG] 未印点数，官方点数与点数上限需另找官方来源；军表模型只原样保留 `.ros` 声明的非负 `points`（可空），不推算点数、不校验点数上限（§13） |
-| `.rosz` 与 `.ros` 支持子集 | Stage 9 只支持未压缩 `.ros` XML、Legionaries 单 force 子集；Stage 22（§26）新增 `.rosz`（ZIP）**只读**导入 `src/data/rosz.ts`（`importRosz` / `readZipEntries`，无第三方依赖：自读 ZIP 中央目录，支持 STORED/DEFLATE、拒绝 ZIP64/加密/路径穿越，归档内必须恰好 1 个 `.ros`）。只识别干员 selection、数据卡装备选项与 Mark of Chaos，未知干员/装备/Mark、重复选项与畸形 XML 一律拒绝（不静默忽略），BattleScribe 其它元数据忽略；导出仍只有 `.ros` 文本（不写 `.rosz`），往返保留编成与声明点数（§13、§26） |
+| `.rosz` 与 `.ros` 支持子集 | Stage 9 只支持未压缩 `.ros` XML、Legionaries 单 force 子集；Stage 22（§26）新增 `.rosz`（ZIP）**只读**导入 `src/data/rosz.ts`（`importRosz` / `readZipEntries`，无第三方依赖：自读 ZIP 中央目录，支持 STORED/DEFLATE、拒绝 ZIP64/加密/路径穿越，归档内必须恰好 1 个 `.ros`）。只识别干员 selection、数据卡装备选项与 Mark of Chaos，未知干员/装备/Mark、重复选项与畸形 XML 一律拒绝（不静默忽略），BattleScribe 其它元数据忽略；Stage 36（§41）补 `.rosz` 导出 `exportRosz` / `writeZipEntries`（固定 DOS 时间戳确定性输出、CRC32、拒绝目录条目/超限/重复名），往返保留编成与声明点数（§13、§26、§41） |
 | 官方胜利条件、平局与全灭规则 | 本地可核实免费 PDF（[LR] p.1–3、[UL]、[LG]、[TW]）只写「一局 4 个 TP（除非任务包另有说明）」与「胜负由任务包决定」，**没有通用终局胜负/平局/全灭规则，也没有无任务模式的官方胜负条款**。Stage 10 的 `BattleResult` / `computeBattleResult` 只是显式标注 `basis: "vp_comparison"` 的工程表示（高 VP 胜、相等平局；开放对战 0–0 平局），不宣称是官方规则；任务包胜利条件接入时替换此口径（§14） |
 | 无任务开放对战与 VP 结算 | [LR] p.1 允许无任务开局；`mode: "open_play"` 没有 objectives/terrain，`choose_drop_zone` 选边生成 3" 部署区；每 TP 结束（含 TP4→game_end）调用 `settleTurningPointVp`，开放对战不结算任何 VP（恒 0–0）；TP4 结束进入 `game_end` 时 `result` 按 §14 口径记为平局。Stage 28（§32）起带 `rules` 的任务模式按数据条件结算 VP；任务地图/objective 坐标/控制判定仍缺官方数据、不臆造（§13、§14、§32） |
 | 任务模式 VP 结算钩子 | Stage 28（§32）起 `MissionDefinition.rules` 可带官方规则数据；`createMissionGame` 只把运行时子集 `{vpFromTp, vpRules}` 放进 `GameState.missionRules`（仅 mission 且带 rules 时写该键，旧状态哈希不变）。`settleTurningPointVp` 从 `vpFromTp` 起按 `vpRules` 顺序结算 transmitting objective 条件（Hivestorm [HG] p.2：任意 transmitting +1VP、multi 严格多于敌方 +1VP，可叠加）并 `addVp` 入账审计；进入下个 TP 时清 `transmitting`。**仍缺**：`ObjectiveState.controller` 与 `transmitting` 没有引擎动作写入路径（INITIATE TRANSMISSION 动作、objective 控制判定口径未实现，后者需核心规则书；§12、§13、§14、§32） |
@@ -1308,7 +1308,7 @@
 
 ### 26.4 缺口与未做项（截至 Stage 22）
 
-- `.rosz` 只有**只读导入**：没有 `.rosz` 导出（`exportRos` 仍输出 `.ros` XML 文本）。
+- `.rosz` 只有**只读导入**：没有 `.rosz` 导出（`exportRos` 仍输出 `.ros` XML 文本）。——**已于 Stage 36（§41）补齐 `.rosz` 导出**（`exportRosz` / `writeZipEntries`）。
 - 压缩方式只支持 STORED / DEFLATE；ZIP64、加密、分卷、data descriptor（flag bit 3，压缩长度写在数据之后）的归档直接拒绝——BattleScribe 实际导出的 `.rosz` 通常是标准单卷 DEFLATE，足够覆盖真实文件。
 - 不校验 CRC32（只校验解压长度）；不解析 BattleScribe 的 `.gst` 建表文件（`importRos` 本就不读元数据）。
 - 导入后仍只支持 Legionaries 单 force 子集（§13.2 口径不变），也不支持把 `.rosz` 内容直接转成任务模式军表或 UI 上传入口。
@@ -1730,4 +1730,33 @@
 - LLM 意图只在每个 TP 开场 Strategy 掷骰前请求/生效；TP 中途不重新规划，不做对话式追问、流式输出或多轮协商；`purpose` 缺省固定 `firefight`（复用 §30 的任务指派），界面未暴露 `purpose/timeoutMs/maxAttempts` 选择。
 - 请求取消是「丢弃迟到结果 + 旧推演不再继续请求/提交」，未给 HTTP 请求接 `AbortSignal` 中止底层网络调用；自动推演在两次 TP 等待之间仍是同步长循环（本地推演快，长局阻塞主线程，仍受 `AI_AUTO_MAX_STEPS` 上限保护）。
 - `aiLlmEnabled` 与 `aiLlmLast` 只存 `UiState`：`resetGame` 归零关闭、导入快照保留开关但清空 pending/last（权重从快照 `replay.llmWeights` 恢复），不随快照/回放保存开关本身；真实在线提供商仅通过已保存配置与测试打桩验证，无联网集成测试（测试纪律要求不联网）。
+- 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
+
+## 41. M9 打磨切片：`.rosz`（ZIP）导出与读写往返（Stage 36，已实现）
+
+依据：v4 表 5-1「军表互通 BattleScribe `.ros` / `.rosz`（XML）导入导出」与 §12/§26.4 记录的「`.rosz` 只有只读导入、没有导出」缺口。本阶段**不引入任何官方规则取值、不引入第三方依赖**：`.rosz` 只是 ZIP 容器，条目内容仍由既有 `exportRos` 生成规范 `.ros` XML（先 `assertValidRoster` 校验编成，非法军表抛 `RosterValidationError`）；导入侧口径（唯一 `.ros`、未知项拒绝、Legionaries 单 force 子集）完全不变。
+
+### 41.1 导出实现（`src/data/rosz.ts`）
+
+- **`writeZipEntries(entries: readonly RoszWriteEntry[]): Buffer`**：自行写 ZIP（不依赖第三方库）：逐个条目写 local file header（`0x04034b50`，version 20）+ 文件名（UTF-8）+ 数据，再写 central directory（`0x02014b50`）+ 文件名，最后写 EOCD（`0x06054b50`）；无 data descriptor、无 ZIP64、无加密、无 extra/comment。
+  - 压缩：`deflate: true` 走 `node:zlib` 的 `deflateRawSync`（方式 8），否则 STORED（方式 0）；两种方式都写正确 CRC32（`node:zlib` 的 `crc32`）与压缩/未压缩长度。
+  - **确定性**：DOS 时间戳固定为 1980-01-01 00:00（`time=0`、`date=(1<<5)|1`），条目顺序、文件名、字节内容决定唯一输出——同军表重复导出逐字节一致。
+  - **拒绝（全部抛 `RosImportError`，不产生部分字节）**：空条目列表；条目数 > 4096；条目名空/含 NUL/绝对路径（`/`、`C:`）/含 `..`/以 `/` 结尾（目录条目——读取时会跳过，写出拒绝以保持往返一致）；条目名重复；单条目名 > 65535 字节；单条目 > 16 MiB；总偏移或中央目录 > 4 GiB（不支持 ZIP64）。
+- **`exportRosz(roster, options?: { name?, deflate? }): Buffer`**：先 `exportRos(roster)`（校验编成并生成规范 XML），默认条目名 `ROSZ_DEFAULT_ENTRY_NAME = "killteam.ros"`（自定义名必须 `.ros` 结尾且通过同一路径安全检查），默认 DEFLATE；打包为单 `.ros` 条目。
+- 模块保留既有只读能力（`readZipEntries` / `importRosz` / `isZipArchive`），从「只读导入」扩为读写；仍不写文件、不联网。
+
+### 41.2 测试（`tests/rosz.test.ts` 新增 5 项，共 10 项）
+
+- `exportRosz` 的 DEFLATE 与 STORED 两种归档都能被 `importRosz` 读回，条目名 `killteam.ros`、内容逐字符等于 `exportRos(roster)`，`importRosz(exportRosz(r))` 等于 `importRos(XML)`，再 `exportRos` 仍一致。
+- 导出确定性：同军表重复导出（两种压缩方式）字节一致；压缩/非压缩解出内容一致；自定义条目名必须 `.ros` 结尾、拒绝路径穿越/绝对路径/空白名。
+- ZIP 结构字段核对：local header 签名/方式/CRC32/长度/文件名长度/固定 DOS 时间与日期、central directory 签名/CRC32/长度/偏移 0、EOCD 条目数与中央目录偏移/大小。
+- 非法军表导出前被拒绝（`RosterValidationError`：人数不符、未知队伍），不产生字节。
+- `writeZipEntries` 拒绝：空归档、条目名重复、`../`、`C:` 绝对路径、空名、NUL、目录条目、单条目超 16 MiB；多条目（`.gst` + `.ros`）可读回且顺序保留。
+- 全量：`pnpm typecheck`、`pnpm test`（48 文件 540 项，其中 Stage 36 新增 5 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。无引擎/UI 改动，M6 Action 单入口与 M8 架构断言（12 条 API 路由）保持不变。
+
+### 41.3 缺口与未做项（截至 Stage 36）
+
+- `.rosz` 仍只支持 Legionaries 单 force 子集与单 `.ros` 条目；不支持 `.gst`/多 force/多队伍导出（第二支官方队伍数据仍缺，§12）。
+- 导出不写目录条目、不写 extra 字段、不写 UTF-8 文件名 flag（非 ASCII 军表名仍在 XML 内容里，文件名固定 ASCII 默认名）；ZIP64/分卷/加密仍不支持（与导入口径一致）。
+- 界面仍未提供 `.ros` / `.rosz` 上传或下载入口（军表导入导出只在数据层与测试中可用）；导入不校验 CRC32、不解析 `.gst` 建表文件（§26.4 不变）。
 - 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
