@@ -1,4 +1,5 @@
 import { baseGap } from "../geometry";
+import { countAssistingOperatives } from "./assist";
 import { applyStun, coverProfile, findOperative, inControlRange, inCover, isVisible } from "./engine";
 import type { RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
@@ -134,8 +135,9 @@ export function rollAttackDice(
   params: RuleParams,
   roller: DiceRoller,
   extraHitWorsen = 0,
+  extraHitImprove = 0,
 ): AttackDiceResult {
-  const hit = effectiveHitStat(op, weapon, params, extraHitWorsen);
+  const hit = effectiveHitStat(op, weapon, params, extraHitWorsen, extraHitImprove);
   const lethal = effectiveLethalThreshold(weapon, params);
   // Chapter Tactic SHARPSHOOTER 会给 bolt 远程武器额外 Accurate 1（合并口径见 effectiveAccurateRetain）。
   const accurate = Math.min(weapon.atk, effectiveAccurateRetain(op, weapon));
@@ -866,12 +868,34 @@ export function resolveFight(
   const defender = findOperative(state, defenderId);
   if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
 
-  const attackerAttack = rollAttackDice(attacker, attackerWeapon, params, roller);
+  // Fight assist（Stage 49 §54；[W-CR] Core Rules › Fight › 3. Roll Attack Dice）：
+  // 双方各自统计；Hit 每名助手改善 1（规则原文线性叠加，不设上限）。
+  const attackerAssists = countAssistingOperatives(
+    state.operatives,
+    attacker,
+    defender,
+    (a, b) => inControlRange(state, a, b, params.controlRangeIn),
+  );
+  const defenderAssists = countAssistingOperatives(
+    state.operatives,
+    defender,
+    attacker,
+    (a, b) => inControlRange(state, a, b, params.controlRangeIn),
+  );
+
+  const attackerAttack = rollAttackDice(
+    attacker,
+    attackerWeapon,
+    params,
+    roller,
+    0,
+    attackerAssists,
+  );
   // Point-blank shot 之后到被打断敌方激活结束前不能 retaliate（[TW] p.7）：
   // 防守方不掷攻击骰、不参与 Strike/Block（规则未给出更多细则，口径见 rules-notes §12）。
   const defenderAttack: AttackDiceResult = opts.defenderCannotRetaliate
     ? {
-        hitStat: effectiveHitStat(defender, defenderWeapon, params),
+        hitStat: effectiveHitStat(defender, defenderWeapon, params, 0, defenderAssists),
         normals: 0,
         criticals: 0,
         fails: 0,
@@ -881,7 +905,7 @@ export function resolveFight(
         punishingNormals: 0,
         severeCrits: 0,
       }
-    : rollAttackDice(defender, defenderWeapon, params, roller);
+    : rollAttackDice(defender, defenderWeapon, params, roller, 0, defenderAssists);
   const log: FightStepLog[] = [];
 
   // Devastating 在保有 critical 时立即生效（双方骰子同一步骤保留，均结算）

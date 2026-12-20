@@ -1,5 +1,6 @@
 import { baseGap, pointInPolygon, visibilityRatio, type Obstacle } from "../geometry";
 import { accessPointWalls } from "../engine/access";
+import { countAssistingOperatives } from "../engine/assist";
 import type { RuleParams } from "../engine/params";
 import {
   tacticGrantsDueller,
@@ -127,6 +128,10 @@ export interface CombatantView {
   cannotRetaliate?: boolean;
   /** Chapter Tactics（Stage 46，§51）：OperationView/EnemyView 都带（公开信息）；缺省视为未选。 */
   chapterTactics?: string[];
+  /** 数据卡关键词（公开信息；Stage 49 §54：与引擎共用 assist 阻挡判定，Butcher 用）。 */
+  keywords?: string[];
+  /** 是否已部署（AI 视角字段；Stage 49 §54：未部署不能 assist）。 */
+  deployed?: boolean;
   /** 本次激活已执行动作（仅己方视图有；用于 SHARPSHOOTER 的「未做移动」条件）。 */
   actionsUsed?: ActionKind[];
 }
@@ -169,8 +174,16 @@ function isInjuredView(v: CombatantView): boolean {
   return v.woundsCurrent < v.woundsMax / 2;
 }
 
-function effectiveHitView(v: CombatantView, weapon: Weapon, params: RuleParams, extraWorsen: number): number {
-  return weapon.hit + (isInjuredView(v) ? params.injured.hitPenalty : 0) + extraWorsen;
+function effectiveHitView(
+  v: CombatantView,
+  weapon: Weapon,
+  params: RuleParams,
+  extraWorsen: number,
+  hitImprove = 0,
+): number {
+  return (
+    weapon.hit + (isInjuredView(v) ? params.injured.hitPenalty : 0) + extraWorsen - hitImprove
+  );
 }
 
 function dieProbabilities(hit: number, lethal: number | null): { normal: number; crit: number; fail: number } {
@@ -205,8 +218,9 @@ export function attackExpectation(
   weapon: Weapon,
   params: RuleParams,
   extraWorsen = 0,
+  hitImprove = 0,
 ): AttackExpectation {
-  const hit = effectiveHitView(attacker, weapon, params, extraWorsen);
+  const hit = effectiveHitView(attacker, weapon, params, extraWorsen, hitImprove);
   const lethal = effectiveLethalThreshold(weapon, params);
   // Chapter Tactic SHARPSHOOTER（[AOD] p.5）：bolt 远程且本次激活未移动 ⇒ Accurate 1 + Severe。
   const accurate = Math.min(weapon.atk, effectiveAccurateRetainView(attacker, weapon));
@@ -649,10 +663,16 @@ export function expectedFightDamage(
   attackerWeapon: Weapon,
   defenderWeapon: Weapon,
 ): FightExpectation {
-  const aAtk = attackExpectation(attacker, attackerWeapon, obs.params);
+  // Fight assist（Stage 49 §54；与 combat.ts resolveFight 同口径）：
+  // 双方各自统计；助手在对方 control range 内且不在其他敌方控制范围内；对手有阻挡规则则为 0。
+  const all: CombatantView[] = [...obs.myOperatives, ...obs.enemyOperatives];
+  const inControl = (a: CombatantView, b: CombatantView) => inControlRangeAt(obs, a, b);
+  const attackerAssists = countAssistingOperatives(all, attacker, defender, inControl);
+  const defenderAssists = countAssistingOperatives(all, defender, attacker, inControl);
+  const aAtk = attackExpectation(attacker, attackerWeapon, obs.params, 0, attackerAssists);
   const dAtk = defender.cannotRetaliate
     ? { normals: 0, criticals: 0, fails: 0, hotSelfDamage: 0, pAtLeastOneCrit: 0 }
-    : attackExpectation(defender, defenderWeapon, obs.params);
+    : attackExpectation(defender, defenderWeapon, obs.params, 0, defenderAssists);
   return simulateExpectedFight(
     Math.max(0, attacker.woundsCurrent),
     Math.max(0, defender.woundsCurrent),

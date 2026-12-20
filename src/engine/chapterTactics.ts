@@ -6,10 +6,11 @@ import type { ActionKind, Weapon } from "./types";
  * - 取值与原文由数据层登记（`src/data/angelsOfDeath.ts` 的 `AOD_CHAPTER_TACTICS`）；
  *   这里只放引擎 id 与「对结算的影响」的纯函数，不复述数值。
  * - 选择结果落在 `Operative.chapterTactics`（可选数组；缺省不写 ⇒ 旧状态哈希不变）。
- * - 分阶段接入（rules-notes §48/§49/§50）：
+ * - 分阶段接入（rules-notes §48/§49/§50/§54）：
  *   Stage 43 接入 AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST（前半 Saturate）/ HARDY；
  *   Stage 44 接入 DUELLER / RESOLUTE / MOBILE；
- *   Stage 45 接入 STEALTHY（8 项全部接入）；仅 SIEGE SPECIALIST 的「敌方不能 assist」半边仍缺（无 assist 机制）。
+ *   Stage 45 接入 STEALTHY（8 项全部接入）；
+ *   Stage 49 接入 SIEGE SPECIALIST 后半「敌方不能 assist」（assist.ts / combat.ts）。
  */
 export const CHAPTER_TACTIC_IDS = [
   "aggressive",
@@ -33,7 +34,7 @@ export function isChapterTacticId(value: unknown): value is ChapterTacticId {
  * （actionsUsed 是数组或缺省）都能直接传入，不用复制判定口径。
  */
 export interface ChapterTacticSubject {
-  chapterTactics?: string[];
+  chapterTactics?: readonly string[];
   actionsUsed?: ReadonlySet<ActionKind> | readonly ActionKind[];
 }
 
@@ -117,11 +118,17 @@ export function tacticAllowsChargeInControlRange(op: ChapterTacticSubject): bool
 
 /**
  * [AOD] p.5 SIEGE SPECIALIST 前半：「This operative's ranged weapons have the Saturate weapon rule.」
- * （后半「Whenever this operative is fighting or retaliating, enemy operatives cannot assist」
- * 因引擎尚无 assist 机制未接入，见 rules-notes §48.5。）
  */
 export function tacticGrantsSaturate(op: ChapterTacticSubject, weapon: Weapon): boolean {
   return weapon.kind === "ranged" && hasChapterTactic(op, "siege_specialist");
+}
+
+/**
+ * [AOD] p.5 SIEGE SPECIALIST 后半：「Whenever this operative is fighting or retaliating,
+ * enemy operatives cannot assist.」（Stage 49 §54 接入 Fight assist 机制，判定见 assist.ts。）
+ */
+export function tacticBlocksEnemyAssist(op: ChapterTacticSubject): boolean {
+  return hasChapterTactic(op, "siege_specialist");
 }
 
 /**

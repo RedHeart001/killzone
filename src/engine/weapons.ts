@@ -105,10 +105,19 @@ export function grantsBreachDiscount(op: Operative): boolean {
 
 /**
  * 生效的 Hit 值：Injured（剩余伤口 < 起始一半）时 Hit 变差 1（[LR] p.2）。
- * extraWorsen 留给阵营/ploy 修正。
+ * extraWorsen 留给阵营/ploy 修正；extraImprove 为 Fight assist 数（Stage 49 §54；
+ * 每名助手 Hit 改善 1，按规则原文线性叠加）。
  */
-export function effectiveHitStat(op: Operative, weapon: Weapon, params: RuleParams, extraWorsen = 0): number {
-  return weapon.hit + (isInjured(op) ? params.injured.hitPenalty : 0) + extraWorsen;
+export function effectiveHitStat(
+  op: Operative,
+  weapon: Weapon,
+  params: RuleParams,
+  extraWorsen = 0,
+  extraImprove = 0,
+): number {
+  return (
+    weapon.hit + (isInjured(op) ? params.injured.hitPenalty : 0) + extraWorsen - extraImprove
+  );
 }
 
 /** 带 x 数值的范围型规则 BLAST / TORRENT 的最大值；无该规则返回 null。 */

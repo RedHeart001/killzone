@@ -18,7 +18,7 @@ import type { Weapon, WeaponRule } from "../engine/types";
  * 规则原文见 rules-notes §45/§48/§49/§50，不在代码中复述。数据卡专属能力只登记标识，未接入引擎；
  * Astartes（重复 Shoot/Fight，Stage 42）与 Chapter Tactics 8 项（Stage 43–45：AGGRESSIVE / SHARPSHOOTER /
  * SIEGE SPECIALIST 前半 / HARDY / DUELLER / RESOLUTE / MOBILE / STEALTHY）已接入引擎；
- * SIEGE SPECIALIST 的 assist 半边、ploys、专属能力未接入。
+ * Stage 49（§54）接入 SIEGE SPECIALIST 后半「敌方不能 assist」；ploys、专属能力未接入。
  */
 
 export type AngelOfDeathRole =

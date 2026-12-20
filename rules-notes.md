@@ -146,6 +146,7 @@
 | 4 | 从攻击方开始**交替**处理未被挡住的攻击骰，每次选择 Strike（造伤）或 Block（挡对方一枚未处理成功） | [LR] p.2 |
 
 - 若某一方先没有未处理骰，另一方处理其余全部；若该序列中有干员失能，**动作当场结束**，然后移除失能干员 [UL] p.3
+- **Fight assist（Stage 49，§54）**：双方各自可被同队其他干员 assist，每名助手令受助者近战武器 **Hit 改善 1**；助手须在本次 Fight 的敌方干员 control range 内、且不在其他敌方干员 control range 内（`[W-CR]` 二手转录，待官方核心书 PDF 页码核对）
 
 ### 7.3 伤害与受伤状态
 
@@ -205,6 +206,7 @@
   3. 否则 Strike：有 critical 先用 critical，否则用 normal（简单确定性策略，不比较两值大小）。
 - Block 规则：normal 只能挡 normal；critical 可挡 normal 或 critical；Brutal 下被 Brutal 武器攻击的一方只能用 critical 格挡。某一方失能时立即停止处理并结算移除（[UL] p.3）；若当前激活中的攻击方失能，`commit` 自动结束激活并交接回合。
 - Fight 中双方都可使用武器规则（Rending、Severe、Shock、Brutal、Stun、Devastating 等）；Piercing / Saturate / cover 不参与 Fight。
+- **Fight assist（Stage 49 §54）**：`resolveFight` 在掷骰前为攻击方与防守方各自统计合格助手数（同队、已部署、存活、在本次 Fight 的敌方参战者 control range 内、且不在其他任何敌方干员 control range 内；不看 order/activationState），以 `effectiveHitStat` 的 `extraImprove` 线性降低 Hit（规则原文未设上限，与 Injured 的 Hit 变差叠加）；[AOD] SIEGE SPECIALIST 或 [LG] Butcher（`keywords` 含 `BUTCHER`）参战时禁止敌方 assist，己方助手不受影响；Shoot 不参与 assist。
 
 ## 8. Legionaries 数据卡与规则全文（已读完 [LG] p.1–15）
 
@@ -274,7 +276,7 @@
 - **Chosen — Soul Gorge**：战斗或反击后若自身未失能，且该序列中失能敌方干员或造成过 Critical Dmg，回复至多 D3+1 伤口。⚠️ 数据卡 p.1 印文只说「失能敌方干员」，p.11「Previous Erratas」写的是「或造成 Critical Dmg」；建表时以勘误文本为准并记录冲突 [LG] p.1, p.11
 - **Anointed — Unleash Daemon**：每场战斗一次，激活时宣布，持续到战斗结束：不能做 Pick Up Marker 或任务动作（**Breach 与 Operate Hatch 除外**，2026-10 勘误）；携带标记时须立即免费 Place Marker（0AP，优先于一切）；对其造成的 Normal/Critical Dmg ≥4 时各减 1（不与 Disgusting Vigour 叠加）；其 Daemonic claw 获得 Ceaseless 与 Lethal 5+ [LG] p.1, p.10
 - **Balefire Acolyte — Siphon Life\***：选择该武器时可宣布；在 Resolve Attack Dice 步骤开始时选一名可见且 6" 内友方 LEGIONARY；该步骤中每颗造成伤害的攻击骰令其回复 1 伤口（critical 为 D3）；每种武器规则每 TP 限一次 [LG] p.1
-- **Butcher — Devastating Onslaught**：战斗/反击时敌方不能 assist；每个敌方激活/反制结束时可选 2" 内一名敌方，做一次免费 Charge（可把 order 改为 Engage），但最多移动 2" 且必须停在目标 control range 内 [LG] p.2
+- **Butcher — Devastating Onslaught**：战斗/反击时敌方不能 assist（**第一条已于 Stage 49 §54 接入**，以既有 `keywords` 含 `BUTCHER` 判定）；每个敌方激活/反制结束时可选 2" 内一名敌方，做一次免费 Charge（可把 order 改为 Engage），但最多移动 2" 且必须停在目标 control range 内（**后半免费 Charge 仍缺**）[LG] p.2
 - **Icon Bearer — Icon Bearer**：判定 marker 控制权时 APL 视为 +1（不是修改 APL，可与其他修正叠加）[LG] p.2
 - **Icon Bearer — Favoured of the Dark Gods**：每个 Strategy phase 的 Ready step，若其控制一个未 tainted 的 objective marker，该 marker 本场战斗变为 tainted，己方 +1CP（已被任何干员 taint 过的不能重复）[LG] p.2, p.11
 - **Shrivetalon — Vicious Reflexes**：作为防守方反击时由己方先处理攻击骰 [LG] p.3
@@ -1958,7 +1960,7 @@
 
 ### 45.5 未接入 / 限制（截至 Stage 40）
 
-- **只登记数据，未实现队伍规则**：Astartes（重复 Shoot/Fight：每次激活可做两次 Shoot 或两次 Fight，两次 Shoot 时至少一件为 bolt 武器，bolt sniper rifle / heavy bolter 第二次若都用需多花 1AP）、Chapter Tactics（8 项：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST 的选择与效果）、Strategy/Firefight ploys——**Stage 42（§47）已接入 Astartes；Stage 43（§48）已接入 Chapter Tactics 承载与第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY）及界面选择入口**；其余 4 项（DUELLER / RESOLUTE / STEALTHY / MOBILE）与 SIEGE SPECIALIST 的 assist 半边、以下 ploys/装备/专属能力仍缺：（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）与 Faction Equipment（PURITY SEALS / CHAPTER RELIQUARIES / TILTING SHIELDS / AUSPEX）、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）均**未接入引擎**；`unique` 能力注册表仍为空。
+- **只登记数据，未实现队伍规则**：Astartes（重复 Shoot/Fight：每次激活可做两次 Shoot 或两次 Fight，两次 Shoot 时至少一件为 bolt 武器，bolt sniper rifle / heavy bolter 第二次若都用需多花 1AP）、Chapter Tactics（8 项：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST 的选择与效果）、Strategy/Firefight ploys——**Stage 42（§47）已接入 Astartes；Stage 43（§48）已接入 Chapter Tactics 承载与第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY）及界面选择入口**；其余 4 项（DUELLER / RESOLUTE / STEALTHY / MOBILE）与 SIEGE SPECIALIST 的 assist 半边（**Stage 44/45 各项与 Stage 49 §54 assist 半边均已接入**）、以下 ploys/装备/专属能力仍缺：（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）与 Faction Equipment（PURITY SEALS / CHAPTER RELIQUARIES / TILTING SHIELDS / AUSPEX）、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）均**未接入引擎**；`unique` 能力注册表仍为空。
 - `Seek Light` 以既有 `{ type: "seek" }` 表示（引擎只有单一 `seek` 规则；`Seek Light` 的「仅忽略 Light 掩体」细分未建模）。
 - 界面仍只开双方 Legionaries 开放对战（无队伍选择 UI，无 `.ros` 上传入口）；AOD 目前通过数据层/注册表与 `.ros` 子集口径使用（`importRos` 仍只认 Legionaries，不做 AOD 的 `.ros` 导入）。——**队伍选择 UI 已于 Stage 41（§46）补齐**；`.ros` 上传入口仍缺。
 - 任务包数据（本轮下载的 Approved Ops 2026 / Volkus Compound / Blood and Zeal / Armageddon）**未登记**：mission 地图只有字母标记与图片、没有可文本抽取的坐标，仍不编造；`MISSION_REGISTRY` 仍为空（§12/§32.5 不变）。
@@ -2015,7 +2017,7 @@
 
 - 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。
 - 队伍选择不写入 `GameState`/快照/回放：导入快照按干员 `keywords` 推断回填（若快照含自定义/合成队伍则回落 `legionaries`，`initial` 重建可能失败但不阻塞恢复）。
-- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入；STEALTHY 已于 Stage 45（§50）接入（8 项全部接入）**；仅剩 assist 半边 / ploys / 专属能力。**Seek Light 细分已于 Stage 47（§52）接入；官方基座 32/40mm 已于 Stage 48（§53）落地**。
+- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入；STEALTHY 已于 Stage 45（§50）接入（8 项全部接入）**；仅剩 ploys / 专属能力（SIEGE SPECIALIST 的 assist 半边已于 Stage 49 §54 接入）。**Seek Light 细分已于 Stage 47（§52）接入；官方基座 32/40mm 已于 Stage 48（§53）落地**。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY` 仍缺（§12/§32.5 不变）；TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
 
 ## 47. M9 打磨切片：Angels of Death 的 Astartes 规则（Stage 42，已实现）
@@ -2063,7 +2065,7 @@
 
 - **Guard 不计入 Astartes 的 Shoot 计数**：`Guard` 视为 Shoot（[TW] p.7）用于「每次激活限一次」，但 Astartes 文本是「two Shoot actions」；本阶段 `payCost` 只对 `action.kind === "shoot"` 递增 `astartesRepeatUsed.shoot`（`guard` 的 `actionsUsed` 仍加上 `"shoot"`，因此 Guard 后仍不能再 Shoot，符合一次性规则）。如按官方 FAQ 需把 Guard 计入 Shoot 次数，只需在 `payCost` 的 shoot 分支加入 `"guard"` 并同步计数（已留注释）。
 - **第二次 Shoot 的 `effectiveCost` 用 `firstShootWeaponId` 判定「同一把」**：首射未显式给 `weaponId`（走 `shoot` 默认取第一把可用武器）时，用 `apply` 后写进 `weaponsUsed` 末位的实际武器回填；若首次因其它原因未写入 `weaponsUsed`（如 `aborted` 不会发生，因 `payCost` 只在成功后跑），则 `firstShootWeaponId` 缺省、第二次不 +1AP（保守）。
-- **未接入**：Chapter Tactics 8 项（——**AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY 已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE 与 SIEGE SPECIALIST 的 assist 半边仍缺，§48.6）、Combat Doctrine / ploys / Faction Equipment、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）、`Seek Light` 细分（仍为单一 `seek`）、基座 32/40mm（仍 1" 占位）——**Seek Light 已于 Stage 47（§52）接入；官方基座 32/40mm 已于 Stage 48（§53）落地**；界面不显示 `astartesRepeatUsed`（仅引擎/AI 使用）。
+- **未接入**：Chapter Tactics 8 项（——**AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY 已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE 与 SIEGE SPECIALIST 的 assist 半边仍缺，§48.6——**Stage 44/45 已完成 8 项；SIEGE SPECIALIST assist 半边与 Fight assist 已于 Stage 49 §54 接入**）、Combat Doctrine / ploys / Faction Equipment、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）、`Seek Light` 细分（仍为单一 `seek`）、基座 32/40mm（仍 1" 占位）——**Seek Light 已于 Stage 47（§52）接入；官方基座 32/40mm 已于 Stage 48（§53）落地**；界面不显示 `astartesRepeatUsed`（仅引擎/AI 使用）。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY`、TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘等既有缺口不变。
 
 ## 48. M9 打磨切片：Angels of Death 的 Chapter Tactics 第一批（Stage 43，已实现）
@@ -2122,7 +2124,7 @@
 
 ### 48.6 口径说明与缺口（截至 Stage 43）
 
-- **SIEGE SPECIALIST 只接入前半（Saturate）**：后半「Whenever this operative is fighting or retaliating, enemy operatives cannot assist」因引擎**尚无 assist 机制**（全仓库无 assist 概念）暂无效果位；待 assist 机制落地后再接。
+- **SIEGE SPECIALIST 前半（Saturate）于 Stage 43 接入，后半（assist 阻挡）于 Stage 49（§54）随 Fight assist 机制接入**：当时后半「Whenever this operative is fighting or retaliating, enemy operatives cannot assist」因引擎尚无 assist 机制暂无效果位，现已由 `tacticBlocksEnemyAssist` + `combat.ts` 接入。
 - **未接入的 4 项**：DUELLER（1 normal 挡 1 crit）、RESOLUTE（`effectiveApl` 与 `resolveFight` 的 Shock）、STEALTHY（掩体多保留/保留为 critical）、MOBILE（Fall Back −1AP 与在敌方 control range 内 Charge）；它们已在 `AOD_CHAPTER_TACTICS` 登记且快照白名单接受。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入**；**STEALTHY 已于 Stage 45（§50）接入**（8 项全部接入）。
 - **主/副无机制差异**：引擎只按集合判定两项都生效；规范化排序后同一组选择得到同一状态哈希。主/副选同一项在界面/控制器被拒（不叠加），但手工构造的快照若同侧只含一项仍合法。
 - **写键条件**：`chapterTactics` 只写 AOD 干员且只在非空时写 ⇒ 未选战规的 AOD 干员与 Stage 42 逐位一致；Legionaries 干员永不写该键。切换队伍到非 AOD 时界面槽位保留但不生效（新局军表不带战规）。
@@ -2169,7 +2171,7 @@
 - **DUELLER 与固定 Fight 策略**：引擎的确定性 Fight 策略「能击杀优先 Strike」，因此攻击方首手若持有可击杀的 critical 会直接击杀，防守/反击方通常没有机会用 normal 去挡对手的 killer critical；DUELLER 在实测中最直接生效的是攻击方用 normal 挡反击方的 killer critical（§49.3 用例）。反击方的挡骰分支是对称代码路径，口径一致。
 - **RESOLUTE 的 Stun 状态**：`statuses` 里仍会记 `"stunned"`（状态标记与 UI 显示不变、`stunTurns` 照常计时），只是 `effectiveApl` 忽略它；引擎中 Stun 的其它效果目前只有 APL −1，因此没有遗漏的效果位。若未来加入「Stun 影响其它判定」的规则，需要按 RESOLUTE 文本再审。
 - **MOBILE 的 Charge 落点**：仍必须停在至少一名敌方 control range 内（Charge 的通常要求「but then normal requirements for that move apply」）；传送型 Charge 与既有口径一致（在传送后最终站位判定）。
-- **剩余缺口**：STEALTHY（掩体多保留 1 枚或把 1 枚保留为 critical；**Stage 45 已接入，见 §50**）、SIEGE SPECIALIST 的「敌方不能 assist」半边（无 assist 机制）、ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分 / 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口；AI 效用估值仍未计入 Chapter Tactics 对骰面的加成（仅 `effectiveAplOf` 已同步 RESOLUTE）。
+- **剩余缺口**：STEALTHY（掩体多保留 1 枚或把 1 枚保留为 critical；**Stage 45 已接入，见 §50**）、SIEGE SPECIALIST 的「敌方不能 assist」半边（**Stage 49 §54 已接入，与 Fight assist 机制同期**）、ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分 / 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口；AI 效用估值仍未计入 Chapter Tactics 对骰面的加成（仅 `effectiveAplOf` 已同步 RESOLUTE）。
 
 ## 50. M9 打磨切片：Angels of Death 的 Chapter Tactics 收尾 —— STEALTHY（Stage 45，已实现）
 
@@ -2208,7 +2210,7 @@
 ### 50.4 Chapter Tactics 总体状态（Stage 43–45，收尾）
 
 - **8 项全部接入引擎**：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST；界面可选主/副各一（已接入白名单 = 全部 8 项）。
-- 仍缺：SIEGE SPECIALIST 的「敌方不能 assist」半边（引擎无 assist 机制）、ploys（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）/ Faction Equipment / 数据卡专属能力、`Seek Light` 细分、基座 32/40mm、任务包数据等既有缺口（§45.5/§48.6/§49.4）。
+- Stage 49（§54）已接入 SIEGE SPECIALIST 后半「敌方不能 assist」与 Fight assist 机制；仍缺：ploys（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）/ Faction Equipment / 数据卡专属能力、`Seek Light` 细分、基座 32/40mm、任务包数据等既有缺口（§45.5/§48.6/§49.4）。
 - AI 效用估值仍未计入 Chapter Tactics 的对骰面加成（仅 `effectiveAplOf` 同步 RESOLUTE）。——**Stage 46（§51）已补齐**。
 
 ## 51. M9 打磨切片：AI 效用估值计入 Chapter Tactics（Stage 46，已实现）
@@ -2242,7 +2244,7 @@
 - 期望模型仍是评分近似：Severe 按「无 crit 概率」加权；防御分配仍用 `expectedAllocatedDamage` 贪心近似；Fight 用连续期望骰数模拟引擎确定性策略。
 - AI 只看 `Observation`：`actionsUsed` 是己方视图的私有台账，敌方视图没有，故对敌方 SHARPSHOOTER 按「未移动」估算（轻度高估）；其余战规（`chapterTactics`）在双方视图均为公开信息。
 - 引擎/状态/回放零改动：本阶段不改 `GameState`、不改 `resolveFight`/`rollAttackDice` 等结算函数；冻结旧回放与旧状态哈希不变。
-- 仍缺项同 §50.4：SIEGE SPECIALIST 的 assist 半边、ploys / Faction Equipment / 数据卡专属能力、`Seek Light` 细分（**Stage 47 §52 已实现**）、基座 32/40mm、任务包数据等。
+- 仍缺项同 §50.4：SIEGE SPECIALIST 的 assist 半边（**Stage 49 §54 已实现**）、ploys / Faction Equipment / 数据卡专属能力、`Seek Light` 细分（**Stage 47 §52 已实现**）、基座 32/40mm（**Stage 48 §53 已实现**）、任务包数据等。
 
 ## 52. M9 打磨切片：Seek Light 细分 + Light 地形掩体（Stage 47，已实现）
 
@@ -2279,7 +2281,7 @@
 
 - Seek / Seek Light 不改变 cover save；Vantage 改进掩体未建模；`inCover` 现状只有「有/无掩体」一档，`rollDefenceDice` 的 cover save 也不分 Light/Heavy 档位（无 Vantage/obscured 模型）；这些仍是既有工程近似。
 - `blocking` 地形既作为 Heavy 来源掩体、也作为 `blockingWalls` 阻挡视线（既有口径），本阶段未改。
-- 其余缺口同 §51.3：assist 半边、ploys / Faction Equipment / 专属能力、基座 32/40mm（**Stage 48 §53 已实现**）、任务数据等。
+- 其余缺口同 §51.3：assist 半边（**Stage 49 §54 已实现**）、ploys / Faction Equipment / 专属能力、基座 32/40mm（**Stage 48 §53 已实现**）、任务数据等。
 
 ## 53. M9 打磨切片：官方基座 32/40mm 落地（Stage 48，已实现）
 
@@ -2311,4 +2313,48 @@
 
 - 旧快照与新开局的 `baseRadius` 可以不同：快照保留其录制时的 `baseRadius`；混用时按各自干员 `baseRadius` 判定（引擎一直按 per-operative 半径处理）。
 - 旧回放（Stage 11–15 冻结夹具）必须用 1" 才能复现原终局哈希；新对局默认官方尺寸。
-- 其余缺口同 §52.3：assist 半边、ploys / Faction Equipment / 专属能力、任务数据、TP1 SUPPORT 距离 +3″ 等。
+- 其余缺口同 §52.3：assist 半边（**Stage 49 §54 已实现**）、ploys / Faction Equipment / 专属能力、任务数据、TP1 SUPPORT 距离 +3″ 等。
+
+## 54. M9 打磨切片：Fight assist 内核（Stage 49，已实现）
+
+依据：§50.4/§51.3/§52.3/§53.3 的「assist 机制缺失 / SIEGE SPECIALIST 后半未接入」缺口，以及 [LG] Butcher · Devastating Onslaught 第一条「敌方不能 assist」。
+
+**规则依据**
+
+- 核心规则：Wahapedia KT3 `Core Rules › Fight › 3. Roll Attack Dice`（`[W-CR]` **二手转录，待官方核心书 PDF 页码核对**；官方无免费完整 Core Book PDF，本地 `data/parsed/` 亦未含该段完整正文）：
+  > "While a friendly operative is assisted by other friendly operatives, improve the Hit stat of its melee weapons by 1 for each doing so. For a friendly operative to assist them, it must be within control range of the enemy operative in that fight and not within control range of another enemy operative."
+- [AOD] p.5 SIEGE SPECIALIST 后半：「Whenever this operative is fighting or retaliating, enemy operatives cannot assist.」
+- [LG] p.2 Legionary Butcher · Devastating Onslaught 第一条：「Whenever this operative is fighting or retaliating, enemy operatives cannot assist.」；后半免费 Charge 仍缺（§8.2）。
+
+### 54.1 口径
+
+- **助手条件**：与受助者同队、已部署、未失能（`woundsCurrent > 0`）、在本次 Fight 的敌方参战者 control range 内、且不在任何其他敌方干员 control range 内；不看 order / activationState / 是否 expended（规则原文未设此类限制）。
+- **control range**：复用引擎既有 `inControlRange`（基座间距 ≤ 1″ 且可见，含 teleport pad 特例）；AI 侧复用 `inControlRangeAt` 近似（不含 teleport pad，与既有 AI 控制范围口径一致）。
+- **叠加**：攻击方与防守方各自独立统计；每名助手令受助者近战武器 Hit 改善 1，规则原文未设上限；与 Injured（Hit 变差 1）线性叠加：`hit = weapon.hit + injuredPenalty + extraWorsen − extraImprove`。Shoot 不参与 assist。
+- **反 assist**：若本次 Fight 的对手是 SIEGE SPECIALIST（既有 `chapterTactics`）或 Butcher（既有 `keywords` 含 `BUTCHER`，大小写不敏感），该方 assist 数强制 0；阻挡方自己一方的助手不受影响。`FightResult.attackerAttack.hitStat` / `defenderAttack.hitStat` 反映改善后的 Hit。
+- **状态零新增字段**：不给 `Operative` 新增 `abilities` 等字段；Butcher 从既有 `keywords` 派生，SIEGE SPECIALIST 从既有 `chapterTactics` 派生。理由：冻结旧回放（Stage 11–15，`tests/fixtures/legacy-open-play-replay.json`）军表含 `a-butcher`，新增字段会改变其初始状态哈希；该回放 133 步无 Fight/Shoot 动作，故 assist 规则改动本身不影响其终局哈希（仍 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`）。
+- **AI 同口径**（沿用 Stage 46 做法）：`observation.ts` 的 `EnemyView` 增加公开字段 `keywords`；`utility.ts` 的 `CombatantView` 增加可选 `keywords` / `deployed`；`effectiveHitView` / `attackExpectation` 增加 `hitImprove` 参数；`expectedFightDamage` 用双方视图与 `inControlRangeAt` 调用 `countAssistingOperatives` 计算双方 assist 数。
+
+### 54.2 实现（`src/engine/assist.ts` 新 / `chapterTactics.ts` / `weapons.ts` / `combat.ts` / `ai/observation.ts` / `ai/utility.ts` / `data/angelsOfDeath.ts` / `tests/m9Assist.test.ts` 新）
+
+- `assist.ts`：`AssistSubject`、`blocksEnemyAssist`、`countAssistingOperatives`（几何判定由调用方注入，引擎与 AI 共用同一计数口径）；`chapterTactics.ts` 新增 `tacticBlocksEnemyAssist`。
+- `weapons.ts`：`effectiveHitStat` 增加第 5 可选参数 `extraImprove = 0`。
+- `combat.ts`：`rollAttackDice` 增加第 6 可选参数 `extraHitImprove = 0`；`resolveFight` 开头用 `inControlRange` 注入几何计算双方 assist 数并传入掷骰（含 `defenderCannotRetaliate` 分支的 `hitStat`）。
+- 无快照 schema / `GameState` / `ReplayStep` 形状改动；无 assist 时所有旧调用行为逐项一致。
+
+### 54.3 测试（`tests/m9Assist.test.ts` 9 项；全量 61 文件 638 项）
+
+- 攻击方 1 名助手：Hit 4+ → 3+，掷出 3 由失败变为 normal success，`hitStat` 为 3。
+- 防守方（retaliating）同样获得 assist：Hit 4+ → 3+，伤害改由防守方造成。
+- 2 名助手线性叠加：Hit 4+ → 2+，掷出 2 成功。
+- 助手资格排除：在另一名敌方 control range 内 / 不在 Fight 敌方 control range 内 / 未部署 / 已失能均不计；`countAssistingOperatives` 纯函数边界（恰好 1″ 间隙计入，超过不计）。
+- SIEGE SPECIALIST 双向阻挡（自己 fighting 或 retaliating 时挡住敌方 assist），同时己方助手仍有效。
+- Legionary Butcher（`keywords` 含 `BUTCHER`）双向阻挡；`teamOperativeToEngine` 转换出的 Butcher 无新增状态键（`"abilities" in butcher === false`）。
+- AI：有攻击方/防守方助手时 `expectedFightDamage` 的期望伤害上升；对手为 SIEGE SPECIALIST / Butcher 时回落至无助手基线。
+- 回归：冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`；全量 61 文件 638 项、`pnpm typecheck`、`pnpm build` 通过。
+
+### 54.4 口径与仍缺（截至 Stage 49）
+
+- 核心规则原文来自 `[W-CR]` 二手转录，待官方核心书 PDF 页码核对；规则未设 Hit 改善上限，引擎按线性叠加实现（与既有「未设上限按原文」口径一致）。
+- Butcher 判定用既有 `keywords` 含 `BUTCHER` 代表「该干员是 Legionary Butcher」，避免新增状态字段破坏旧回放初始状态哈希；若未来 `Operative` 正式登记 `abilities`，可平滑改为按能力 id 判定。
+- 其余缺口同 §53.3：ploys / Faction Equipment / 数据卡专属能力、Butcher 免费 Charge、任务数据、TP1 SUPPORT 距离 +3″ 等。

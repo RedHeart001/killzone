@@ -98,6 +98,8 @@ export interface EnemyView {
   deployed: boolean;
   /** Chapter Tactics（公开的队伍选择信息；无则空数组）。 */
   chapterTactics: string[];
+  /** 数据卡关键词（公开信息；Stage 49 §54：AI 估值与引擎共用 assist 阻挡判定）。 */
+  keywords: string[];
   counteractedThisTp: boolean;
   cannotCounteractThisTp: boolean;
   cannotRetaliate: boolean;
@@ -243,6 +245,7 @@ function enemyView(op: Operative): EnemyView {
     activationState: op.activationState,
     deployed: op.deployed,
     chapterTactics: [...(op.chapterTactics ?? [])],
+    keywords: [...op.keywords],
     counteractedThisTp: op.counteractedThisTp,
     cannotCounteractThisTp: op.cannotCounteractThisTp,
     cannotRetaliate: op.cannotRetaliate,
