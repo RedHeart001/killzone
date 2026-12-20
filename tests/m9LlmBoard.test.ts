@@ -18,10 +18,12 @@ import { stateHash } from "../src/engine/canonical";
 import { KT3_PARAMS } from "../src/engine/params";
 import { replayGame } from "../src/engine/replay";
 import type { Action } from "../src/engine/types";
+import type { LlmProvider } from "../src/ai/llm";
 import { requestBoardIntent } from "../src/server/llmBoard";
 import {
   LlmSettingsError,
   LlmSettingsService,
+  getDefaultLlmService,
   resetDefaultLlmServiceForTests,
 } from "../src/server/llmService";
 import {
@@ -504,6 +506,141 @@ describe("Stage 35 服务端棋盘意图（§40）", () => {
       llmUsed: true,
     });
     expect(calls).toBe(1);
+  });
+
+  it("Stage 38：requestTacticalIntentFromSummary 接入 signal：预先取消/进行中取消都立刻返回 cancelled 且不重试", async () => {
+    const provider = (calls: { complete: number; aborted: boolean[] }): LlmProvider => ({
+      name: "slow",
+      complete(request) {
+        calls.complete += 1;
+        calls.aborted.push(request.signal.aborted);
+        return new Promise<string>((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      },
+    });
+
+    // 预先已取消：不发任何提供商调用
+    const pre = new AbortController();
+    pre.abort();
+    const preCalls = { complete: 0, aborted: [] as boolean[] };
+    const preResult = await requestTacticalIntentFromSummary(provider(preCalls), VALID_SUMMARY, {
+      signal: pre.signal,
+    });
+    expect(preCalls.complete).toBe(0);
+    expect(preResult).toMatchObject({
+      ok: false,
+      intent: null,
+      weights: {},
+      fallback: true,
+      reason: "cancelled",
+      attempts: 0,
+    });
+    expect(parseBoardIntentResult({ ...unavailableResponse(VALID_SUMMARY), reason: "cancelled", llmUsed: true, provider: "x", attempts: 0 }).ok).toBe(true);
+
+    // 进行中取消：提供商 signal 被 abort，结果 cancelled 且只尝试 1 次（不重试）
+    const mid = new AbortController();
+    const midCalls = { complete: 0, aborted: [] as boolean[] };
+    const pending = requestTacticalIntentFromSummary(provider(midCalls), VALID_SUMMARY, {
+      signal: mid.signal,
+      timeoutMs: 5000,
+      maxAttempts: 2,
+    });
+    await Promise.resolve();
+    mid.abort();
+    const midResult = await pending;
+    expect(midCalls.complete).toBe(1);
+    expect(midResult).toMatchObject({
+      ok: false,
+      fallback: true,
+      reason: "cancelled",
+      attempts: 1,
+    });
+    expect(midCalls.aborted).toEqual([false]);
+
+    // 没有 signal 时超时仍归为 timeout（旧口径不变）
+    const timeoutResult = await requestTacticalIntentFromSummary(
+      provider({ complete: 0, aborted: [] }),
+      VALID_SUMMARY,
+      { timeoutMs: 15 },
+    );
+    expect(timeoutResult).toMatchObject({ ok: false, fallback: true, reason: "timeout", attempts: 1 });
+  });
+
+  it("Stage 38：requestBoardIntent 透传 signal（取消返回 cancelled，不抛错）", async () => {
+    const service = newService();
+    service.saveProvider({ ...PROVIDER, apiKey: "sk-key-1111" });
+    service.saveAssignment("firefight", "gateway", []);
+    const controller = new AbortController();
+    controller.abort();
+    const result = await requestBoardIntent({
+      service,
+      summary: VALID_SUMMARY,
+      signal: controller.signal,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      intent: null,
+      weights: {},
+      fallback: true,
+      reason: "cancelled",
+      llmUsed: true,
+      attempts: 0,
+    });
+    expect(parseBoardIntentResult(result).ok).toBe(true);
+    expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("Stage 38：POST /api/llm/board-intent 把 request.signal 透传到提供商调用（客户端断开即中止）", async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), "kz-m9-llm-board-abort-"));
+    tempDirs.push(rootDir);
+    const oldEnv = process.env.KZ_DATA_DIR;
+    process.env.KZ_DATA_DIR = rootDir;
+    resetDefaultLlmServiceForTests();
+    try {
+      const service = getDefaultLlmService();
+      service.saveProvider({ ...PROVIDER, apiKey: "sk-api-key-1234" });
+      service.saveAssignment("firefight", "gateway", []);
+
+      let providerSignal: AbortSignal | undefined;
+      vi.stubGlobal("fetch", ((_url: string | URL | Request, init?: RequestInit) => {
+        providerSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      }) as unknown as typeof fetch);
+
+      const controller = new AbortController();
+      const request = new Request("http://localhost/api/llm/board-intent", {
+        method: "POST",
+        body: JSON.stringify({ summary: VALID_SUMMARY, timeoutMs: 5000 }),
+        signal: controller.signal,
+      });
+      const pending = boardIntentRoute(request);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(providerSignal).toBeDefined();
+      expect(providerSignal!.aborted).toBe(false);
+      controller.abort();
+      const res = await pending;
+      expect(providerSignal!.aborted).toBe(true);
+      expect(res.status).toBe(200);
+      const parsed = parseBoardIntentResult(await res.json());
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.value).toMatchObject({
+          ok: false,
+          fallback: true,
+          reason: "cancelled",
+          llmUsed: true,
+          provider: "openai:demo-model",
+          attempts: 1,
+        });
+      }
+    } finally {
+      if (oldEnv === undefined) delete process.env.KZ_DATA_DIR;
+      else process.env.KZ_DATA_DIR = oldEnv;
+      resetDefaultLlmServiceForTests();
+    }
   });
 
   it("POST /api/llm/board-intent：输入校验 400；无配置 200 回退；保存配置后 200 使用已存配置", async () => {

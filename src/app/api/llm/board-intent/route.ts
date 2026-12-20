@@ -54,6 +54,7 @@ export async function POST(request: Request): Promise<Response> {
       ...(purpose !== undefined ? { purpose } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(maxAttempts !== undefined ? { maxAttempts } : {}),
+      signal: request.signal,
     });
     return llmJsonOk(result);
   } catch (error) {

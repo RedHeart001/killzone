@@ -23,6 +23,7 @@ export type IntentCallFailureReason =
   | "unavailable"
   | "provider_error"
   | "timeout"
+  | "cancelled"
   | IntentOutputFailureReason;
 export type LlmFallbackReason = IntentCallFailureReason;
 
@@ -490,6 +491,11 @@ export interface IntentRequestOptions {
   timeoutMs?: number;
   /** 最多尝试次数；默认 2（输出格式错误时丢弃重试一次）。 */
   maxAttempts?: number;
+  /**
+   * 调用方取消信号（Stage 38，§43）：被中止时立刻中止进行中的提供商调用并返回
+   * `reason: "cancelled"`（不重试、不归类为超时/提供商错误）。
+   */
+  signal?: AbortSignal;
 }
 
 export interface IntentRequestResult {
@@ -508,6 +514,14 @@ class IntentTimeoutError extends Error {
   constructor(timeoutMs: number) {
     super(`LLM 调用超时（${timeoutMs}ms）`);
     this.name = "IntentTimeoutError";
+  }
+}
+
+/** 调用方通过 `signal` 取消（Stage 38）：与超时区分，不重试。 */
+class IntentCancelledError extends Error {
+  constructor() {
+    super("LLM 意图请求已被调用方取消（AbortSignal）");
+    this.name = "IntentCancelledError";
   }
 }
 
@@ -545,6 +559,7 @@ const BOARD_INTENT_REASONS: readonly IntentCallFailureReason[] = [
   "unavailable",
   "provider_error",
   "timeout",
+  "cancelled",
   "empty",
   "invalid_json",
   "invalid_schema",
@@ -753,6 +768,7 @@ export async function requestTacticalIntentFromSummary(
     options.maxAttempts >= 1
       ? options.maxAttempts
       : LLM_MAX_OUTPUT_ATTEMPTS;
+  const callerSignal = options.signal;
 
   const requestBudget =
     typeof provider.requestBudget === "number" &&
@@ -764,20 +780,44 @@ export async function requestTacticalIntentFromSummary(
   // 避免主模型卡死时直接把整个备选链一起中止。
   const outerTimeoutMs = timeoutMs * requestBudget;
 
+  const cancelledResult = (attempts: number): IntentRequestResult => ({
+    ok: false,
+    intent: null,
+    weights: {},
+    fallback: true,
+    reason: "cancelled",
+    error: "LLM 意图请求已被调用方取消（AbortSignal）",
+    attempts,
+  });
+  if (callerSignal?.aborted) return cancelledResult(0);
+
   let attempts = 0;
   let lastReason: IntentCallFailureReason = "provider_error";
   let lastError = "LLM 调用失败";
 
   while (attempts < maxAttempts) {
     attempts += 1;
+    if (callerSignal?.aborted) return cancelledResult(attempts - 1);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelListener: (() => void) | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
         reject(new IntentTimeoutError(outerTimeoutMs));
       }, outerTimeoutMs);
+      if (callerSignal) {
+        cancelListener = (): void => {
+          controller.abort();
+          reject(new IntentCancelledError());
+        };
+        callerSignal.addEventListener("abort", cancelListener, { once: true });
+      }
     });
+    const cleanup = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (cancelListener) callerSignal?.removeEventListener("abort", cancelListener);
+    };
 
     let raw: string;
     try {
@@ -785,10 +825,15 @@ export async function requestTacticalIntentFromSummary(
         provider.complete({ system, user, signal: controller.signal, timeoutMs }),
       );
       const result = await Promise.race([providerPromise, timeoutPromise]);
-      if (timer !== undefined) clearTimeout(timer);
+      cleanup();
       raw = result;
     } catch (error) {
-      if (timer !== undefined) clearTimeout(timer);
+      cleanup();
+      if (error instanceof IntentCancelledError) {
+        // 调用方取消：不重试、不归类为超时/提供商错误（Stage 38）。
+        return cancelledResult(attempts);
+      }
+      if (callerSignal?.aborted) return cancelledResult(attempts);
       if (
         error instanceof IntentTimeoutError ||
         (error instanceof LlmProviderError && error.kind === "timeout") ||

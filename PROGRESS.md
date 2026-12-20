@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **48 个测试文件 / 544 项全部通过** |
+| `pnpm test` | **48 个测试文件 / 547 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -54,7 +54,7 @@
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–37）
+## 3. M9 打磨阶段完成记录（Stage 16–38）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -81,8 +81,9 @@
 | 35 | 棋盘会话 LLM 战术意图接管（脱敏摘要、服务端校验/已保存配置、N1 回退与 `ReplayLog.llmWeights`） | `39ab7d1` |
 | 36 | `.rosz`（ZIP）导出与读写往返（确定性输出、CRC32、无第三方依赖） | `a3a0b99` |
 | 37 | LLM 意图请求取消接入 `AbortSignal`（关闭开关/重置/导入/新请求即中止底层 HTTP） | `df7b32f` |
+| 38 | 服务端 LLM 意图调用接入 `AbortSignal`（路由 `request.signal` 端到端到提供商，取消返回 `cancelled`） | 待回填 |
 
-### Stage 28–37 关键约定
+### Stage 28–38 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -101,6 +102,8 @@
 - Stage 36 `.rosz` 导出（`src/data/rosz.ts`，§41）：`exportRosz(roster, { name?, deflate? })` 先 `exportRos`（含 `assertValidRoster`），再 `writeZipEntries` 自行写 ZIP（local header + central directory + EOCD，STORED/DEFLATE + CRC32，固定 1980-01-01 DOS 时间戳 ⇒ 同军表导出逐字节一致）；拒绝空归档、重复条目名、目录条目、`..`/绝对路径、单条目 > 16 MiB、条目数 > 4096、> 4 GiB（ZIP64）；导入口径不变（唯一 `.ros`、Legionaries 单 force）；不新增规则取值、无引擎/UI 改动。
 
 - Stage 37 LLM 请求取消（`gameController.ts` / `gameStore.ts`，§42）：`BoardIntentFetch` 的 `init.signal?` 透传 `AbortSignal`；`sendLlmIntentRequest` 预先中止不发请求、进行中被中止（`AbortError`）与返回后已中止都归为 `aborted:true`（`reason` 仍记 `provider_error` 以兼容形状）；`finishLlmIntent` 收到 `aborted` 只记 info「LLM 意图请求已取消」并清 pending，不写 `ReplayLog.llmWeights`/`ai.tpWeights`、不动 `aiLlmLast`、不记回退/过期；`aiLlmStep`/`aiLlmAutoPlay` 新增可选 `signal`，取消后立即返回（不推演、不再请求后续 TP）；store 在 `setAiLlmEnabled` 变更、`reset`、`importSnapshotText`、新 `requestLlmIntent`、`runWithLlmPending` 开始时 `abort()` 并递增 `llmRunEpoch`。
+
+- Stage 38 服务端取消（§43）：`IntentCallFailureReason` 新增 `"cancelled"`（`BOARD_INTENT_REASONS` 同步）；`IntentRequestOptions.signal?` 传入 `requestTacticalIntentFromSummary`（预先已取消不发提供商调用；进行中取消 `abort()` 本地控制器立即返回，不重试、不归为 timeout/provider_error；每次尝试 `cleanup` 定时器与监听）；`requestBoardIntent` 透传 `signal` 并返回 `llmUsed:true/fallback:true/reason:"cancelled"`；`POST /api/llm/board-intent` 传 `signal: request.signal`；客户端 `llmReasonLabel`/`llmFallbackReasonLabel` 补「请求已被调用方取消」文案。
 
 ## 4. 当前缺口与后续待办
 
@@ -122,7 +125,7 @@
 
 - 仍无第二支官方队伍数据；`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
-- LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端可用 `AbortSignal` 中止等待中的请求，但服务端路由未接 `request.signal`（提供商调用仍只受 `timeoutMs` 约束）；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
+- LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无暂停/单步回退继续；未拦截玩家手动操作被接管阵营；自动推演在两次 TP 等待之间仍为同步循环（受 `AI_AUTO_MAX_STEPS` 上限保护）。
 - 3D 棋盘（可选）未做。
 

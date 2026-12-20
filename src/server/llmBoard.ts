@@ -32,6 +32,8 @@ export interface BoardIntentOptions {
   timeoutMs?: number;
   /** 输出格式错误最多尝试次数（缺省 2）。 */
   maxAttempts?: number;
+  /** 调用方取消信号（Stage 38，§43；路由传 `request.signal`）。 */
+  signal?: AbortSignal;
 }
 
 function validateSummary(raw: unknown): TacticalSummary {
@@ -72,6 +74,7 @@ export async function requestBoardIntent(options: BoardIntentOptions): Promise<B
     result = await requestTacticalIntentFromSummary(provider, summary, {
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(options.maxAttempts !== undefined ? { maxAttempts: options.maxAttempts } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
   } catch (error) {
     // 意图层任何意外异常都只降级为默认权重，绝不让 LLM 挂掉对局（N1）。

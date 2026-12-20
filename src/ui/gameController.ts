@@ -602,6 +602,8 @@ function llmFallbackReasonLabel(reason: string | null): string {
       return "无可用 LLM 提供商";
     case "timeout":
       return "调用超时";
+    case "cancelled":
+      return "请求已被调用方取消";
     case "provider_error":
       return "提供商/网络错误";
     case "empty":

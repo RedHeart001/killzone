@@ -1799,7 +1799,46 @@
 
 ### 42.4 缺口与未做项（截至 Stage 37）
 
-- 取消只作用于客户端 HTTP 请求（`fetch` 的 `AbortSignal`）：服务端 `POST /api/llm/board-intent` 的提供商调用仍由 `timeoutMs`（缺省 4000ms）约束，不会因客户端断开提前中止（会话已结束的调用会白跑一次，但不影响客户端状态）；未给路由接 `request.signal`。
+- 取消只作用于客户端 HTTP 请求（`fetch` 的 `AbortSignal`）：服务端 `POST /api/llm/board-intent` 的提供商调用仍由 `timeoutMs`（缺省 4000ms）约束，不会因客户端断开提前中止（会话已结束的调用会白跑一次，但不影响客户端状态）；未给路由接 `request.signal`。——**已于 Stage 38（§43）打通**（路由 `request.signal` → `requestBoardIntent` → 意图层 `signal` → 提供商 `signal`，取消返回 `reason:"cancelled"`）。
 - `AbortSignal` 只用于取消，不用于「切换为更长超时」等其它语义；`purpose/timeoutMs/maxAttempts` 仍未在界面暴露（§40.6 不变）。
 - TP 中途重新规划、对话式追问、流式输出仍不做；`aiLlmEnabled`/`aiLlmLast` 仍只存 `UiState`。
+- 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
+
+## 43. M9 打磨切片：服务端 LLM 意图调用接入 `AbortSignal`（Stage 38，已实现）
+
+依据：§42.4 记录的缺口「取消只作用于客户端 HTTP 请求，服务端 `POST /api/llm/board-intent` 的提供商调用仍由 `timeoutMs` 约束，不会因客户端断开提前中止；未给路由接 `request.signal`」。本阶段把 `AbortSignal` 端到端打通：客户端 `abort()` ⇒ 路由 `request.signal` ⇒ `requestBoardIntent` ⇒ `requestTacticalIntentFromSummary` ⇒ 提供商 `complete({ signal })`。**不新增官方规则取值、不改引擎/状态/回放/Action 合法性**。
+
+### 43.1 意图层（`src/ai/intent.ts`）
+
+- **`IntentCallFailureReason`** 新增 **`"cancelled"`**（`LlmFallbackReason` 随之扩展；`BOARD_INTENT_REASONS` 同步加入，允许服务端响应带 `reason: "cancelled"`）。
+- **`IntentRequestOptions.signal?: AbortSignal`**：调用方取消信号。
+- **`IntentCancelledError`**（内部类，`name = "IntentCancelledError"`）：与 `IntentTimeoutError` 区分；取消**不重试**、**不归为 timeout/provider_error**。
+- **`requestTacticalIntentFromSummary(provider, summary, options)`**：
+  - `options.signal` 预先已中止 ⇒ 不调用提供商，直接返回 `{ ok:false, fallback:true, reason:"cancelled", error:"LLM 意图请求已被调用方取消（AbortSignal）", attempts:0 }`；
+  - 每次尝试都把 `controller.signal`（本地超时控制器）传给 `provider.complete`，并在 `callerSignal` 上挂 `abort` 监听：触发即 `controller.abort()` 并以 `IntentCancelledError` 结束该次 `Promise.race`（即使提供商忽略 signal 也能立刻返回）；
+  - 捕获到 `IntentCancelledError` 或 `callerSignal.aborted` ⇒ 返回 `cancelled`（`attempts` 为已发起次数），**不重试**；
+  - 循环每轮开始前也检查 `callerSignal?.aborted`（重试前取消 ⇒ 返回 `attempts - 1`）；
+  - 每次尝试结束（成功或失败）都 `cleanup()`：清超时定时器、移除 `callerSignal` 的 `abort` 监听（不泄漏监听器）；
+  - 无 `signal` 时行为与 §17/§48 原口径逐字不变（超时仍 `timeout`、提供商错误仍 `provider_error`、输出格式错误仍重试一次）。
+- **`requestTacticalIntent(provider, obs, options)`** 经 `requestTacticalIntentFromSummary` 自动获得同样的取消能力（无需改签名）。
+
+### 43.2 服务端与路由（`src/server/llmBoard.ts`、`src/app/api/llm/board-intent/route.ts`）
+
+- **`BoardIntentOptions.signal?: AbortSignal`**：`requestBoardIntent` 把 `signal` 透传给 `requestTacticalIntentFromSummary`（仅在提供时写入 options）。取消时返回正常的 `BoardIntentResult`（`llmUsed:true`、`provider`、`chain`、`skipped`、`tp`、`perspective`、`elapsedMs` 照常），`ok:false / intent:null / weights:{} / fallback:true / reason:"cancelled"`，**不抛错**（`LlmSettingsError` 路径不变，隐藏字段仍是 400）。
+- **`POST /api/llm/board-intent`**：调用 `requestBoardIntent` 时新增 `signal: request.signal`（Next.js Route Handler 的 `Request` 自带 `AbortSignal`；客户端断开/取消时触发）。无新增路由、无定时器、不接触密文/解密。
+- 客户端 `llmFallbackReasonLabel`（`gameController.ts`）与 `llmReasonLabel`（`viewModel.ts`）补充 `"cancelled"` →「请求已被调用方取消」的中文文案（此前只在服务端响应里可能出现该 reason 的场景会落到原样字符串）。
+
+### 43.3 测试（`tests/m9LlmBoard.test.ts` +3 项；全量 48 文件 547 项）
+
+- 意图层：预先已取消不发提供商调用（`attempts:0`、`reason:"cancelled"`）；进行中取消让提供商 `signal.aborted` 为 true、结果 `cancelled` 且只尝试 1 次（`maxAttempts:2` 也不重试）；`parseBoardIntentResult` 接受 `reason:"cancelled"`；无 `signal` 时超时仍 `timeout`。
+- 服务端：`requestBoardIntent` 收到已中止的 `signal` 返回 `llmUsed:true / reason:"cancelled" / attempts:0` 且可被 `parseBoardIntentResult` 通过。
+- 路由：用真实 `Request` + `AbortController` 调 `POST`，验证 `fetchImpl` 收到的 `init.signal` 未中止；`controller.abort()` 后 `providerSignal.aborted === true`，路由以 200 返回 `{fallback:true, reason:"cancelled", llmUsed:true, provider:"openai:demo-model", attempts:1}`（密钥不出现在响应）。
+- 架构回归：`tests/m8Architecture.test.ts`（12 条 API 路由、服务端/路由不直接 `fetch(`、无定时器）、`tests/m6Architecture.test.ts`（Action 单入口）保持通过；`tests/m5.test.ts`、`tests/m9LlmAi.test.ts` 等既有 LLM 测试不变。
+- 全量：`pnpm typecheck`、`pnpm test`（48 文件 547 项，其中 Stage 38 新增 3 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+
+### 43.4 缺口与未做项（截至 Stage 38）
+
+- 取消依赖运行时把 HTTP 断开传播到 `request.signal`（Node 下 Next.js Route Handler 支持；单元测试用 `Request` + `AbortController` 显式验证，未做真实浏览器/网络断连集成测试）。`ai-game` 路由（§30 服务端自演）未接 `request.signal`（长跑自演不可取消）。
+- `requestTacticalIntentFromSummary` 的取消是「立刻返回 + abort 提供商 signal」，不保证忽略 signal 的提供商进程内真正停止（其 Promise 可能继续跑完，但结果已被丢弃且不再占用调用方）。
+- `purpose/timeoutMs/maxAttempts` 仍未在界面暴露（§40.6 不变）；TP 中途重新规划、对话式追问、流式输出仍不做。
 - 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
