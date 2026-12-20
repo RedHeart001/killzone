@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`a1a7536`（Stage 47）
+> 最新 HEAD：`440789e`（Stage 48）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -92,7 +92,7 @@
 | 45 | Angels of Death 的 Chapter Tactics 收尾：STEALTHY（8 项全部接入） | `2587569` |
 | 46 | AI 效用估值计入 Chapter Tactics（期望近似与引擎同口径） | `c3afdc7` |
 | 47 | Seek Light 细分 + Light 地形掩体（coverProfile 区分 Light/Heavy 来源） | `a1a7536` |
-| 48 | 官方基座 32/40mm 落地（数据卡 baseMm → baseRadius；冻结旧回放显式 1"） | 待回填 |
+| 48 | 官方基座 32/40mm 落地（数据卡 baseMm → baseRadius；冻结旧回放显式 1"） | `440789e` |
 
 ### Stage 28–48 关键约定
 
