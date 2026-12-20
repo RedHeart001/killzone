@@ -2209,4 +2209,37 @@
 
 - **8 项全部接入引擎**：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST；界面可选主/副各一（已接入白名单 = 全部 8 项）。
 - 仍缺：SIEGE SPECIALIST 的「敌方不能 assist」半边（引擎无 assist 机制）、ploys（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）/ Faction Equipment / 数据卡专属能力、`Seek Light` 细分、基座 32/40mm、任务包数据等既有缺口（§45.5/§48.6/§49.4）。
-- AI 效用估值仍未计入 Chapter Tactics 的对骰面加成（仅 `effectiveAplOf` 同步 RESOLUTE）。
+- AI 效用估值仍未计入 Chapter Tactics 的对骰面加成（仅 `effectiveAplOf` 同步 RESOLUTE）。——**Stage 46（§51）已补齐**。
+
+## 51. M9 打磨切片：AI 效用估值计入 Chapter Tactics（Stage 46，已实现）
+
+依据：§50.4 的「AI 效用估值未计入 Chapter Tactics」缺口。本阶段只改 `src/ai/utility.ts` 的评分近似与 `src/engine/chapterTactics.ts` 的参数类型；**不改引擎结算/合法性/状态字段**（合法性仍由引擎 `legalActions`/`commit` 决定；状态哈希与冻结旧回放不变）。
+
+### 51.1 改动（`src/engine/chapterTactics.ts`、`src/ai/utility.ts`）
+
+- `chapterTactics.ts`：判定函数的参数放宽为结构类型 **`ChapterTacticSubject = { chapterTactics?: string[]; actionsUsed?: ReadonlySet<ActionKind> | readonly ActionKind[] }`**，新增 `hasUsedAction` 同时兼容 Set（引擎 `Operative`）与数组/缺省（AI 观测视图）。引擎与 AI 共用同一份判定口径，不在 AI 侧复制规则。`tacticGrantsSharpshooter` 在 `actionsUsed` 缺省（敌方视图没有该隐藏台账）时按「未做过 Charge/Fall Back/Reposition」处理（轻度高估）。
+- `utility.ts`：导出 `CombatantView` 并增加可选 `chapterTactics?: string[]`、`actionsUsed?: ActionKind[]`（`OperativeView` 两者都有、`EnemyView` 带公开的 `chapterTactics`；结构类型直接兼容）：
+  - **攻击期望 `attackExpectation`**：`effectiveAccurateRetainView` 合并 SHARPSHOOTER 的 Accurate 1（无自带→1；有自带→`max(自带, 2)`，与引擎同口径）；`tacticGrantsRending` 使近战按 Rending 转化；SHARPSHOOTER 使 bolt 远程视为 Severe。
+  - **既有 Severe 期望分支修正**：原写法 `criticals === 0` 在小数期望下几乎永不成立，改为 `normals > 0` 且按 `pNoCrit = toRoll > 0 ? (1 - pCrit)^toRoll : 1` 加权（武器自带 Severe 与 SHARPSHOOTER 赋予的 Severe 都走此分支；`toRoll = 0` 全 Accurate 时无掷出 critical ⇒ pNoCrit=1）。
+  - **防御期望 `defenceExpectation(target, weapon, params, inCover, attackerCriticals, attacker?)`**：新增可选 `attacker`（由 `expectedShootDamage` 传入）；`saturate = 武器自带 || tacticGrantsSaturate(attacker, weapon)`；HARDY 时 normal 只计骰面 2..4、critical 概率 2/6；STEALTHY 时有掩体且非 Saturate 保留 1 枚 critical 且少掷 1 颗（Brutal 下仍保留；Saturate 时不保留）。
+  - **Fight 期望 `simulateExpectedFight(..., tactics)`**：DUELLER 允许 normal 挡 critical（`canBlockTarget("critical")`），可选用 normal 时优先用 normal；RESOLUTE 使敌方 Shock 不弃骰；`expectedFightDamage` 传入双方的 dueller/resolute 标志（攻击/防御期望已自动带各自战规）。
+  - **MOBILE**：`apCostOf` 对 `fall_back` 且带 MOBILE 的干员按 1AP 计（`max(0, action.cost.ap - 1)`）——Observation 层不能调用 `effectiveCost`，与引擎 `fallBack.effectiveCost` 同口径；静态 `action.cost.ap` 不变（结算仍由引擎决定）。
+
+### 51.2 测试（`tests/m9AiChapterTactics.test.ts` 8 项；全量 58 文件 618 项）
+
+- AGGRESSIVE：近战期望 critical 升高 / normal 降低；远程武器无影响。
+- SHARPSHOOTER：未移动的 bolt 步枪 critical 与总成功数高于无战规，成功+失败总数仍守恒（= Atk）；Charge / Fall Back / Reposition 后、非 bolt 远程（Plasma pistol）、近战武器均与无战规一致。
+- SIEGE SPECIALIST：有掩体时防御期望从「1 枚 cover normal + 掷 2 颗」变为「3 颗全掷」；无掩体与近战武器无差异。
+- HARDY：normal 3×(2/6)、critical 3×(2/6)，总成功数与无战规相同。
+- STEALTHY：有掩体为 1 枚保留 critical + 2 颗期望；Brutal 下普通目标不保留而 STEALTHY 仍保留 critical；Saturate 与无掩体时与普通目标一致。
+- DUELLER：低骰数场景下用 normal 挡 killer critical 并保留自己的 critical 输出（`toTarget` 高于无战规）；敌方 Brutal（Power fist）时与无战规结果完全一致。
+- RESOLUTE：对手 Thunder hammer 的 Shock 不再弃 RESOLUTE 方 normal ⇒ 攻击方期望受伤更高。
+- MOBILE：`scoreAction` 的 `apl` 项对 Fall Back 由 `2/3` 变为 `1/3`；静态 `action.cost.ap` 仍为 2。
+- 回归：全量 58 文件 618 项通过；`pnpm typecheck`、`pnpm build` 通过；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+
+### 51.3 口径说明（截至 Stage 46）
+
+- 期望模型仍是评分近似：Severe 按「无 crit 概率」加权；防御分配仍用 `expectedAllocatedDamage` 贪心近似；Fight 用连续期望骰数模拟引擎确定性策略。
+- AI 只看 `Observation`：`actionsUsed` 是己方视图的私有台账，敌方视图没有，故对敌方 SHARPSHOOTER 按「未移动」估算（轻度高估）；其余战规（`chapterTactics`）在双方视图均为公开信息。
+- 引擎/状态/回放零改动：本阶段不改 `GameState`、不改 `resolveFight`/`rollAttackDice` 等结算函数；冻结旧回放与旧状态哈希不变。
+- 仍缺项同 §50.4：SIEGE SPECIALIST 的 assist 半边、ploys / Faction Equipment / 数据卡专属能力、`Seek Light` 细分、基座 32/40mm、任务包数据等。

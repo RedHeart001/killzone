@@ -1,6 +1,16 @@
 import { baseGap, pointInPolygon, visibilityRatio, type Obstacle } from "../geometry";
 import { accessPointWalls } from "../engine/access";
 import type { RuleParams } from "../engine/params";
+import {
+  tacticGrantsDueller,
+  tacticGrantsRending,
+  tacticGrantsSaturate,
+  tacticGrantsSharpshooter,
+  tacticHardyCritOnFive,
+  tacticIgnoresAplChanges,
+  tacticReducesFallBackAp,
+  tacticStealthyCoverSave,
+} from "../engine/chapterTactics";
 import type { Action, ActionKind, Point, TeamId, Weapon, Weights } from "../engine/types";
 import {
   accurateRetainCount,
@@ -103,7 +113,7 @@ export function finalizeScore(score: ScoreBreakdown, weights: Weights): ScoreBre
   return { ...score, total };
 }
 
-interface CombatantView {
+export interface CombatantView {
   id: string;
   team: TeamId;
   position: Point;
@@ -115,6 +125,17 @@ interface CombatantView {
   statuses: string[];
   weaponUses?: Record<string, number>;
   cannotRetaliate?: boolean;
+  /** Chapter Tactics（Stage 46，§51）：OperationView/EnemyView 都带（公开信息）；缺省视为未选。 */
+  chapterTactics?: string[];
+  /** 本次激活已执行动作（仅己方视图有；用于 SHARPSHOOTER 的「未做移动」条件）。 */
+  actionsUsed?: ActionKind[];
+}
+
+/** 含 Chapter Tactic 的生效 Accurate 保留数（与 combat.ts effectiveAccurateRetain 同口径）。 */
+function effectiveAccurateRetainView(op: CombatantView, weapon: Weapon): number {
+  const base = accurateRetainCount(weapon);
+  if (!tacticGrantsSharpshooter(op, weapon)) return base;
+  return base === 0 ? 1 : Math.max(base, 2);
 }
 
 export interface AttackExpectation {
@@ -187,8 +208,12 @@ export function attackExpectation(
 ): AttackExpectation {
   const hit = effectiveHitView(attacker, weapon, params, extraWorsen);
   const lethal = effectiveLethalThreshold(weapon, params);
-  const accurate = Math.min(weapon.atk, accurateRetainCount(weapon));
+  // Chapter Tactic SHARPSHOOTER（[AOD] p.5）：bolt 远程且本次激活未移动 ⇒ Accurate 1 + Severe。
+  const accurate = Math.min(weapon.atk, effectiveAccurateRetainView(attacker, weapon));
   const toRoll = Math.max(0, weapon.atk - accurate);
+  const rending = hasRule(weapon, "rending") || tacticGrantsRending(attacker, weapon);
+  const sharpshooter = tacticGrantsSharpshooter(attacker, weapon);
+  const severe = hasRule(weapon, "severe") || sharpshooter;
   let probs = dieProbabilities(hit, lethal);
 
   if (hasRule(weapon, "relentless")) probs = rerollEffect(probs, 1);
@@ -214,7 +239,7 @@ export function attackExpectation(
   const pAtLeastOneCrit = toRoll > 0 ? 1 - Math.pow(1 - probs.crit, toRoll) : 0;
 
   // Rending 只能转化「掷出的」normal，不能转化 Accurate 直接保留的骰子（与 combat.ts 一致）。
-  if (hasRule(weapon, "rending") && criticals > 0 && rolledNormals > 0) {
+  if (rending && criticals > 0 && rolledNormals > 0) {
     const move = Math.min(1, rolledNormals) * pAtLeastOneCrit;
     normals -= move;
     criticals += move;
@@ -224,7 +249,10 @@ export function attackExpectation(
     fails -= move;
     normals += move;
   }
-  if (hasRule(weapon, "severe") && criticals === 0 && normals > 0) {
+  // Severe：没有掷出 critical 时（概率 pNoCrit）把 1 个 normal 转为 critical。
+  // 期望值模型里 criticals 是小数，旧写法 `criticals === 0` 几乎永不成立；改为按「无 crit 概率」加权
+  // （与 SHARPSHOOTER 赋予的 Severe、武器自带 Severe 同口径；Stage 46，§51）。
+  if (severe && normals > 0) {
     const pNoCrit = toRoll > 0 ? Math.pow(1 - probs.crit, toRoll) : 1;
     const move = Math.min(1, normals) * pNoCrit;
     normals -= move;
@@ -247,27 +275,40 @@ export function defenceExpectation(
   params: RuleParams,
   inCover: boolean,
   attackerCriticals: number,
+  attacker?: CombatantView,
 ): DefenceExpectation {
   const piercing = ruleSum(weapon, "piercing");
   const piercingCrits = ruleSum(weapon, "piercing_crits");
   const reduction = Math.max(0, piercing + (attackerCriticals > 1e-9 ? piercingCrits : 0));
   const pool = Math.max(0, params.defenceDiceCount - reduction);
-  const saturate = hasRule(weapon, "saturate");
+  // Chapter Tactic SIEGE SPECIALIST（[AOD] p.5）：远程武器视为带 Saturate。
+  const saturate = hasRule(weapon, "saturate") || (attacker !== undefined && tacticGrantsSaturate(attacker, weapon));
   const brutal = hasRule(weapon, "brutal");
+  const hardy = tacticHardyCritOnFive(target);
+  const stealthy = tacticStealthyCoverSave(target);
   let coverNormals = 0;
+  let coverCriticals = 0;
   let toRoll = pool;
-  if (pool > 0 && inCover && !saturate && !brutal) {
-    coverNormals = 1;
-    toRoll = pool - 1;
+  if (pool > 0 && inCover && !saturate) {
+    if (stealthy) {
+      // STEALTHY（[AOD] p.5）：保留 1 枚 cover save 为 critical success（与 combat.ts 同口径）。
+      coverCriticals = 1;
+      toRoll = pool - 1;
+    } else if (!brutal) {
+      coverNormals = 1;
+      toRoll = pool - 1;
+    }
   }
+  // HARDY（[AOD] p.5）：防御骰 5+ 即为 critical（1 仍失败）。
+  const maxNormalFace = hardy ? 4 : 5;
   let pNormal = 0;
-  for (let face = 2; face <= 5; face++) {
+  for (let face = 2; face <= maxNormalFace; face++) {
     if (face >= target.save) pNormal += 1 / 6;
   }
-  const pCrit = 1 / 6;
+  const pCrit = hardy ? 2 / 6 : 1 / 6;
   return {
     normals: coverNormals + toRoll * pNormal,
-    criticals: toRoll * pCrit,
+    criticals: coverCriticals + toRoll * pCrit,
   };
 }
 
@@ -380,7 +421,7 @@ export function expectedShootDamage(
   const attackerPosition = opts.attackerPosition ?? attacker.position;
   const inCover = inCoverAt(obs, attackerPosition, target, attacker.baseRadius);
   const attack = attackExpectation(attacker, weapon, obs.params, opts.hitWorsen ?? 0);
-  const defence = defenceExpectation(target, weapon, obs.params, inCover, attack.criticals);
+  const defence = defenceExpectation(target, weapon, obs.params, inCover, attack.criticals, attacker);
   const diceDamage = expectedAllocatedDamage(
     attack.normals,
     attack.criticals,
@@ -414,6 +455,13 @@ interface DicePool {
  * 每次行动消耗 min(1, 剩余期望骰数) 并等比例结算伤害/格挡，避免把每颗骰同时算作
  * 「既打击又格挡」导致对称对拼期望伤害被全部抵消。这是评分用近似，不追求精确概率分布。
  */
+interface ExpectedFightTactics {
+  attackerDueller: boolean;
+  defenderDueller: boolean;
+  attackerResolute: boolean;
+  defenderResolute: boolean;
+}
+
 function simulateExpectedFight(
   attackerWounds: number,
   defenderWounds: number,
@@ -421,6 +469,12 @@ function simulateExpectedFight(
   defenderDice: DicePool,
   attackerWeapon: Weapon,
   defenderWeapon: Weapon,
+  tactics: ExpectedFightTactics = {
+    attackerDueller: false,
+    defenderDueller: false,
+    attackerResolute: false,
+    defenderResolute: false,
+  },
 ): { toTarget: number; toSelf: number; killChance: number } {
   let aN = Math.max(0, attackerDice.normals);
   let aC = Math.max(0, attackerDice.criticals);
@@ -454,6 +508,9 @@ function simulateExpectedFight(
     const selfWeapon = attackerTurn ? attackerWeapon : defenderWeapon;
     const oppWeapon = attackerTurn ? defenderWeapon : attackerWeapon;
     const oppBrutal = hasRule(oppWeapon, "brutal");
+    // Chapter Tactics（与 combat.ts resolveFight 同口径）：DUELLER 用 normal 挡 critical；RESOLUTE 免疫 Shock。
+    const selfDueller = attackerTurn ? tactics.attackerDueller : tactics.defenderDueller;
+    const oppResolute = attackerTurn ? tactics.defenderResolute : tactics.attackerResolute;
 
     // 1. 直接击倒（与 resolveFight 一致：先看 normal 再看 critical）
     if (selfN > 1e-9 && selfWeapon.dmgNormal >= oppHp) {
@@ -483,7 +540,7 @@ function simulateExpectedFight(
         aHp -= dealt;
         toSelf += dealt;
       }
-      if (hasRule(selfWeapon, "shock") && !shockUsed[attackerTurn ? "attacker" : "defender"]) {
+      if (hasRule(selfWeapon, "shock") && !shockUsed[attackerTurn ? "attacker" : "defender"] && !oppResolute) {
         shockUsed[attackerTurn ? "attacker" : "defender"] = true;
         if (oppN > 1e-9) {
           const discard = Math.min(1, oppN);
@@ -499,14 +556,14 @@ function simulateExpectedFight(
       continue;
     }
 
-    // 2. 挡掉对方下一手的致命骰
+    // 2. 挡掉对方下一手的致命骰（DUELLER：normal 可 1 挡 1 挡 critical，敌方 Brutal 时无效）
     const killerCrit = oppC > 1e-9 && oppWeapon.dmgCrit >= selfHp;
     const killerNormal = oppN > 1e-9 && oppWeapon.dmgNormal >= selfHp;
     let blockTarget: "normal" | "critical" | null = null;
-    if (killerCrit && selfC > 1e-9) blockTarget = "critical";
+    if (killerCrit && (selfC > 1e-9 || (selfDueller && selfN > 1e-9 && !oppBrutal))) blockTarget = "critical";
     else if (killerNormal && (selfC > 1e-9 || (selfN > 1e-9 && !oppBrutal))) blockTarget = "normal";
     if (blockTarget !== null) {
-      const useCrit = blockTarget === "critical" || selfN <= 1e-9 || oppBrutal;
+      const useCrit = !(selfN > 1e-9 && !oppBrutal && (blockTarget === "normal" || selfDueller));
       const selfAvail = useCrit ? selfC : selfN;
       const oppAvail = blockTarget === "critical" ? oppC : oppN;
       const take = Math.min(1, selfAvail, oppAvail);
@@ -550,7 +607,7 @@ function simulateExpectedFight(
       aHp -= dealt;
       toSelf += dealt;
     }
-    if (useCrit && hasRule(selfWeapon, "shock") && !shockUsed[attackerTurn ? "attacker" : "defender"]) {
+    if (useCrit && hasRule(selfWeapon, "shock") && !shockUsed[attackerTurn ? "attacker" : "defender"] && !oppResolute) {
       shockUsed[attackerTurn ? "attacker" : "defender"] = true;
       if (oppN > 1e-9) {
         const discard = Math.min(1, oppN);
@@ -588,6 +645,12 @@ export function expectedFightDamage(
     { normals: dAtk.normals, criticals: dAtk.criticals },
     attackerWeapon,
     defenderWeapon,
+    {
+      attackerDueller: tacticGrantsDueller(attacker),
+      defenderDueller: tacticGrantsDueller(defender),
+      attackerResolute: tacticIgnoresAplChanges(attacker),
+      defenderResolute: tacticIgnoresAplChanges(defender),
+    },
   );
 }
 
@@ -721,8 +784,12 @@ export function bestImmediateDamage(obs: Observation, op: OperativeView): number
   return best;
 }
 
-function apCostOf(action: Action, _op: OperativeView | undefined): number {
+function apCostOf(action: Action, op: OperativeView | undefined): number {
   // effectiveCost 需要 GameState，Observation 层不能调用；只用静态 AP。
+  // Chapter Tactic MOBILE（[AOD] p.5）：Fall Back 少花 1AP（与引擎 fallBack.effectiveCost 同口径）。
+  if (op && action.kind === "fall_back" && tacticReducesFallBackAp(op)) {
+    return Math.max(0, action.cost.ap - 1);
+  }
   return action.cost.ap;
 }
 
