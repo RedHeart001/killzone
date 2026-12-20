@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`df7b32f`（Stage 37）
+> 最新 HEAD：`1bd4fe0`（Stage 38）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -81,7 +81,7 @@
 | 35 | 棋盘会话 LLM 战术意图接管（脱敏摘要、服务端校验/已保存配置、N1 回退与 `ReplayLog.llmWeights`） | `39ab7d1` |
 | 36 | `.rosz`（ZIP）导出与读写往返（确定性输出、CRC32、无第三方依赖） | `a3a0b99` |
 | 37 | LLM 意图请求取消接入 `AbortSignal`（关闭开关/重置/导入/新请求即中止底层 HTTP） | `df7b32f` |
-| 38 | 服务端 LLM 意图调用接入 `AbortSignal`（路由 `request.signal` 端到端到提供商，取消返回 `cancelled`） | 待回填 |
+| 38 | 服务端 LLM 意图调用接入 `AbortSignal`（路由 `request.signal` 端到端到提供商，取消返回 `cancelled`） | `1bd4fe0` |
 
 ### Stage 28–38 关键约定
 
