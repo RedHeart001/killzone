@@ -17,6 +17,7 @@ import {
   tacticGrantsSharpshooter,
   tacticHardyCritOnFive,
   tacticIgnoresAplChanges,
+  tacticStealthyCoverSave,
 } from "./chapterTactics";
 import {
   accurateRetainCount,
@@ -242,7 +243,7 @@ export function rollAttackDice(
 export interface DefenceDiceResult {
   normals: number;
   criticals: number;
-  /** 其中由 cover 直接保留、未掷骰的 normal success 数（0 或 1）。 */
+  /** 其中由 cover 直接保留、未掷骰的 normal success 数（0 或 1；STEALTHY 改保留为 critical 时为 0）。 */
   coverNormals: number;
   /** 实际掷出的骰面（不含 cover 直接保留的骰子）。 */
   rolls: number[];
@@ -264,6 +265,10 @@ export interface DefenceModifiers {
  * 有 cover 时可以直接保留一枚防御骰为 normal success（固定策略：总是保留，少掷一颗；
  * 但武器带 Brutal 时 normal success 派不上用场，改为全部掷出，见 rules-notes §7.4）；
  * Saturate 时不能保留。Piercing x 少收 x 枚；Piercing Crits x 只在攻击方保有 critical 时少收 x 枚。
+ *
+ * Chapter Tactic STEALTHY（[AOD] p.5）：能保留 cover save 时，固定策略取「保留一枚为 critical success」
+ * （instead of normal；critical 可挡 normal 或 critical，且敌方 Brutal 下仍有效），其余骰照常掷。
+ * 引擎未建模 Vantage 的改进掩体（「不与 Vantage 叠加」无交互位，见 rules-notes §50.4）。
  */
 export function rollDefenceDice(
   target: Operative,
@@ -274,15 +279,21 @@ export function rollDefenceDice(
   const reduction = Math.max(0, mods.piercing + (mods.attackerCriticals > 0 ? mods.piercingCrits : 0));
   const pool = Math.max(0, params.defenceDiceCount - reduction);
   let coverNormals = 0;
+  let coverCriticals = 0;
   let toRoll = pool;
-  if (pool > 0 && mods.inCover && !mods.saturate && !mods.brutal) {
-    coverNormals = 1;
-    toRoll = pool - 1;
+  if (pool > 0 && mods.inCover && !mods.saturate) {
+    if (tacticStealthyCoverSave(target)) {
+      coverCriticals = 1;
+      toRoll = pool - 1;
+    } else if (!mods.brutal) {
+      coverNormals = 1;
+      toRoll = pool - 1;
+    }
   }
   const rolls = toRoll > 0 ? ensureRoll(roller(toRoll), toRoll) : [];
   const hardyCritOnFive = tacticHardyCritOnFive(target);
   let normals = coverNormals;
-  let criticals = 0;
+  let criticals = coverCriticals;
   for (const v of rolls) {
     if (v === 1) continue;
     if (v === 6 || (hardyCritOnFive && v >= 5)) criticals++;

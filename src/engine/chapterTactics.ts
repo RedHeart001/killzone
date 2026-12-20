@@ -6,10 +6,10 @@ import type { ActionKind, Operative, Weapon } from "./types";
  * - 取值与原文由数据层登记（`src/data/angelsOfDeath.ts` 的 `AOD_CHAPTER_TACTICS`）；
  *   这里只放引擎 id 与「对结算的影响」的纯函数，不复述数值。
  * - 选择结果落在 `Operative.chapterTactics`（可选数组；缺省不写 ⇒ 旧状态哈希不变）。
- * - 分阶段接入（rules-notes §48/§49）：
+ * - 分阶段接入（rules-notes §48/§49/§50）：
  *   Stage 43 接入 AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST（前半 Saturate）/ HARDY；
  *   Stage 44 接入 DUELLER / RESOLUTE / MOBILE；
- *   STEALTHY 与 SIEGE SPECIALIST 的「敌方不能 assist」半边尚未接入（id 已登记、可被快照校验接受）。
+ *   Stage 45 接入 STEALTHY（8 项全部接入）；仅 SIEGE SPECIALIST 的「敌方不能 assist」半边仍缺（无 assist 机制）。
  */
 export const CHAPTER_TACTIC_IDS = [
   "aggressive",
@@ -74,6 +74,16 @@ export function tacticGrantsDueller(op: Operative): boolean {
  */
 export function tacticIgnoresAplChanges(op: Operative): boolean {
   return hasChapterTactic(op, "resolute");
+}
+
+/**
+ * [AOD] p.5 STEALTHY：「Whenever an operative is shooting this operative, if you can retain any cover
+ * saves, you can retain one additional cover save, or you can retain one cover save as a critical
+ * success instead. This isn't cumulative with improved cover saves from Vantage terrain.」
+ * 引擎固定策略：保留 1 枚 cover save 作为 critical success（见 combat.ts rollDefenceDice）。
+ */
+export function tacticStealthyCoverSave(op: Operative): boolean {
+  return hasChapterTactic(op, "stealthy");
 }
 
 /** [AOD] p.5 MOBILE 前半：Fall Back 少花 1AP。 */

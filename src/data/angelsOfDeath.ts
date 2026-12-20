@@ -15,10 +15,10 @@ import type { Weapon, WeaponRule } from "../engine/types";
  *   删除「ELIMINATOR SNIPER 与 HEAVY INTERCESSOR GUNNER 不能同时编入」的限制；
  * - 无阵营选项系统（operativeChoice = null）：本队无需每名干员选 Mark。
  *
- * 规则原文见 rules-notes §45/§48/§49，不在代码中复述。数据卡专属能力只登记标识，未接入引擎；
- * Astartes（重复 Shoot/Fight，Stage 42）、Chapter Tactics 的 AGGRESSIVE / SHARPSHOOTER /
- * SIEGE SPECIALIST / HARDY（Stage 43）与 DUELLER / RESOLUTE / MOBILE（Stage 44）已接入引擎；
- * STEALTHY、SIEGE SPECIALIST 的 assist 半边、ploys、专属能力未接入。
+ * 规则原文见 rules-notes §45/§48/§49/§50，不在代码中复述。数据卡专属能力只登记标识，未接入引擎；
+ * Astartes（重复 Shoot/Fight，Stage 42）与 Chapter Tactics 8 项（Stage 43–45：AGGRESSIVE / SHARPSHOOTER /
+ * SIEGE SPECIALIST 前半 / HARDY / DUELLER / RESOLUTE / MOBILE / STEALTHY）已接入引擎；
+ * SIEGE SPECIALIST 的 assist 半边、ploys、专属能力未接入。
  */
 
 export type AngelOfDeathRole =
@@ -451,7 +451,7 @@ export const AOD_CHAPTER_TACTICS: readonly AodChapterTacticDef[] = [
     name: "STEALTHY",
     text: "Whenever an operative is shooting this operative, if you can retain any cover saves, you can retain one additional cover save, or you can retain one cover save as a critical success instead. This isn't cumulative with improved cover saves from Vantage terrain.",
     source: "[AOD] p.5",
-    implemented: false,
+    implemented: true,
   },
   {
     id: "mobile",

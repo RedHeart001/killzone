@@ -92,7 +92,7 @@ function op(over: Partial<Operative> = {}): Operative {
 }
 
 describe("Stage 43 Chapter Tactics：数据与承载（§48）", () => {
-  it("数据表登记 8 项官方 Chapter Tactics，id 与引擎白名单一致（Stage 44 后已接入 7 项，剩 STEALTHY）", () => {
+  it("数据表登记 8 项官方 Chapter Tactics，id 与引擎白名单一致（Stage 45 后 8 项全部已接入）", () => {
     expect(AOD_CHAPTER_TACTICS).toHaveLength(8);
     expect(AOD_CHAPTER_TACTICS.map((t) => t.id)).toEqual([...CHAPTER_TACTIC_IDS]);
     expect(AOD_CHAPTER_TACTICS.map((t) => t.name)).toEqual([
@@ -114,8 +114,9 @@ describe("Stage 43 Chapter Tactics：数据与承载（§48）", () => {
       "resolute",
       "sharpshooter",
       "siege_specialist",
+      "stealthy",
     ]);
-    expect(AOD_CHAPTER_TACTICS.filter((t) => !t.implemented).map((t) => t.id)).toEqual(["stealthy"]);
+    expect(AOD_CHAPTER_TACTICS.filter((t) => !t.implemented)).toEqual([]);
     expect(implementedChapterTacticIds().sort()).toEqual([...AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS].sort());
     // 引擎侧白名单判定
     for (const id of CHAPTER_TACTIC_IDS) expect(isChapterTacticId(id)).toBe(true);

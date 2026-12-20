@@ -2015,7 +2015,7 @@
 
 - 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。
 - 队伍选择不写入 `GameState`/快照/回放：导入快照按干员 `keywords` 推断回填（若快照含自定义/合成队伍则回落 `legionaries`，`initial` 重建可能失败但不阻塞恢复）。
-- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入**。
+- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入；STEALTHY 已于 Stage 45（§50）接入（8 项全部接入）**；仅剩 assist 半边 / ploys / 专属能力。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY` 仍缺（§12/§32.5 不变）；TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
 
 ## 47. M9 打磨切片：Angels of Death 的 Astartes 规则（Stage 42，已实现）
@@ -2123,7 +2123,7 @@
 ### 48.6 口径说明与缺口（截至 Stage 43）
 
 - **SIEGE SPECIALIST 只接入前半（Saturate）**：后半「Whenever this operative is fighting or retaliating, enemy operatives cannot assist」因引擎**尚无 assist 机制**（全仓库无 assist 概念）暂无效果位；待 assist 机制落地后再接。
-- **未接入的 4 项**：DUELLER（1 normal 挡 1 crit）、RESOLUTE（`effectiveApl` 与 `resolveFight` 的 Shock）、STEALTHY（掩体多保留/保留为 critical）、MOBILE（Fall Back −1AP 与在敌方 control range 内 Charge）；它们已在 `AOD_CHAPTER_TACTICS` 登记且快照白名单接受。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入**；STEALTHY 仍待 Stage 45。
+- **未接入的 4 项**：DUELLER（1 normal 挡 1 crit）、RESOLUTE（`effectiveApl` 与 `resolveFight` 的 Shock）、STEALTHY（掩体多保留/保留为 critical）、MOBILE（Fall Back −1AP 与在敌方 control range 内 Charge）；它们已在 `AOD_CHAPTER_TACTICS` 登记且快照白名单接受。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入**；**STEALTHY 已于 Stage 45（§50）接入**（8 项全部接入）。
 - **主/副无机制差异**：引擎只按集合判定两项都生效；规范化排序后同一组选择得到同一状态哈希。主/副选同一项在界面/控制器被拒（不叠加），但手工构造的快照若同侧只含一项仍合法。
 - **写键条件**：`chapterTactics` 只写 AOD 干员且只在非空时写 ⇒ 未选战规的 AOD 干员与 Stage 42 逐位一致；Legionaries 干员永不写该键。切换队伍到非 AOD 时界面槽位保留但不生效（新局军表不带战规）。
 - **AI 评分未计入战规加成**：`src/ai/utility.ts` 的 `attackExpectation` 等仍只按武器自带规则估算；对带 SHARPSHOOTER / AGGRESSIVE / SIEGE SPECIALIST / HARDY 的对局只是估值偏差（不影响引擎合法性与结算）。
@@ -2169,4 +2169,44 @@
 - **DUELLER 与固定 Fight 策略**：引擎的确定性 Fight 策略「能击杀优先 Strike」，因此攻击方首手若持有可击杀的 critical 会直接击杀，防守/反击方通常没有机会用 normal 去挡对手的 killer critical；DUELLER 在实测中最直接生效的是攻击方用 normal 挡反击方的 killer critical（§49.3 用例）。反击方的挡骰分支是对称代码路径，口径一致。
 - **RESOLUTE 的 Stun 状态**：`statuses` 里仍会记 `"stunned"`（状态标记与 UI 显示不变、`stunTurns` 照常计时），只是 `effectiveApl` 忽略它；引擎中 Stun 的其它效果目前只有 APL −1，因此没有遗漏的效果位。若未来加入「Stun 影响其它判定」的规则，需要按 RESOLUTE 文本再审。
 - **MOBILE 的 Charge 落点**：仍必须停在至少一名敌方 control range 内（Charge 的通常要求「but then normal requirements for that move apply」）；传送型 Charge 与既有口径一致（在传送后最终站位判定）。
-- **剩余缺口**：STEALTHY（掩体多保留 1 枚或把 1 枚保留为 critical；Stage 45）、SIEGE SPECIALIST 的「敌方不能 assist」半边（无 assist 机制）、ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分 / 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口；AI 效用估值仍未计入 Chapter Tactics 对骰面的加成（仅 `effectiveAplOf` 已同步 RESOLUTE）。
+- **剩余缺口**：STEALTHY（掩体多保留 1 枚或把 1 枚保留为 critical；**Stage 45 已接入，见 §50**）、SIEGE SPECIALIST 的「敌方不能 assist」半边（无 assist 机制）、ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分 / 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口；AI 效用估值仍未计入 Chapter Tactics 对骰面的加成（仅 `effectiveAplOf` 已同步 RESOLUTE）。
+
+## 50. M9 打磨切片：Angels of Death 的 Chapter Tactics 收尾 —— STEALTHY（Stage 45，已实现）
+
+依据：§49.4 缺口；[AOD] p.5 **STEALTHY**：「Whenever an operative is shooting this operative, if you can retain any cover saves, you can retain one additional cover save, or you can retain one cover save as a critical success instead. This isn't cumulative with improved cover saves from Vantage terrain.」数据表 `stealthy` 标 `implemented: true`（8 项全部接入；界面选项自动扩为 8 项）。**不改 `GameState` 字段、不写新状态键** ⇒ 未选战规的状态哈希与冻结旧回放哈希不变。
+
+### 50.1 实现（`src/engine/chapterTactics.ts`、`src/engine/combat.ts`）
+
+- `tacticStealthyCoverSave(op)`：`hasChapterTactic(op, "stealthy")`。
+- `rollDefenceDice`：有掩体（`mods.inCover`）且未 Saturate 且骰池 `pool > 0` 时：
+  - 目标带 STEALTHY ⇒ 保留 **1 枚 critical success**（`criticals` 初始 +1）且少掷 1 颗（`toRoll = pool - 1`），`coverNormals = 0`；其余骰照常掷并按 6 = critical / ≥ SAVE = normal 判定（HARDY 的 5+ 判定照常叠加）。
+  - 否则与旧行为一致：敌方武器带 Brutal 时全部掷出；不带 Brutal 时保留 1 枚 normal cover save（`coverNormals = 1`）。
+  - STEALTHY 与 Brutal 的交互：Brutal 只让 normal success 不能挡，因此旧的普通 cover save 在 Brutal 下改为全部掷出；STEALTHY 保留的 critical 可以挡 critical，所以 Brutal 时 STEALTHY 仍保留为 critical。
+  - Saturate 时不能保留 cover save（STEALTHY 也不保留），全部掷出。
+  - Piercing / Piercing Crits 先减少骰池 `pool`：`pool = 1` 时 STEALTHY 保留 1 枚 critical 且不掷骰；`pool = 0` 时无骰可保留。
+- 未改 `isValidShootTarget`（Conceal + 掩体的目标合法性不变；STEALTHY 只影响被射击时的防御骰）。
+- `DefenceDiceResult` 字段不变：`coverNormals` 在 STEALTHY 保留 critical 时为 0；保留的 critical 计入 `criticals`、不写入 `rolls`。
+- 数据表 `AOD_CHAPTER_TACTICS` 8 项 `implemented: true`；界面选项扩为 8 项（`AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST`），`setGameChapterTactics` 白名单（`implementedChapterTacticIds()`）自动同步，无需改 UI 代码。
+
+### 50.2 测试（`tests/m9ChapterTacticsStealthy.test.ts` 6 项；Stage 43 测试同步；全量 57 文件 610 项）
+
+- 有掩体 + STEALTHY：掷 2 颗 [2,2] → `criticals=1`（保留）、`coverNormals=0`、`normals=0`、`rolls=[2,2]`；对照无 STEALTHY 为 `coverNormals=1`、`normals=1`；掷 [6,4] → `criticals=2`（保留 + 掷出 6）、`normals=1`（4）。
+- 不在掩体 → 掷 3 颗无保留；Saturate → 3 颗无保留（有无 STEALTHY 一致）。
+- Piercing：池 1（Piercing 2）→ 保留 1 枚 critical 且不掷骰；池 0（Piercing 3）→ 无保留；池 2（Piercing 1）→ 保留 critical + 掷 1 颗（[6] → `criticals=2`）。
+- Brutal：STEALTHY 保留 1 枚 critical + 掷 2 颗；无 STEALTHY 时全部掷 3 颗、无保留。
+- `resolveShootSequence` 集成（`coverOverride: true`，全 2 骰）：无 STEALTHY 防御 `coverNormals=1`、rolls 2；STEALTHY 防御 `criticals=1`、`coverNormals=0`、rolls 2。
+- 数据表：8 项全部 `implemented: true`；STEALTHY 名称/出处 `[AOD] p.5`；jsdom 选择器选项同步为 8 项。
+- 回归：全量 57 文件 610 项通过；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+- 全量：`pnpm typecheck`、`pnpm test`、`pnpm build` 均通过。
+
+### 50.3 固定策略与口径说明（截至 Stage 45）
+
+- **固定策略取「保留为 critical success」**：[AOD] p.5 给出二选一（多保留一枚 cover save，或把一枚 cover save 保留为 critical success）；引擎取后者——critical 可挡 normal 或 critical、在敌方 Brutal 下仍有效，且仍只少掷 1 颗骰（`pool - 1`）。该选择不影响规则合法性，只影响防守方的确定性策略。
+- **Vantage 不叠加**：引擎未建模 Vantage 的改进掩体（`inCover` 只有布尔值，§10/§45），故「不与 Vantage 改进掩体叠加」无交互位；`inCover` 为真即按上述口径保留 1 枚 critical。
+- **Conceal 目标合法性**：STEALTHY 不改变 `isValidShootTarget`（Conceal + 在掩体中仍不可被射击，除非武器带 Seek）。
+
+### 50.4 Chapter Tactics 总体状态（Stage 43–45，收尾）
+
+- **8 项全部接入引擎**：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST；界面可选主/副各一（已接入白名单 = 全部 8 项）。
+- 仍缺：SIEGE SPECIALIST 的「敌方不能 assist」半边（引擎无 assist 机制）、ploys（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）/ Faction Equipment / 数据卡专属能力、`Seek Light` 细分、基座 32/40mm、任务包数据等既有缺口（§45.5/§48.6/§49.4）。
+- AI 效用估值仍未计入 Chapter Tactics 的对骰面加成（仅 `effectiveAplOf` 同步 RESOLUTE）。
