@@ -12,7 +12,7 @@ import { MissionPanel } from "./MissionPanel";
 import { OperativePanel } from "./OperativePanel";
 import { ReportPanel } from "./ReportPanel";
 import { PhaseBar, ScoreBar } from "./StatusBars";
-import { buildGameView, type ActivationQueueVM, type GameView } from "./viewModel";
+import { buildGameView, buildTeamPickerVM, type ActivationQueueVM, type GameView } from "./viewModel";
 
 function ActivationQueue({ queue }: { queue: ActivationQueueVM }) {
   return (
@@ -78,6 +78,13 @@ export function GameShell() {
   const reset = useGameStore((s) => s.reset);
   const updateSeedDraft = useGameStore((s) => s.updateSeedDraft);
   const dismiss = useGameStore((s) => s.dismiss);
+  const alphaTeam = useGameStore((s) => s.alphaTeam);
+  const betaTeam = useGameStore((s) => s.betaTeam);
+  const setGameTeams = useGameStore((s) => s.setGameTeams);
+  const teamPicker = useMemo(
+    () => buildTeamPickerVM(session.state, alphaTeam, betaTeam),
+    [session.state, alphaTeam, betaTeam],
+  );
 
   // 预览/测距是高频临时状态：基础视图只在引擎状态或选择变化时重算（合法动作枚举较重）。
   const baseView = useMemo(
@@ -141,6 +148,37 @@ export function GameShell() {
                 新开一局
               </button>
             </div>
+            <div className="new-game-row team-picker-row">
+              <label htmlFor="alpha-team-select">Alpha 队伍</label>
+              <select
+                id="alpha-team-select"
+                data-testid="alpha-team-select"
+                value={teamPicker.alphaTeam}
+                onChange={(e) => setGameTeams(e.target.value, teamPicker.betaTeam)}
+              >
+                {teamPicker.teams.map((team) => (
+                  <option key={team.id} value={team.id}>
+                    {team.label}
+                  </option>
+                ))}
+              </select>
+              <label htmlFor="beta-team-select">Beta 队伍</label>
+              <select
+                id="beta-team-select"
+                data-testid="beta-team-select"
+                value={teamPicker.betaTeam}
+                onChange={(e) => setGameTeams(teamPicker.alphaTeam, e.target.value)}
+              >
+                {teamPicker.teams.map((team) => (
+                  <option key={team.id} value={team.id}>
+                    {team.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="panel-hint" data-testid="team-picker-status">
+              {teamPicker.statusText}
+            </p>
           </form>
         </div>
       </header>

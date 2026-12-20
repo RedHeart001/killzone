@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **50 个测试文件 / 560 项全部通过** |
+| `pnpm test` | **52 个测试文件 / 574 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -51,11 +51,11 @@
 
 ### 界面与知识库
 
-- 2D 棋盘界面（Next.js + React）：Canvas 绘制、移动/攻击/部署高亮、测距工具、动作面板、任务规则面板（objective 控制/VP/transmitting/随机边/Shockwave token/任务动作）、战报/回放/快照复盘面板（含任务摘要及「从第 N 步继续对局」）、AI 推演面板与本地化状态提示。
+- 2D 棋盘界面（Next.js + React）：Canvas 绘制、移动/攻击/部署高亮、测距工具、动作面板、任务规则面板（objective 控制/VP/transmitting/随机边/Shockwave token/任务动作）、战报/回放/快照复盘面板（含任务摘要及「从第 N 步继续对局」）、AI 推演面板、对阵队伍选择（Legionaries / Angels of Death）与本地化状态提示。
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–40）
+## 3. M9 打磨阶段完成记录（Stage 16–41）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -85,8 +85,9 @@
 | 38 | 服务端 LLM 意图调用接入 `AbortSignal`（路由 `request.signal` 端到端到提供商，取消返回 `cancelled`） | `1bd4fe0` |
 | 39 | 从回放第 N 步分叉继续对局（截断回放前缀、重建 AI 历史/权重、复盘面板按钮） | `eb4315b` |
 | 40 | 第二支官方队伍 Angels of Death（[AOD] p.1–14 数据卡/武器/编成 + 注册表 + 跨队开放对战回归） | `d0113bc` |
+| 41 | 界面可选对阵队伍（Legionaries / Angels of Death；先选队伍 → 点新开一局生效） | 待回填 |
 
-### Stage 28–40 关键约定
+### Stage 28–41 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -112,6 +113,8 @@
 
 - Stage 40 第二支官方队伍（`src/data/angelsOfDeath.ts` / `teams.ts`，§45）：官方下载渠道取得 Angels of Death 在线规则 PDF（gitignored `data/sources/official/teams/`）；自定义字形编码的官方 PDF 改用 pdfjs-dist（临时目录，不入项目依赖）抽取；`AOD_DATASHEETS` 9 张（含 p.10 勘误 Move 5"、Wounds 18 / Move 7" / Wounds 12 等）、`AOD_WEAPONS` 22 条（多档案武器拆单档案，`Heavy (Dash only)` → `{type:"heavy",only:["dash"]}`、`Seek Light` → `{type:"seek"}`）、`AOD_WEAPON_OPTIONS` 15 项、`AOD_DATASHEETS[].allowedLoadouts` 逐条按 [AOD] p.12；`operativeChoice = null`（填 mark 被拒）；注册为 `angels_of_death`；引擎零改动；`TEAM_REGISTRY` 键更新为 `["legionaries","angels_of_death"]`；不实现 Astartes/Chapter Tactics/ploys/专属能力。
 
+- Stage 41 界面队伍选择（`defaultRosters.ts` / `engineBridge.ts` / `gameController.ts` / `gameStore.ts` / `viewModel.ts` / `GameShell.tsx`，§46）：`defaultAodAlphaRoster()`（Captain / Grenadier / Sniper / Heavy Gunner / Intercessor Gunner / Assault Warrior）与 `defaultAodBetaRoster()`（Assault Sergeant / Assault Warrior ×2 / Intercessor Warrior ×2 / Intercessor Gunner）；`defaultRosterForTeam(teamId, side)`；`DEFAULT_OPERATIVE_LABELS` 合并 AOD 标签；`engineBridge` 增 `DEFAULT_TEAM_ID` / `availableTeamIds()` / `teamDisplayName` / `matchTeamsLabel` / `inferTeamsFromState`，`createUiGame` 增 `alphaTeam?/betaTeam?`（未知队伍抛错），`restoreSessionSnapshot` 按快照干员关键词推断队伍重建 `initial`；`UiState` 增 `alphaTeam/betaTeam`（只存界面状态，不入 GameState/快照/回放）；`createInitialUiState(seed?, teams?)`、`resetGame` 保留队伍、`setGameTeams` 白名单校验 + 只改选择不重开（写「切换对阵队伍」日志/notice，拒绝写「切换对阵队伍被拒绝」）、`importSnapshotText` 回填队伍；`viewModel.buildTeamPickerVM`；`GameShell` 加 `alpha-team-select` / `beta-team-select` / `team-picker-status`；新局日志 `新局开始：种子 X · 无任务开放对战（A vs B）`（保留 `新局开始：种子 X` 前缀）。用 ktdash.app/IMP-AOD 复核 Stage 40 数据全部一致；发现官方基座 32/40mm 未落地（未改数据）。
+
 ## 4. 当前缺口与后续待办
 
 ### 任务/规则数据
@@ -130,7 +133,7 @@
 
 ### 其它
 
-- 仍无第二支官方队伍数据（Stage 40 已加入 Angels of Death 数据；其队伍规则/专属能力未接入引擎）；`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）；界面无队伍选择 UI。
+- 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）未接入引擎；基座 `baseRadius` 仍为全员 1" 占位（官方数据卡印 32mm/40mm，未落地）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）；界面无 `.ros` 上传入口、无军表干员/装备编辑（队伍选择只有两支已注册队伍的默认军表）。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。

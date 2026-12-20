@@ -34,6 +34,7 @@ import {
   setActiveTool,
   setAiControl,
   setAiLlmEnabled,
+  setGameTeams,
   setMoveMode,
   setSeedDraft,
   toggleReportPanel,
@@ -156,6 +157,8 @@ export interface GameActions {
   importSnapshotText: (raw: string) => void;
   /** AI 接管单一阵营（"off" 关闭 / Alpha / Beta；只限制 AI 何时行动，不触碰对局状态）。 */
   setAiControl: (control: AiControl) => void;
+  /** 切换对阵队伍（Stage 41，§46）：只改界面选择，点「新开一局」后生效。 */
+  setGameTeams: (alphaTeam: string, betaTeam: string) => void;
   /** AI 推演一步（只选动作，提交仍走 dispatchAction 单入口；接管开启时只推进受控阵营）。 */
   aiStep: () => void;
   /** AI 自动推演到终局（关闭接管）或到人类回合/终局（开启接管），或步数上限。 */
@@ -205,6 +208,11 @@ export const useGameStore = create<GameStore>()((set) => ({
   replayStepBy: (delta) => set((s) => replayStepBy(s, delta)),
   exportSnapshotText: () => set((s) => exportSnapshotText(s)),
   setAiControl: (control) => set((s) => setAiControl(s, control)),
+  setGameTeams: (alphaTeam, betaTeam) =>
+    set((s) => {
+      // 只改界面选择，不重开对局；等点「新开一局」时 resetGame 才使用它们。
+      return setGameTeams(s, alphaTeam, betaTeam);
+    }),
   aiStep: () => set((s) => aiStep(s)),
   aiAutoPlay: () => set((s) => aiAutoPlay(s)),
   // 重置/导入会替换会话：取消等待中的 LLM 请求并丢弃其迟到结果（Stage 37）。

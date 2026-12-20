@@ -3,15 +3,19 @@ import {
   SHOCKWAVE_TOKEN,
   actionCostFor,
   actionSpecOf,
+  availableTeamIds,
   coverInfo,
   defaultOperativeLabel,
   edgeDropZones,
   effectiveMoveFor,
   inCounteractWindow,
+  inferTeamsFromState,
   legalActionsFor,
   llmIntentWindow,
+  matchTeamsLabel,
   operativeApl,
   pendingTeam,
+  teamDisplayName,
   type Action,
   type ActionKind,
   type ActionSpec,
@@ -110,6 +114,56 @@ export function buildAiTakeoverVM(state: GameState, control: AiControl): AiTakeo
       { value: "off", label: "关闭" },
       ...state.teams.map((team) => ({ value: team, label: teamLabel(team) })),
     ],
+  };
+}
+
+export interface TeamPickerOptionVM {
+  id: string;
+  label: string;
+}
+
+export interface TeamPickerVM {
+  alphaTeam: string;
+  betaTeam: string;
+  alphaLabel: string;
+  betaLabel: string;
+  teams: TeamPickerOptionVM[];
+  /** 选中的队伍与当前对局实际队伍不一致（提示点「新开一局」生效）。 */
+  pendingChange: boolean;
+  /** 当前对局实际队伍（从状态里的干员关键词推断，只读）。 */
+  currentMatchLabel: string;
+  statusText: string;
+}
+
+/**
+ * 对阵队伍选择器的展示视图（Stage 41，§46）：
+ * 只从 `availableTeamIds()`（注册表白名单）与当前会话干员数据派生，不硬编码队伍名。
+ */
+export function buildTeamPickerVM(
+  state: GameState,
+  alphaTeam: string,
+  betaTeam: string,
+): TeamPickerVM {
+  const allowed = availableTeamIds();
+  const safeAlpha = allowed.includes(alphaTeam) ? alphaTeam : allowed[0] ?? "legionaries";
+  const safeBeta = allowed.includes(betaTeam) ? betaTeam : allowed[0] ?? "legionaries";
+  const current = inferTeamsFromState(state);
+  const alphaLabel = teamDisplayName(safeAlpha);
+  const betaLabel = teamDisplayName(safeBeta);
+  const currentMatchLabel = matchTeamsLabel(current.alphaTeam, current.betaTeam);
+  const pendingChange = safeAlpha !== current.alphaTeam || safeBeta !== current.betaTeam;
+  const statusText = pendingChange
+    ? `已选 ${alphaLabel} vs ${betaLabel}：点「新开一局」后生效（当前对局仍是 ${currentMatchLabel}）。`
+    : `当前对局：${currentMatchLabel}（点「新开一局」按当前选择重开）。`;
+  return {
+    alphaTeam: safeAlpha,
+    betaTeam: safeBeta,
+    alphaLabel,
+    betaLabel,
+    teams: allowed.map((id) => ({ id, label: teamDisplayName(id) })),
+    pendingChange,
+    currentMatchLabel,
+    statusText,
   };
 }
 

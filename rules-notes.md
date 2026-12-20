@@ -1960,6 +1960,60 @@
 
 - **只登记数据，未实现队伍规则**：Astartes（重复 Shoot/Fight：每次激活可做两次 Shoot 或两次 Fight，两次 Shoot 时至少一件为 bolt 武器，bolt sniper rifle / heavy bolter 第二次若都用需多花 1AP）、Chapter Tactics（8 项：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST 的选择与效果）、Strategy/Firefight ploys（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）与 Faction Equipment（PURITY SEALS / CHAPTER RELIQUARIES / TILTING SHIELDS / AUSPEX）、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）均**未接入引擎**；`unique` 能力注册表仍为空。
 - `Seek Light` 以既有 `{ type: "seek" }` 表示（引擎只有单一 `seek` 规则；`Seek Light` 的「仅忽略 Light 掩体」细分未建模）。
-- 界面仍只开双方 Legionaries 开放对战（无队伍选择 UI，无 `.ros` 上传入口）；AOD 目前通过数据层/注册表与 `.ros` 子集口径使用（`importRos` 仍只认 Legionaries，不做 AOD 的 `.ros` 导入）。
+- 界面仍只开双方 Legionaries 开放对战（无队伍选择 UI，无 `.ros` 上传入口）；AOD 目前通过数据层/注册表与 `.ros` 子集口径使用（`importRos` 仍只认 Legionaries，不做 AOD 的 `.ros` 导入）。——**队伍选择 UI 已于 Stage 41（§46）补齐**；`.ros` 上传入口仍缺。
 - 任务包数据（本轮下载的 Approved Ops 2026 / Volkus Compound / Blood and Zeal / Armageddon）**未登记**：mission 地图只有字母标记与图片、没有可文本抽取的坐标，仍不编造；`MISSION_REGISTRY` 仍为空（§12/§32.5 不变）。
 - 其它既有缺口不变：TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
+
+## 46. M9 打磨切片：界面可选对阵队伍（Stage 41，已实现）
+
+依据：Stage 40（§45）把 Angels of Death 注册为第二支官方队伍后的直接缺口——**界面仍只开双方 Legionaries 的开放对战**，AOD 数据只能通过数据层/测试使用。本阶段在界面加「Alpha 队伍 / Beta 队伍」下拉，先选队伍、点「新开一局」按所选队伍生成对局。**不新增官方规则取值、不改引擎、不改 `GameState` 字段**（队伍差异已体现在 `operatives[].weapons/keywords/woundsMax` 里，不需要新状态字段 ⇒ 旧状态哈希不变）。
+
+### 46.1 数据与桥接（`src/data/defaultRosters.ts`、`src/ui/engineBridge.ts`）
+
+- **`defaultAodAlphaRoster()`**（[AOD] p.12 合法编成）：SPACE MARINE CAPTAIN（`plasma_pistol + power_fist`，该角色唯一合法组合）、ASSAULT INTERCESSOR GRENADIER（`heavy_bolt_pistol + chainsword`）、ELIMINATOR SNIPER（`bolt_pistol + bolt_sniper_rifle + fists`）、HEAVY INTERCESSOR GUNNER（`bolt_pistol + heavy_bolter + fists`，Bolt pistol 来自 p.10 勘误）、INTERCESSOR GUNNER（`bolt_pistol + auxiliary_grenade_launcher + auto_bolt_rifle + fists`）、ASSAULT INTERCESSOR WARRIOR（`heavy_bolt_pistol + chainsword`）。
+- **`defaultAodBetaRoster()`**（[AOD] p.12）：ASSAULT INTERCESSOR SERGEANT（`heavy_bolt_pistol + chainsword`）、ASSAULT INTERCESSOR WARRIOR ×2、INTERCESSOR WARRIOR ×2（`bolt_rifle` / `stalker_bolt_rifle`）、INTERCESSOR GUNNER；干员 id 前缀 `a-aod-*` / `b-aod-*`，跨队唯一。
+- **`defaultRosterForTeam(teamId, side)`**：按队伍 id 取默认军表；未知队伍抛 `未知队伍：<id>（无法生成默认军表）`。
+- **`DEFAULT_OPERATIVE_LABELS`** 扩展为 Legionaries + Angels of Death 两张默认军表的 id → 数据卡名合并表；`defaultOperativeLabel` 语义不变（查不到回落 id）。
+- `engineBridge` 新增：
+  - **`DEFAULT_TEAM_ID = "legionaries"`**；
+  - **`availableTeamIds()`**（`Object.keys(TEAM_REGISTRY)`，唯一白名单来源；`viewModel` 不能直接 import 数据层，必须经此转出）；
+  - **`teamDisplayName(id)`** / **`matchTeamsLabel(alpha, beta)`**（如 `Angels of Death vs Legionaries`）；
+  - **`CreateUiGameOptions.alphaTeam? / betaTeam?`**（缺省 `"legionaries"`）；`createUiGame` 校验两队都在 `TEAM_REGISTRY`（未知队伍抛 `未知队伍：<id>（可选：legionaries, angels_of_death）`），再按队伍调 `defaultRosterForTeam`；**不传时与旧行为逐位一致**；
+  - **`inferTeamsFromState(state): TeamPair`**：按干员 `keywords`（`ANGEL OF DEATH` / `LEGIONARY`）推断两侧队伍，推不出回落默认；供导入快照回填与队伍选择器展示。
+- **`restoreSessionSnapshot`** 改为先 `inferTeamsFromState(restored.state)` 再 `createUiGame({ seed, params, alphaTeam, betaTeam })` 做基线重放校验——AOD 快照也能重建 `initial`（战报/回放帧可用）；失败仍退化为无 `initial`（不阻塞恢复）。
+
+### 46.2 控制器与状态（`gameController.ts`、`gameStore.ts`）
+
+- `UiState` 新增 **`alphaTeam: string` / `betaTeam: string`**（初始/重置 `"legionaries"`；只存界面状态，不写 `GameState`/快照/回放）。
+- `createInitialUiState(seed?, teams?: { alphaTeam?, betaTeam? })`（第二个参数可选，现有单参调用不变），新局日志为
+  `新局开始：种子 <seed> · 无任务开放对战（<队伍 vs 队伍>）`（**保留** `新局开始：种子 <seed>` 前缀）。
+- **`resetGame(state, seed?)`** 保留当前 `alphaTeam/betaTeam` 并用它们建新会话（「先选队伍 → 点新开一局生效」）；空种子拒绝仍保留原对局。
+- **`setGameTeams(state, alphaTeam, betaTeam)`**：白名单校验（`availableTeamIds()`）→ 未知队伍 `rejectWithLog("切换对阵队伍被拒绝", …)` 且不改状态；同值返回原引用；变更写 info 日志「切换对阵队伍」（detail 含「点『新开一局』后生效（当前对局不受影响）」）与 notice；**不重开当前对局**。
+- `importSnapshotText` 成功后按 `inferTeamsFromState(session.state)` 回填 `alphaTeam/betaTeam`（连同既有 `ai`/`aiLlmPendingTp`/`aiLlmLast` 重置）。
+- `gameStore` 新增 action `setGameTeams(alpha, beta)`（只转发到控制器纯函数）；`reset` 已有 `cancelLlmRequest()`/`llmRunEpoch += 1` 无需改。
+
+### 46.3 面板与展示（`viewModel.ts`、`GameShell.tsx`）
+
+- `viewModel` 新增 **`buildTeamPickerVM(state, alphaTeam, betaTeam)`**：`teams`（来自 `availableTeamIds()`）、`alphaTeam/betaTeam`（非法回落第一个合法 id）、`alphaLabel/betaLabel`、`currentMatchLabel`（从干员关键词推断的当前对局队伍）、`pendingChange`、`statusText`（未变更：「当前对局：Legionaries vs Legionaries（点『新开一局』按当前选择重开）。」；已变更：「已选 A vs B：点『新开一局』后生效（当前对局仍是 …）。」）。`viewModel` 的 import 仍严格等于 `["./engineBridge"]`（M6 断言）。
+- `GameShell.tsx` 的 `new-game-form` 新增 `alpha-team-select` / `beta-team-select` 两个 `<select>`（选项＝Legionaries / Angels of Death）与 `team-picker-status` 提示行；`seed-input` / `new-game-btn` testid 与提交行为不变。
+- 干员卡/日志里的 AOD 干员名由 `defaultOperativeLabel` 扩展表提供（如 `a-aod-captain` → Space Marine Captain）。
+
+### 46.4 数据比对（Stage 41 顺带复核，不新增数据）
+
+- 用第三方建表站 **ktdash.app `/killteams/IMP-AOD`** 与官方 `eng_26-08_killteam_angels_of_death_online_rules`（2026-12 下载索引，updated 26/08/2026）复核 Stage 40 数据：**9 张数据卡属性、22 条武器档案的 ATK/HIT/DMG/射程/规则、编成组合、unique 规则全部一致**，无修正项。
+- 新发现（未改数据、记为缺口）：官方数据卡右下角印的 `40` / `32` 是**基座直径 mm**（SPACE MARINE CAPTAIN、HEAVY INTERCESSOR GUNNER、ELIMINATOR SNIPER 为 40mm，其余 32mm）；引擎 `baseRadius` 仍是全体 1" 占位（§12 既有缺口，改动会动快照/旧哈希，留待单独阶段）。ktdash 还列有 AOD 的 3 个 TacOps（Seek & Destroy: Sweep & Clear / Dominate / Rout；Security: Plant Banner / Martyrs / Envoy）——超出本阶段范围，未登记。`wahapedia.ru` 返回 403，未能作为对照源。
+
+### 46.5 测试（`tests/m9TeamPicker.test.ts` 11 项 + `tests/m9TeamPickerUi.test.tsx` 3 项；全量 52 文件 574 项）
+
+- 桥接/默认值：默认 `createUiGame()` 仍是 Legionaries vs Legionaries（干员 id 列表与 `defaultAlphaRoster`/`defaultBetaRoster` 完全一致）；显式传 `"legionaries"` 与不传 `stateHash` 相同；`availableTeamIds()` = `["legionaries","angels_of_death"]`；`createUiGame({alphaTeam:"angels_of_death"})` 生成 12 名干员、AOD 侧 `keywords` 含 `ANGEL OF DEATH`、Heavy Intercessor Gunner woundsMax 18 / moveIn 5、Eliminator Sniper woundsMax 12 / moveIn 7；双方 AOD 也可开局且 id 唯一；未知队伍（含 `toString` 原型键）抛错；`defaultOperativeLabel` 覆盖 AOD 干员并保留未知 id 回落；`inferTeamsFromState` 正反例。
+- 控制器：`createInitialUiState("seed")` 默认队伍与日志；`createInitialUiState("seed", {alphaTeam, betaTeam})` 生效；`setGameTeams` 未知队伍被拒（不改 `session` 引用、写「切换对阵队伍被拒绝」error）、合法变更保留原 `session` 引用并写「切换对阵队伍」info + notice、同值返回原引用；`resetGame` 保留队伍并生成对应军表、空种子仍被拒；**AOD vs Legionaries 用 `aiAutoPlay` 跑到 `game_end` 且 `replayGame` 重放终局哈希一致、同种子同队伍再跑哈希一致（N2）**；AOD 对局可 `aiStep` / `seekReplay` / `resumeFromReplay`；导出 AOD 快照后导入回填 `alphaTeam="angels_of_death"`、`initial` 重建且重放同哈希。
+- jsdom：默认下拉值 `legionaries`、选项值/文案正确、状态提示含 `Legionaries vs Legionaries`、状态哈希等于默认开局基线；只改下拉不重开（`session` 引用不变、写「切换对阵队伍」、提示「新开一局」）→ 点「新开一局」生成 AOD 对局（12 张干员卡、AOD 干员卡显示角色名、日志含 `Angels of Death vs Legionaries`）→ 切回 Legionaries 再开哈希回到基线；对局推进后改选队伍不影响当前 `session`；注入 AOD 状态后下拉显示 `angels_of_death`。
+- 回归：`tests/m6.test.ts`、`tests/m6Ui.test.tsx`（`seed-input`、「新局开始：种子 m6-ui-jsdom」前缀等）、`tests/m6Architecture.test.ts`（`viewModel` import 严格等于 `["./engineBridge"]`、Action 单入口）、`tests/m8Architecture.test.ts`（12 条 API 路由、无定时器）全部通过；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+- 全量：`pnpm typecheck`、`pnpm test`（52 文件 574 项，其中 Stage 41 新增 14 项）、`pnpm build` 均通过。
+
+### 46.6 缺口与未做项（截至 Stage 41）
+
+- 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。
+- 队伍选择不写入 `GameState`/快照/回放：导入快照按干员 `keywords` 推断回填（若快照含自定义/合成队伍则回落 `legionaries`，`initial` 重建可能失败但不阻塞恢复）。
+- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。
+- 任务包数据、真实地图坐标、`MISSION_REGISTRY` 仍缺（§12/§32.5 不变）；TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。

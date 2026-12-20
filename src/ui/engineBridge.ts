@@ -21,10 +21,10 @@ import { DEFAULT_WEIGHTS, mergeWeights } from "../ai/utility";
 import { createOpenPlayGame } from "../data/openPlay";
 import {
   DEFAULT_GAME_SEED,
-  defaultAlphaRoster,
-  defaultBetaRoster,
   defaultOperativeLabel,
+  defaultRosterForTeam,
 } from "../data/defaultRosters";
+import { TEAM_REGISTRY } from "../data/teams";
 import { accessPointWalls } from "../engine/access";
 import {
   charge,
@@ -136,6 +136,27 @@ export {
   pointOnBoard,
 };
 
+/** 默认队伍 id（无任务开放对战不选队伍时的双方）。 */
+export const DEFAULT_TEAM_ID = "legionaries";
+
+/** 可选队伍白名单（来自 TeamRegistry；Stage 41 界面按此列选项）。 */
+export function availableTeamIds(): string[] {
+  return Object.keys(TEAM_REGISTRY);
+}
+
+/** 队伍显示名（未知 id 回落 id 本身）。 */
+export function teamDisplayName(teamId: string): string {
+  if (Object.prototype.hasOwnProperty.call(TEAM_REGISTRY, teamId)) {
+    return TEAM_REGISTRY[teamId]!.name;
+  }
+  return teamId;
+}
+
+/** 两队组合的简短说明（如「Legionaries vs Angels of Death」）。 */
+export function matchTeamsLabel(alphaTeam: string, betaTeam: string): string {
+  return `${teamDisplayName(alphaTeam)} vs ${teamDisplayName(betaTeam)}`;
+}
+
 export interface UiGameSession {
   state: GameState;
   replay: ReplayLog;
@@ -148,22 +169,56 @@ export interface UiGameSession {
   initial?: GameState;
 }
 
+/** Alpha / Beta 两侧队伍 id（Stage 41 队伍选择；只存界面状态，不写入 GameState/快照/回放）。 */
+export interface TeamPair {
+  alphaTeam: string;
+  betaTeam: string;
+}
+
+/**
+ * 按快照内干员推断两侧队伍（Stage 41）：用于导入快照后重建 `initial` 与回填队伍选择。
+ * 只看公开的 `keywords`（ANGEL OF DEATH / LEGIONARY）；推不出时返回默认队伍。
+ */
+export function inferTeamsFromState(state: GameState): TeamPair {
+  const teamOf = (side: "alpha" | "beta"): string => {
+    const ops = state.operatives.filter((o) => o.team === side);
+    if (ops.length === 0) return DEFAULT_TEAM_ID;
+    const first = ops[0]!;
+    if (first.keywords.includes("ANGEL OF DEATH")) return "angels_of_death";
+    if (first.keywords.includes("LEGIONARY")) return "legionaries";
+    return DEFAULT_TEAM_ID;
+  };
+  return { alphaTeam: teamOf("alpha"), betaTeam: teamOf("beta") };
+}
+
 export interface CreateUiGameOptions {
   seed?: string;
   params?: RuleParams;
+  /** Alpha 侧队伍 id（缺省 "legionaries"；Stage 41 队伍选择）。 */
+  alphaTeam?: string;
+  /** Beta 侧队伍 id（缺省 "legionaries"；Stage 41 队伍选择）。 */
+  betaTeam?: string;
 }
 
-/** 建立一局无任务开放对战（双方使用默认 Legionaries 军表）与空回放日志。 */
+/** 建立一局无任务开放对战（默认双方 Legionaries 军表）与空回放日志。 */
 export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
   const params = options.params ?? KT3_PARAMS;
   const seed = options.seed === undefined ? DEFAULT_GAME_SEED : options.seed.trim();
   if (seed === "") {
     throw new Error("随机种子不能为空（N2：同种子可复现）");
   }
+  const alphaTeam = options.alphaTeam ?? DEFAULT_TEAM_ID;
+  const betaTeam = options.betaTeam ?? DEFAULT_TEAM_ID;
+  if (!Object.prototype.hasOwnProperty.call(TEAM_REGISTRY, alphaTeam)) {
+    throw new Error(`未知队伍：${alphaTeam}（可选：${availableTeamIds().join(", ")}）`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(TEAM_REGISTRY, betaTeam)) {
+    throw new Error(`未知队伍：${betaTeam}（可选：${availableTeamIds().join(", ")}）`);
+  }
   const state = createOpenPlayGame({
     seed,
-    alpha: defaultAlphaRoster(),
-    beta: defaultBetaRoster(),
+    alpha: defaultRosterForTeam(alphaTeam, "alpha"),
+    beta: defaultRosterForTeam(betaTeam, "beta"),
     params,
   });
   const replay = createReplay(seed, params.edition);
@@ -783,9 +838,10 @@ export function exportSessionSnapshot(session: UiGameSession): string {
 export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PARAMS): UiGameSession {
   const restored = importSnapshot(raw, params.edition, params);
   const seed = restored.state.rng.seed;
+  const { alphaTeam, betaTeam } = inferTeamsFromState(restored.state);
   let initial: GameState | undefined;
   try {
-    const candidate = createUiGame({ seed, params }).state;
+    const candidate = createUiGame({ seed, params, alphaTeam, betaTeam }).state;
     const replayed = replayGame(candidate, restored.replay, params);
     if (stateHash(replayed.state) === stateHash(restored.state)) initial = candidate;
   } catch {

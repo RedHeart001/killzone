@@ -1,9 +1,11 @@
 import {
   DEFAULT_GAME_SEED,
+  DEFAULT_TEAM_ID,
   actionSpecOf,
   aiHistoryFromReplay,
   aiNextAction,
   applyAction,
+  availableTeamIds,
   boardTacticalSummary,
   createUiGame,
   edgeForPoint,
@@ -11,8 +13,10 @@ import {
   extendAiTurn,
   forkSessionAt,
   inCounteractWindow,
+  inferTeamsFromState,
   legalActionsFor,
   llmIntentWindow,
+  matchTeamsLabel,
   measureLine,
   mergeLlmWeights,
   newAiTurn,
@@ -26,6 +30,7 @@ import {
   replayLength,
   reportForSession,
   restoreSessionSnapshot,
+  teamDisplayName,
   type Action,
   type ActionSpec,
   type AiControl,
@@ -42,6 +47,7 @@ import {
   type SessionReportResult,
   type TacticalSummary,
   type TeamId,
+  type TeamPair,
   type UiGameSession,
 } from "./engineBridge";
 import {
@@ -97,6 +103,12 @@ export interface UiState {
   aiLlmPendingTp: number | null;
   /** 最近一次 LLM 意图结果（仅展示/核对；不写入 GameState/快照/回放）。 */
   aiLlmLast: AiLlmRecord | null;
+  /**
+   * 选定的对阵队伍（Stage 41，§46）：只存界面状态，不写入 GameState/快照/回放。
+   * 改动后需点「新开一局」才生效（`resetGame` 用它们建新会话）；导入快照时按快照实际队伍回填。
+   */
+  alphaTeam: string;
+  betaTeam: string;
 }
 
 /**
@@ -150,13 +162,30 @@ function rejectWithLog(state: UiState, text: string, detail: string): UiState {
   return { ...state, ...patch, error: detail, notice: null };
 }
 
-export function createInitialUiState(seed: string = DEFAULT_GAME_SEED): UiState {
-  const trimmed = seed.trim();
-  const session = createUiGame({ seed: trimmed });
-  return uiStateForSession(session, trimmed);
+export interface InitialUiOptions {
+  /** Alpha 侧队伍 id（缺省 "legionaries"）。 */
+  alphaTeam?: string;
+  /** Beta 侧队伍 id（缺省 "legionaries"）。 */
+  betaTeam?: string;
 }
 
-function uiStateForSession(session: UiGameSession, seedDraft: string): UiState {
+export function createInitialUiState(
+  seed: string = DEFAULT_GAME_SEED,
+  teams?: InitialUiOptions,
+): UiState {
+  const trimmed = seed.trim();
+  const alphaTeam = teams?.alphaTeam ?? DEFAULT_TEAM_ID;
+  const betaTeam = teams?.betaTeam ?? DEFAULT_TEAM_ID;
+  const session = createUiGame({ seed: trimmed, alphaTeam, betaTeam });
+  return uiStateForSession(session, trimmed, { alphaTeam, betaTeam });
+}
+
+function uiStateForSession(
+  session: UiGameSession,
+  seedDraft: string,
+  teams: TeamPair = { alphaTeam: DEFAULT_TEAM_ID, betaTeam: DEFAULT_TEAM_ID },
+): UiState {
+  const matchText = matchTeamsLabel(teams.alphaTeam, teams.betaTeam);
   return {
     session,
     selectedOperativeId: null,
@@ -173,7 +202,7 @@ function uiStateForSession(session: UiGameSession, seedDraft: string): UiState {
       {
         id: 1,
         kind: "info",
-        text: `新局开始：种子 ${seedDraft.trim()} · 无任务开放对战（双方 Legionaries）`,
+        text: `新局开始：种子 ${seedDraft.trim()} · 无任务开放对战（${matchText}）`,
       },
     ],
     nextLogId: 2,
@@ -183,6 +212,8 @@ function uiStateForSession(session: UiGameSession, seedDraft: string): UiState {
     aiLlmEnabled: false,
     aiLlmPendingTp: null,
     aiLlmLast: null,
+    alphaTeam: teams.alphaTeam,
+    betaTeam: teams.betaTeam,
   };
 }
 
@@ -1192,11 +1223,14 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       state.aiControl === "off" || session.state.teams.includes(state.aiControl)
         ? state.aiControl
         : "off";
+    const { alphaTeam, betaTeam } = inferTeamsFromState(session.state);
     return {
       ...state,
       ...patch,
       session,
       aiControl,
+      alphaTeam,
+      betaTeam,
       // 新会话的公开历史从空开始；权重从新快照的 replay.llmWeights 恢复（N2）。
       ai: newAiTurn(session),
       aiLlmPendingTp: null,
@@ -1236,7 +1270,11 @@ export function resetGame(state: UiState, seed?: string): UiState {
     };
   }
   try {
-    return createInitialUiState(trimmed);
+    // 保留当前选定的对阵队伍（Stage 41）：先选队伍，点「新开一局」生效。
+    return createInitialUiState(trimmed, {
+      alphaTeam: state.alphaTeam,
+      betaTeam: state.betaTeam,
+    });
   } catch (error) {
     return {
       ...state,
@@ -1245,6 +1283,36 @@ export function resetGame(state: UiState, seed?: string): UiState {
       notice: null,
     };
   }
+}
+
+/**
+ * 切换对阵队伍（Stage 41，§46）：只改界面选择，不立刻重开对局；
+ * 点「新开一局」时由 `resetGame` 用它们建新会话。
+ * 校验白名单（`availableTeamIds`），同值返回原引用，变更写中文日志与 notice。
+ */
+export function setGameTeams(state: UiState, alphaTeam: string, betaTeam: string): UiState {
+  const allowed = availableTeamIds();
+  if (!allowed.includes(alphaTeam) || !allowed.includes(betaTeam)) {
+    const bad = !allowed.includes(alphaTeam) ? alphaTeam : betaTeam;
+    return rejectWithLog(
+      state,
+      "切换对阵队伍被拒绝",
+      `未知队伍：${bad}（可选：${allowed.join(", ")}）`,
+    );
+  }
+  if (state.alphaTeam === alphaTeam && state.betaTeam === betaTeam) return state;
+  const alphaLabel = teamDisplayName(alphaTeam);
+  const betaLabel = teamDisplayName(betaTeam);
+  const detail = `Alpha：${alphaLabel} · Beta：${betaLabel}；点「新开一局」后生效（当前对局不受影响）`;
+  const patch = appendLog(state, "info", "切换对阵队伍", detail);
+  return {
+    ...state,
+    ...patch,
+    alphaTeam,
+    betaTeam,
+    error: null,
+    notice: detail,
+  };
 }
 
 export function setSeedDraft(state: UiState, value: string): UiState {
