@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`440789e`（Stage 48）
+> 最新 HEAD：`c82bbd9`（Stage 49）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -93,7 +93,7 @@
 | 46 | AI 效用估值计入 Chapter Tactics（期望近似与引擎同口径） | `c3afdc7` |
 | 47 | Seek Light 细分 + Light 地形掩体（coverProfile 区分 Light/Heavy 来源） | `a1a7536` |
 | 48 | 官方基座 32/40mm 落地（数据卡 baseMm → baseRadius；冻结旧回放显式 1"） | `440789e` |
-| 49 | Fight assist 内核（`[W-CR]` + SIEGE SPECIALIST 后半 / Butcher 第一条；AI 同口径） | 待回填 |
+| 49 | Fight assist 内核（`[W-CR]` + SIEGE SPECIALIST 后半 / Butcher 第一条；AI 同口径） | `c82bbd9` |
 
 ### Stage 28–49 关键约定
 
