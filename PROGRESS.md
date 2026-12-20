@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`2587569`（Stage 45）
+> 最新 HEAD：`c3afdc7`（Stage 46）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -90,7 +90,7 @@
 | 43 | Angels of Death 的 Chapter Tactics 第一批（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）+ 界面主/副选择 | `406ec20` |
 | 44 | Angels of Death 的 Chapter Tactics 第二批（DUELLER / RESOLUTE / MOBILE） | `3eadf71` |
 | 45 | Angels of Death 的 Chapter Tactics 收尾：STEALTHY（8 项全部接入） | `2587569` |
-| 46 | AI 效用估值计入 Chapter Tactics（期望近似与引擎同口径） | 待回填 |
+| 46 | AI 效用估值计入 Chapter Tactics（期望近似与引擎同口径） | `c3afdc7` |
 
 ### Stage 28–46 关键约定
 
