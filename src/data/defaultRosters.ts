@@ -69,8 +69,8 @@ export function defaultBetaRoster(): Roster {
  * 5 名 = ASSAULT INTERCESSOR GRENADIER / ELIMINATOR SNIPER / HEAVY INTERCESSOR GUNNER /
  *        INTERCESSOR GUNNER / ASSAULT INTERCESSOR WARRIOR。
  */
-export function defaultAodAlphaRoster(): Roster<string> {
-  return {
+export function defaultAodAlphaRoster(chapterTactics: readonly string[] = []): Roster<string> {
+  const roster: Roster<string> = {
     team: "angels_of_death",
     name: "Alpha Angels of Death",
     points: null,
@@ -101,6 +101,8 @@ export function defaultAodAlphaRoster(): Roster<string> {
       }),
     ],
   };
+  // Chapter Tactics（Stage 43）：只在选了至少一项时写键（缺省 ⇒ 与 Stage 42 的军表逐位一致）。
+  return chapterTactics.length > 0 ? { ...roster, chapterTactics: [...chapterTactics] } : roster;
 }
 
 /**
@@ -109,8 +111,8 @@ export function defaultAodAlphaRoster(): Roster<string> {
  * 5 名 = ASSAULT INTERCESSOR WARRIOR ×2 / INTERCESSOR WARRIOR ×2 / INTERCESSOR GUNNER
  *（除 WARRIOR 外每种限 1，[AOD] p.12）。
  */
-export function defaultAodBetaRoster(): Roster<string> {
-  return {
+export function defaultAodBetaRoster(chapterTactics: readonly string[] = []): Roster<string> {
+  const roster: Roster<string> = {
     team: "angels_of_death",
     name: "Beta Angels of Death",
     points: null,
@@ -141,18 +143,26 @@ export function defaultAodBetaRoster(): Roster<string> {
       }),
     ],
   };
+  return chapterTactics.length > 0 ? { ...roster, chapterTactics: [...chapterTactics] } : roster;
 }
 
 /**
  * 按队伍 id 取某侧的默认军表（未知队伍抛错）。
  * 目前只有 Legionaries 与 Angels of Death 两支已注册队伍；新增队伍时在这里补默认表即可。
+ * `chapterTactics` 只对 Angels of Death 生效（[AOD] p.4–5）；没有 Chapter Tactic 的队伍忽略它。
  */
-export function defaultRosterForTeam(teamId: string, side: "alpha" | "beta"): Roster<string> {
+export function defaultRosterForTeam(
+  teamId: string,
+  side: "alpha" | "beta",
+  chapterTactics: readonly string[] = [],
+): Roster<string> {
   if (teamId === "legionaries") {
     return side === "alpha" ? defaultAlphaRoster() : defaultBetaRoster();
   }
   if (teamId === "angels_of_death") {
-    return side === "alpha" ? defaultAodAlphaRoster() : defaultAodBetaRoster();
+    return side === "alpha"
+      ? defaultAodAlphaRoster(chapterTactics)
+      : defaultAodBetaRoster(chapterTactics);
   }
   throw new Error(`未知队伍：${teamId}（无法生成默认军表）`);
 }

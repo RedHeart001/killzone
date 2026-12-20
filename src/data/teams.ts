@@ -1,9 +1,11 @@
 import {
+  AOD_CHAPTER_TACTICS,
   AOD_DATASHEETS,
   AOD_FACTION_RULES,
   AOD_ARCHETYPES,
   AOD_WEAPON_OPTIONS,
   AOD_WEAPONS,
+  type AodChapterTacticDef,
 } from "./angelsOfDeath";
 import { buildTeamRegistry, type TeamDatasheet, type TeamDefinition, type TeamRegistry } from "./team";
 import {
@@ -100,6 +102,14 @@ export const ANGELS_OF_DEATH_TEAM: TeamDefinition = {
   archetypes: AOD_ARCHETYPES,
   factionRules: AOD_FACTION_RULES,
   source: "[AOD] p.1–14",
+};
+
+/**
+ * 各队伍的 Chapter Tactics 选项表（Stage 43，§48）：目前只有 Angels of Death（[AOD] p.4–5）。
+ * 未登记队伍 = 没有 Chapter Tactic 可选。
+ */
+export const TEAM_CHAPTER_TACTICS: Record<string, readonly AodChapterTacticDef[]> = {
+  [ANGELS_OF_DEATH_TEAM_ID]: AOD_CHAPTER_TACTICS,
 };
 
 /** 默认队伍注册表；测试或未来扩展可通过 buildTeamRegistry 组装新注册表。 */

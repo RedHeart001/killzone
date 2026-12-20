@@ -24,7 +24,9 @@ import {
   defaultOperativeLabel,
   defaultRosterForTeam,
 } from "../data/defaultRosters";
-import { TEAM_REGISTRY } from "../data/teams";
+import { AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS } from "../data/angelsOfDeath";
+import { TEAM_CHAPTER_TACTICS, TEAM_REGISTRY } from "../data/teams";
+import { normalizeChapterTactics } from "../data/roster";
 import { accessPointWalls } from "../engine/access";
 import {
   charge,
@@ -157,6 +159,44 @@ export function matchTeamsLabel(alphaTeam: string, betaTeam: string): string {
   return `${teamDisplayName(alphaTeam)} vs ${teamDisplayName(betaTeam)}`;
 }
 
+export interface ChapterTacticChoice {
+  id: string;
+  /** 官方名（数据卡原文大写）。 */
+  name: string;
+  /** 官方原文。 */
+  text: string;
+  source: string;
+  /** 是否已接入引擎（未接入项界面不提供选择）。 */
+  implemented: boolean;
+}
+
+/** 某支队伍的 Chapter Tactics 选项表（来自数据层 `TEAM_CHAPTER_TACTICS`；没有则空数组）。 */
+export function chapterTacticsForTeam(teamId: string): ChapterTacticChoice[] {
+  const list = TEAM_CHAPTER_TACTICS[teamId];
+  if (!list) return [];
+  return list.map((t) => ({
+    id: t.id,
+    name: t.name,
+    text: t.text,
+    source: t.source,
+    implemented: t.implemented,
+  }));
+}
+
+/** 已接入引擎的 Chapter Tactic id 白名单（界面与校验共用）。 */
+export function implementedChapterTacticIds(): string[] {
+  return [...AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS];
+}
+
+/** Chapter Tactic 显示名（未知 id 回落 id 本身）。 */
+export function chapterTacticName(tacticId: string): string {
+  for (const list of Object.values(TEAM_CHAPTER_TACTICS)) {
+    const found = list.find((t) => t.id === tacticId);
+    if (found) return found.name;
+  }
+  return tacticId;
+}
+
 export interface UiGameSession {
   state: GameState;
   replay: ReplayLog;
@@ -191,6 +231,23 @@ export function inferTeamsFromState(state: GameState): TeamPair {
   return { alphaTeam: teamOf("alpha"), betaTeam: teamOf("beta") };
 }
 
+/**
+ * 按快照内干员推断两侧已选的 Chapter Tactics（Stage 43）：
+ * 取该侧第一名带 `chapterTactics` 的干员（同侧干员共享同一组选择）；推不出则为空数组。
+ */
+export function inferChapterTacticsFromState(state: GameState): {
+  alphaChapterTactics: string[];
+  betaChapterTactics: string[];
+} {
+  const ofSide = (side: "alpha" | "beta"): string[] => {
+    const withTactics = state.operatives.find(
+      (o) => o.team === side && o.chapterTactics !== undefined && o.chapterTactics.length > 0,
+    );
+    return withTactics?.chapterTactics ? [...withTactics.chapterTactics] : [];
+  };
+  return { alphaChapterTactics: ofSide("alpha"), betaChapterTactics: ofSide("beta") };
+}
+
 export interface CreateUiGameOptions {
   seed?: string;
   params?: RuleParams;
@@ -198,6 +255,10 @@ export interface CreateUiGameOptions {
   alphaTeam?: string;
   /** Beta 侧队伍 id（缺省 "legionaries"；Stage 41 队伍选择）。 */
   betaTeam?: string;
+  /** Alpha 侧 Chapter Tactics（Stage 43；仅对 Angels of Death 生效，缺省 = 未选）。 */
+  alphaChapterTactics?: readonly string[];
+  /** Beta 侧 Chapter Tactics（Stage 43；仅对 Angels of Death 生效，缺省 = 未选）。 */
+  betaChapterTactics?: readonly string[];
 }
 
 /** 建立一局无任务开放对战（默认双方 Legionaries 军表）与空回放日志。 */
@@ -215,10 +276,14 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
   if (!Object.prototype.hasOwnProperty.call(TEAM_REGISTRY, betaTeam)) {
     throw new Error(`未知队伍：${betaTeam}（可选：${availableTeamIds().join(", ")}）`);
   }
+  const alphaTactics =
+    options.alphaChapterTactics === undefined ? [] : normalizeChapterTactics(options.alphaChapterTactics);
+  const betaTactics =
+    options.betaChapterTactics === undefined ? [] : normalizeChapterTactics(options.betaChapterTactics);
   const state = createOpenPlayGame({
     seed,
-    alpha: defaultRosterForTeam(alphaTeam, "alpha"),
-    beta: defaultRosterForTeam(betaTeam, "beta"),
+    alpha: defaultRosterForTeam(alphaTeam, "alpha", alphaTactics),
+    beta: defaultRosterForTeam(betaTeam, "beta", betaTactics),
     params,
   });
   const replay = createReplay(seed, params.edition);
@@ -839,9 +904,17 @@ export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PAR
   const restored = importSnapshot(raw, params.edition, params);
   const seed = restored.state.rng.seed;
   const { alphaTeam, betaTeam } = inferTeamsFromState(restored.state);
+  const { alphaChapterTactics, betaChapterTactics } = inferChapterTacticsFromState(restored.state);
   let initial: GameState | undefined;
   try {
-    const candidate = createUiGame({ seed, params, alphaTeam, betaTeam }).state;
+    const candidate = createUiGame({
+      seed,
+      params,
+      alphaTeam,
+      betaTeam,
+      alphaChapterTactics,
+      betaChapterTactics,
+    }).state;
     const replayed = replayGame(candidate, restored.replay, params);
     if (stateHash(replayed.state) === stateHash(restored.state)) initial = candidate;
   } catch {

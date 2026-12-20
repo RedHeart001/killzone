@@ -4,6 +4,7 @@ import {
   actionCostFor,
   actionSpecOf,
   availableTeamIds,
+  chapterTacticsForTeam,
   coverInfo,
   defaultOperativeLabel,
   edgeDropZones,
@@ -122,6 +123,27 @@ export interface TeamPickerOptionVM {
   label: string;
 }
 
+export interface ChapterTacticOptionVM {
+  id: string;
+  label: string;
+  text: string;
+}
+
+export interface ChapterTacticSideVM {
+  /** 该侧所选队伍是否有 Chapter Tactics 可选（目前只有 Angels of Death）。 */
+  enabled: boolean;
+  primary: string;
+  secondary: string;
+}
+
+export interface ChapterTacticsVM {
+  options: ChapterTacticOptionVM[];
+  alpha: ChapterTacticSideVM;
+  beta: ChapterTacticSideVM;
+  /** 任一侧可选时给出当前选择摘要（提示点「新开一局」生效）；都不可选为 null。 */
+  statusText: string | null;
+}
+
 export interface TeamPickerVM {
   alphaTeam: string;
   betaTeam: string;
@@ -133,16 +155,28 @@ export interface TeamPickerVM {
   /** 当前对局实际队伍（从状态里的干员关键词推断，只读）。 */
   currentMatchLabel: string;
   statusText: string;
+  /** Chapter Tactics 选择器（Stage 43，§48）；只列出已接入引擎的选项。 */
+  chapterTactics: ChapterTacticsVM;
 }
 
+export interface TacticSlots {
+  primary: string;
+  secondary: string;
+}
+
+const EMPTY_TACTIC_SLOTS: TacticSlots = { primary: "", secondary: "" };
+
 /**
- * 对阵队伍选择器的展示视图（Stage 41，§46）：
- * 只从 `availableTeamIds()`（注册表白名单）与当前会话干员数据派生，不硬编码队伍名。
+ * 对阵队伍选择器 + Chapter Tactics 选择器的展示视图（Stage 41/43，§46/§48）：
+ * 只从 `availableTeamIds()` / `chapterTacticsForTeam()`（数据层登记，经 engineBridge 转出）
+ * 与当前会话干员数据派生，不硬编码队伍名与战规名。
  */
 export function buildTeamPickerVM(
   state: GameState,
   alphaTeam: string,
   betaTeam: string,
+  alphaTactics: TacticSlots = EMPTY_TACTIC_SLOTS,
+  betaTactics: TacticSlots = EMPTY_TACTIC_SLOTS,
 ): TeamPickerVM {
   const allowed = availableTeamIds();
   const safeAlpha = allowed.includes(alphaTeam) ? alphaTeam : allowed[0] ?? "legionaries";
@@ -155,6 +189,30 @@ export function buildTeamPickerVM(
   const statusText = pendingChange
     ? `已选 ${alphaLabel} vs ${betaLabel}：点「新开一局」后生效（当前对局仍是 ${currentMatchLabel}）。`
     : `当前对局：${currentMatchLabel}（点「新开一局」按当前选择重开）。`;
+  const alphaDefs = chapterTacticsForTeam(safeAlpha);
+  const betaDefs = chapterTacticsForTeam(safeBeta);
+  const seen = new Set<string>();
+  const options: ChapterTacticOptionVM[] = [];
+  for (const def of [...alphaDefs, ...betaDefs]) {
+    if (!def.implemented || seen.has(def.id)) continue;
+    seen.add(def.id);
+    options.push({ id: def.id, label: def.name, text: def.text });
+  }
+  const labelFor = (id: string): string =>
+    id === "" ? "未选" : (options.find((o) => o.id === id)?.label ?? id);
+  const alphaEnabled = alphaDefs.length > 0;
+  const betaEnabled = betaDefs.length > 0;
+  const chapterTacticsStatus =
+    alphaEnabled || betaEnabled
+      ? [
+          alphaEnabled
+            ? `Alpha 主 ${labelFor(alphaTactics.primary)} · 副 ${labelFor(alphaTactics.secondary)}`
+            : "Alpha 无可选",
+          betaEnabled
+            ? `Beta 主 ${labelFor(betaTactics.primary)} · 副 ${labelFor(betaTactics.secondary)}`
+            : "Beta 无可选",
+        ].join("；") + "（点「新开一局」后生效）"
+      : null;
   return {
     alphaTeam: safeAlpha,
     betaTeam: safeBeta,
@@ -164,6 +222,12 @@ export function buildTeamPickerVM(
     pendingChange,
     currentMatchLabel,
     statusText,
+    chapterTactics: {
+      options,
+      alpha: { enabled: alphaEnabled, primary: alphaTactics.primary, secondary: alphaTactics.secondary },
+      beta: { enabled: betaEnabled, primary: betaTactics.primary, secondary: betaTactics.secondary },
+      statusText: chapterTacticsStatus,
+    },
   };
 }
 

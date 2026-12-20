@@ -1958,7 +1958,7 @@
 
 ### 45.5 未接入 / 限制（截至 Stage 40）
 
-- **只登记数据，未实现队伍规则**：Astartes（重复 Shoot/Fight：每次激活可做两次 Shoot 或两次 Fight，两次 Shoot 时至少一件为 bolt 武器，bolt sniper rifle / heavy bolter 第二次若都用需多花 1AP）、Chapter Tactics（8 项：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST 的选择与效果）、Strategy/Firefight ploys（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）与 Faction Equipment（PURITY SEALS / CHAPTER RELIQUARIES / TILTING SHIELDS / AUSPEX）、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）均**未接入引擎**；`unique` 能力注册表仍为空。
+- **只登记数据，未实现队伍规则**：Astartes（重复 Shoot/Fight：每次激活可做两次 Shoot 或两次 Fight，两次 Shoot 时至少一件为 bolt 武器，bolt sniper rifle / heavy bolter 第二次若都用需多花 1AP）、Chapter Tactics（8 项：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST 的选择与效果）、Strategy/Firefight ploys——**Stage 42（§47）已接入 Astartes；Stage 43（§48）已接入 Chapter Tactics 承载与第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY）及界面选择入口**；其余 4 项（DUELLER / RESOLUTE / STEALTHY / MOBILE）与 SIEGE SPECIALIST 的 assist 半边、以下 ploys/装备/专属能力仍缺：（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）与 Faction Equipment（PURITY SEALS / CHAPTER RELIQUARIES / TILTING SHIELDS / AUSPEX）、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）均**未接入引擎**；`unique` 能力注册表仍为空。
 - `Seek Light` 以既有 `{ type: "seek" }` 表示（引擎只有单一 `seek` 规则；`Seek Light` 的「仅忽略 Light 掩体」细分未建模）。
 - 界面仍只开双方 Legionaries 开放对战（无队伍选择 UI，无 `.ros` 上传入口）；AOD 目前通过数据层/注册表与 `.ros` 子集口径使用（`importRos` 仍只认 Legionaries，不做 AOD 的 `.ros` 导入）。——**队伍选择 UI 已于 Stage 41（§46）补齐**；`.ros` 上传入口仍缺。
 - 任务包数据（本轮下载的 Approved Ops 2026 / Volkus Compound / Blood and Zeal / Armageddon）**未登记**：mission 地图只有字母标记与图片、没有可文本抽取的坐标，仍不编造；`MISSION_REGISTRY` 仍为空（§12/§32.5 不变）。
@@ -2015,7 +2015,7 @@
 
 - 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。
 - 队伍选择不写入 `GameState`/快照/回放：导入快照按干员 `keywords` 推断回填（若快照含自定义/合成队伍则回落 `legionaries`，`initial` 重建可能失败但不阻塞恢复）。
-- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；Chapter Tactics / ploys / 专属能力仍缺。
+- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY` 仍缺（§12/§32.5 不变）；TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
 
 ## 47. M9 打磨切片：Angels of Death 的 Astartes 规则（Stage 42，已实现）
@@ -2063,5 +2063,68 @@
 
 - **Guard 不计入 Astartes 的 Shoot 计数**：`Guard` 视为 Shoot（[TW] p.7）用于「每次激活限一次」，但 Astartes 文本是「two Shoot actions」；本阶段 `payCost` 只对 `action.kind === "shoot"` 递增 `astartesRepeatUsed.shoot`（`guard` 的 `actionsUsed` 仍加上 `"shoot"`，因此 Guard 后仍不能再 Shoot，符合一次性规则）。如按官方 FAQ 需把 Guard 计入 Shoot 次数，只需在 `payCost` 的 shoot 分支加入 `"guard"` 并同步计数（已留注释）。
 - **第二次 Shoot 的 `effectiveCost` 用 `firstShootWeaponId` 判定「同一把」**：首射未显式给 `weaponId`（走 `shoot` 默认取第一把可用武器）时，用 `apply` 后写进 `weaponsUsed` 末位的实际武器回填；若首次因其它原因未写入 `weaponsUsed`（如 `aborted` 不会发生，因 `payCost` 只在成功后跑），则 `firstShootWeaponId` 缺省、第二次不 +1AP（保守）。
-- **未接入**：Chapter Tactics 8 项、Combat Doctrine / ploys / Faction Equipment、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）、`Seek Light` 细分（仍为单一 `seek`）、基座 32/40mm（仍 1" 占位）；界面不显示 `astartesRepeatUsed`（仅引擎/AI 使用）。
+- **未接入**：Chapter Tactics 8 项（——**AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY 已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE 与 SIEGE SPECIALIST 的 assist 半边仍缺，§48.6）、Combat Doctrine / ploys / Faction Equipment、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）、`Seek Light` 细分（仍为单一 `seek`）、基座 32/40mm（仍 1" 占位）；界面不显示 `astartesRepeatUsed`（仅引擎/AI 使用）。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY`、TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘等既有缺口不变。
+
+## 48. M9 打磨切片：Angels of Death 的 Chapter Tactics 第一批（Stage 43，已实现）
+
+依据：§45.5/§47.5 的「Chapter Tactics 未接入」缺口；[AOD] p.4–5 与 p.9–10 勘误。本章程只接入**承载 + 第一批四项**（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY）并加**界面/开局选择入口**；其余四项（DUELLER / RESOLUTE / STEALTHY / MOBILE）与 assist 半边留待 Stage 44/45（§48.6）。**不改 `GameState` 字段语义、不写旧状态新键**：`chapterTactics` 只写 AOD 干员且只在选了至少一项时写 ⇒ 未选战规的 AOD 对局与 Stage 42 逐位一致，冻结旧回放哈希不变。
+
+### 48.1 规则原文（[AOD] p.4–5，p.9–10 勘误）
+
+- **AGGRESSIVE**（p.4）：「This operative's melee weapons have the Rending weapon rule.」
+- **DUELLER**（p.4；p.10 勘误版）：「Whenever this operative is fighting or retaliating, each of your normal successes can block one unresolved critical success (unless the enemy operative's weapon has the Brutal weapon rule).」
+- **RESOLUTE**（p.4；p.10 勘误版）：「You can ignore any changes to this operative's APL stat and it isn't affected by enemy operatives' Shock weapon rule.」
+- **STEALTHY**（p.5）：「Whenever an operative is shooting this operative, if you can retain any cover saves, you can retain one additional cover save, or you can retain one cover save as a critical success instead. This isn't cumulative with improved cover saves from Vantage terrain.」
+- **MOBILE**（p.5）：「This operative can perform the Fall Back action for 1 less AP.」「This operative can perform the Charge action while within control range of an enemy operative, and can leave that operative's control range to do so (but then normal requirements for that move apply).」
+- **HARDY**（p.5；p.9 勘误：回退到 p.5 文本，不再替换成「retaliating 时首次 Normal Dmg ≥3 减 1」）：「Whenever an operative is shooting this operative, defence dice results of 5+ are critical successes.」
+- **SHARPSHOOTER**（p.5；p.10 勘误版）：「Whenever this operative is shooting during an activation in which it hasn't performed the Charge, Fall Back or Reposition action, its bolt weapons have the Accurate 1 and Severe weapon rules.」bolt 武器定义（p.4）：名字含 "bolt" 的远程武器。
+- **SIEGE SPECIALIST**（p.5；p.10 勘误加第二句）：「This operative's ranged weapons have the Saturate weapon rule. Whenever this operative is fighting or retaliating, enemy operatives cannot assist.」
+- 选择规则（p.4）：「When selecting your kill team, select a primary and secondary CHAPTER TACTIC for friendly ANGEL OF DEATH operatives to gain for the battle. Multiple instances of the same CHAPTER TACTIC aren't cumulative.」
+- 数据表登记在 `src/data/angelsOfDeath.ts` 的 **`AOD_CHAPTER_TACTICS`**（8 项：`{ id, name, text, source, implemented }`，`implemented` = 是否已接入引擎）与 **`AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS`**（当前 4 项：`aggressive` / `hardy` / `sharpshooter` / `siege_specialist`）；`src/data/teams.ts` 的 **`TEAM_CHAPTER_TACTICS`** 只登记 `angels_of_death`。
+
+### 48.2 引擎承载与四项规则（`src/engine/chapterTactics.ts`、`src/engine/combat.ts`、`src/engine/types.ts`）
+
+- 新增 `src/engine/chapterTactics.ts`：`CHAPTER_TACTIC_IDS`（8 个 id 全集，含未接入项，供快照白名单校验）、`isChapterTacticId`、`hasChapterTactic(op, id)`、四个已接入项的判定函数：
+  - **`tacticGrantsRending(op, weapon)`**：近战武器 + AGGRESSIVE ⇒ `rollAttackDice` 把 normal 转 critical（走既有 Rending 分支，与自带 Rending 同口径：只转「掷出的」normal）。
+  - **`tacticGrantsSharpshooter(op, weapon)`**：SHARPSHOOTER + 远程 + 武器名含 `bolt`（大小写不敏感）+ `actionsUsed` 不含 `charge` / `fall_back` / `reposition`（本次激活未做这三类移动）⇒ `rollAttackDice` 视为带 Accurate 1 与 Severe。
+  - **`effectiveAccurateRetain(op, weapon)`**：合并 SHARPSHOOTER 的 Accurate 1 与武器自带 Accurate——无自带 ⇒ 1；有自带 ⇒ `max(自带, 2)`（[LR] p.3「多个 Accurate 视为 Accurate 2」；自带 Accurate 3 不变差）。
+  - **`tacticGrantsSaturate(op, weapon)`**：远程武器 + SIEGE SPECIALIST ⇒ `resolveShootSequence` 计算 `mods.saturate` 时按「武器自带 Saturate 或战术赋予」传入（有 Saturate 时防守方不能直接保留 cover save，`rollDefenceDice` 既有分支生效）。
+  - **`tacticHardyCritOnFive(op)`**：`rollDefenceDice` 里目标带 HARDY 时防御骰 `≥ 5` 即 critical（1 仍失败；其余仍按 SAVE 判 normal；cover 直接保留的那枚不受影响）。
+- `Operative.chapterTactics?: string[]`（`types.ts`）：只写 AOD 干员、且只在选了至少一项时写键；数据层规范化为**去重 + 排序**（主/副顺序不参与引擎判定；同组不同顺序 ⇒ 同一状态哈希）。缺省 = 无战规。
+- 快照校验（`snapshot.ts`）：可选 `chapterTactics` 必须为字符串数组、每项在 `CHAPTER_TACTIC_IDS` 白名单内、不得重复；畸形被拒（导出与导入同一口径）。
+- Observation（`src/ai/observation.ts`）：`OperativeView` 与 `EnemyView` 都带 `chapterTactics: string[]`（未选为空数组）——这是公开的队伍选择信息（双方开局即知），不是隐藏台账，**不进** `FORBIDDEN_ENEMY_KEYS`。
+
+### 48.3 数据层与桥接（`src/data/roster.ts`、`src/data/defaultRosters.ts`、`src/ui/engineBridge.ts`）
+
+- `Roster.chapterTactics?`（可选，仅 Angels of Death）：`validateRoster` 校验为字符串数组、只允许 AOD、每项在白名单、不得重复、至多 2 项；非 AOD 填写报「队伍 X 没有 CHAPTER TACTIC」。
+- `normalizeChapterTactics(ids)`（roster.ts 导出）：去空串、白名单校验（未知抛 `RosterValidationError`）、去重、排序。
+- `RosterOperativeOptions.chapterTactics?`；`teamOperativeToEngine` 只对 AOD 干员写 `chapterTactics`（非 AOD 传了抛 `RosterValidationError`）；`rosterToOperatives` 从 `roster.chapterTactics` 透传。
+- `defaultAodAlphaRoster(chapterTactics?)` / `defaultAodBetaRoster(chapterTactics?)` / `defaultRosterForTeam(teamId, side, chapterTactics?)`：只在非空时写入军表 `chapterTactics`；Legionaries 忽略该参数（没有 Chapter Tactic）。
+- `engineBridge` 新增：`chapterTacticsForTeam(teamId)`（转出数据层选项表）、`implementedChapterTacticIds()`、`chapterTacticName(id)`、`inferChapterTacticsFromState(state)`（按侧取首名带战规的干员）、`CreateUiGameOptions.alphaChapterTactics? / betaChapterTactics?`（经 `defaultRosterForTeam` 写入；空数组/不传等价）；`restoreSessionSnapshot` 重建 `initial` 时同时带上推断出的队伍与战规。
+
+### 48.4 界面与控制器（`gameController.ts`、`gameStore.ts`、`viewModel.ts`、`GameShell.tsx`）
+
+- `UiState` 新增 `alphaChapterTactics / betaChapterTactics: ChapterTacticSelection`（`{ primary: string; secondary: string }`，`""` = 未选）——只存界面状态，不写入 `GameState`/快照/回放；与队伍选择同样「先选 → 点『新开一局』生效」。
+- `createInitialUiState(seed, options?)` 的 `InitialUiOptions` 增 `alphaChapterTactics? / betaChapterTactics?`（数组：第 1 项作主、第 2 项作副）；`resetGame` 保留当前战规槽位；`importSnapshotText` 按 `inferChapterTacticsFromState` 回填槽位。
+- `setGameChapterTactics(state, side, slot, tacticId)`：白名单 = `implementedChapterTacticIds()`（`""` 清空槽位）；未知/未接入 ⇒ `rejectWithLog("切换 CHAPTER TACTIC 被拒绝", …)`；主/副选同一项 ⇒ 拒绝（「主、副 CHAPTER TACTIC 不能相同（不叠加，[AOD] p.4）」）；同值返回原引用；变更写 info 日志「切换 CHAPTER TACTIC」与 notice（含「点『新开一局』后生效（当前对局不受影响）」）。`gameStore` 增 action `setChapterTactic(side, slot, tacticId)`。
+- `viewModel.buildTeamPickerVM(state, alphaTeam, betaTeam, alphaTactics?, betaTactics?)` 增 `chapterTactics: { options, alpha: {enabled, primary, secondary}, beta: {...}, statusText }`：`options` 只列当前两侧所选队伍可用的**已接入**战规（Angels of Death 4 项，经 `chapterTacticsForTeam` 转出，不在 UI 硬编码）；任一侧有战规时才给 `statusText`（如「Alpha 主 AGGRESSIVE · 副 HARDY；Beta 无可选（点「新开一局」后生效）」）。`viewModel` 的 import 仍严格等于 `["./engineBridge"]`。
+- `GameShell.tsx` 在队伍选择下方按侧显示 `alpha-primary-tactic` / `alpha-secondary-tactic` / `beta-primary-tactic` / `beta-secondary-tactic` 四个 `<select>`（仅该侧所选队伍有 Chapter Tactics 时渲染）与 `chapter-tactics-status` 摘要行；选项来自 `teamPicker.chapterTactics.options`。
+
+### 48.5 测试（`tests/m9ChapterTactics.test.ts` 10 项 + `tests/m9ChapterTacticsUi.test.tsx` 3 项；全量 55 文件 598 项）
+
+- 数据与承载：8 项 id 与引擎白名单一致、名称/出处正确、已接入 4 项；默认 AOD 军表无 `chapterTactics` 键；选了写入且去重排序；`createUiGame` 空数组/不传状态哈希一致；AOD 侧战规写入干员、Legionaries 侧忽略；未知战规抛错；军表校验拒绝未知/重复/超过 2 项/非 AOD 队伍；`defaultRosterForTeam` 透传。
+- 规则：AGGRESSIVE（chainsword 骰面 [6,4,2,2,1]：无战规 1 crit + 1 normal；有战规 2 crit + 0 normal + `rendingCrits=1`；远程武器无效）；SHARPSHOOTER（bolt rifle 只掷 3 颗 + Severe 1 + `accurateNormals=1`；无战规掷 4 颗；Charge/Fall Back/Reposition 后失效；非 bolt/近战无效；Accurate 合并 1+1→2、自带 3 不变）；SIEGE SPECIALIST（`resolveShootSequence` 掩体里：无战规 `coverNormals=1`、掷 2 颗；有战规 `coverNormals=0`、掷 3 颗）；HARDY（[5,2,1]：5 为 critical；对照无 Hardy 1 normal；[6,5,4] 2 crit + 1 normal）。
+- 快照/观测：带战规快照导出导入往返、`restoreSessionSnapshot` 能重建带战规的 `initial`；非法值/重复值导出校验被拒；Observation 双方视图都带公开 `chapterTactics`（未选为空数组）。
+- jsdom：默认 Legionaries 不显示选择器；切 AOD 后出现 4 个已接入选项；选主/副（同项被拒、同值不变）、只改选择不重开、点「新开一局」后干员带规范化战规（Beta Legionaries 不写键）；切回 Legionaries 隐藏选择器且新局不带战规；导入带 HARDY 的 AOD 快照后下拉按快照回填。
+- 回归：`tests/m9TeamPicker*.test.*`、`tests/m9Astartes.test.ts`、`tests/m9AngelsOfDeath.test.ts`、`tests/m6Architecture.test.ts`、`tests/m8Architecture.test.ts` 全部通过；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+- 全量：`pnpm typecheck`、`pnpm test`（55 文件 598 项，其中 Stage 43 新增 13 项）、`pnpm build` 均通过。
+
+### 48.6 口径说明与缺口（截至 Stage 43）
+
+- **SIEGE SPECIALIST 只接入前半（Saturate）**：后半「Whenever this operative is fighting or retaliating, enemy operatives cannot assist」因引擎**尚无 assist 机制**（全仓库无 assist 概念）暂无效果位；待 assist 机制落地后再接。
+- **未接入的 4 项**：DUELLER（1 normal 挡 1 crit，需改 `allocateDefence`）、RESOLUTE（`effectiveApl` 与 `resolveFight` 的 Shock）、STEALTHY（掩体多保留/保留为 critical）、MOBILE（Fall Back −1AP 与在敌方 control range 内 Charge）；它们已在 `AOD_CHAPTER_TACTICS` 登记（`implemented: false`）且快照白名单接受，但引擎不产生效果、界面不提供选择（Stage 44/45）。
+- **主/副无机制差异**：引擎只按集合判定两项都生效；规范化排序后同一组选择得到同一状态哈希。主/副选同一项在界面/控制器被拒（不叠加），但手工构造的快照若同侧只含一项仍合法。
+- **写键条件**：`chapterTactics` 只写 AOD 干员且只在非空时写 ⇒ 未选战规的 AOD 干员与 Stage 42 逐位一致；Legionaries 干员永不写该键。切换队伍到非 AOD 时界面槽位保留但不生效（新局军表不带战规）。
+- **AI 评分未计入战规加成**：`src/ai/utility.ts` 的 `attackExpectation` 等仍只按武器自带规则估算；对带 SHARPSHOOTER / AGGRESSIVE / SIEGE SPECIALIST / HARDY 的对局只是估值偏差（不影响引擎合法性与结算）。
+- **其余缺口不变**：ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分 / 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口 / 界面不显示 `astartesRepeatUsed`。

@@ -64,6 +64,8 @@ export interface OperativeView {
   repeatExceptions: ActionKind[];
   /** Astartes 本次激活已做的 Shoot/Fight 次数（[AOD] p.5；缺省视为 0/0）。 */
   astartesRepeatUsed?: { shoot: number; fight: number; firstShootWeaponId?: string };
+  /** Chapter Tactics（[AOD] p.4–5）：公开的队伍选择信息（无则空数组）。 */
+  chapterTactics: string[];
   keywords: string[];
   breachAtReducedCost: boolean;
   teleportedThisActivation: boolean;
@@ -94,6 +96,8 @@ export interface EnemyView {
   onGuard: boolean;
   activationState: ActivationState;
   deployed: boolean;
+  /** Chapter Tactics（公开的队伍选择信息；无则空数组）。 */
+  chapterTactics: string[];
   counteractedThisTp: boolean;
   cannotCounteractThisTp: boolean;
   cannotRetaliate: boolean;
@@ -209,6 +213,7 @@ function operativeView(op: Operative): OperativeView {
           },
         }
       : {}),
+    chapterTactics: [...(op.chapterTactics ?? [])],
     keywords: [...op.keywords],
     breachAtReducedCost: op.breachAtReducedCost,
     teleportedThisActivation: op.teleportedThisActivation,
@@ -237,6 +242,7 @@ function enemyView(op: Operative): EnemyView {
     onGuard: op.onGuard,
     activationState: op.activationState,
     deployed: op.deployed,
+    chapterTactics: [...(op.chapterTactics ?? [])],
     counteractedThisTp: op.counteractedThisTp,
     cannotCounteractThisTp: op.cannotCounteractThisTp,
     cannotRetaliate: op.cannotRetaliate,

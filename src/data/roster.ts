@@ -1,3 +1,4 @@
+import { CHAPTER_TACTIC_IDS, isChapterTacticId } from "../engine/chapterTactics";
 import type { Operative, Point, Weapon } from "../engine/types";
 import type { LegionaryRole } from "./legionaries";
 import {
@@ -44,6 +45,11 @@ export interface Roster<R extends string = LegionaryRole> {
   operatives: RosterOperative<R>[];
   /** `.ros` 声明的点数；null = 未声明。官方点数不在 [LG] 免费件中。 */
   points: number | null;
+  /**
+   * Chapter Tactics（[AOD] p.4–5，Stage 43）：只对 Angels of Death 有意义；
+   * 主/副各一项的顺序不参与引擎判定（规范化为去重+排序）。缺省 = 未选任何战规（旧军表/旧哈希不变）。
+   */
+  chapterTactics?: string[];
 }
 
 export class RosterValidationError extends Error {
@@ -87,6 +93,25 @@ export function canonicalLoadout(role: LegionaryRole, loadout: readonly string[]
   return canonicalTeamLoadout(LEGIONARIES_TEAM, role, loadout);
 }
 
+/**
+ * 规范化 Chapter Tactics 选择（Stage 43）：去掉空串、校验白名单、去重并排序。
+ * 排序保证同一组选择在不同主/副顺序下得到同一状态哈希（N2；引擎只按集合判定）。
+ */
+export function normalizeChapterTactics(ids: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of ids) {
+    const id = String(raw).trim();
+    if (id === "") continue;
+    if (!isChapterTacticId(id)) {
+      throw new RosterValidationError(
+        `未知 CHAPTER TACTIC：${String(raw)}（可选：${CHAPTER_TACTIC_IDS.join(", ")}）`,
+      );
+    }
+    if (!out.includes(id)) out.push(id);
+  }
+  return out.sort();
+}
+
 function describeAllowedLoadouts(team: TeamDefinition, ds: TeamDatasheet): string {
   return ds.allowedLoadouts
     .map((ids) => ids.map((id) => team.weaponOptions[id]?.name ?? id).join(" + "))
@@ -118,6 +143,30 @@ export function validateRoster<R extends string = LegionaryRole>(
     return errors;
   }
   const sourceSuffix = team.source ? `（${team.source}）` : "";
+  if (roster.chapterTactics !== undefined) {
+    const list = roster.chapterTactics;
+    if (!Array.isArray(list)) {
+      errors.push("chapterTactics 必须是字符串数组");
+    } else if (team.id !== "angels_of_death") {
+      errors.push(`队伍 ${team.name} 没有 CHAPTER TACTIC，不应填写 chapterTactics`);
+    } else {
+      if (list.length > 2) {
+        errors.push(`CHAPTER TACTIC 至多选主/副各一项（当前 ${list.length} 项，[AOD] p.4）`);
+      }
+      const seenTactics = new Set<string>();
+      for (const raw of list) {
+        if (!isChapterTacticId(raw)) {
+          errors.push(
+            `未知 CHAPTER TACTIC：${String(raw)}（可选：${CHAPTER_TACTIC_IDS.join(", ")}）`,
+          );
+        } else if (seenTactics.has(raw)) {
+          errors.push(`CHAPTER TACTIC 重复：${raw}（同一项不叠加，[AOD] p.4）`);
+        } else {
+          seenTactics.add(raw);
+        }
+      }
+    }
+  }
   if (roster.operatives.length !== team.killTeamSize) {
     errors.push(
       `${team.name} kill team 必须恰好 ${team.killTeamSize} 名干员` +
@@ -206,6 +255,8 @@ export interface RosterOperativeOptions {
   team?: TeamDefinition;
   /** 队伍注册表（按 roster.team 解析；缺省 TEAM_REGISTRY）。 */
   teams?: TeamRegistry;
+  /** Chapter Tactics（[AOD] p.4–5，Stage 43）：规范化为去重+排序后写入 AOD 干员；空数组不写键。 */
+  chapterTactics?: readonly string[];
 }
 
 /** 未部署干员的棋盘外占位坐标（不参与任何几何判定）。 */
@@ -253,6 +304,14 @@ export function teamOperativeToEngine<R extends string>(
     throw new RangeError(`基座半径必须为正数，收到 ${String(options.baseRadiusIn)}`);
   }
   const mark = typeof op.mark === "string" ? op.mark.trim() : "";
+  // Chapter Tactics（Stage 43）：只写 Angels of Death 干员，且只在选了至少一项时写键（旧状态哈希不变）。
+  const chapterTactics =
+    options.chapterTactics === undefined ? [] : normalizeChapterTactics(options.chapterTactics);
+  if (chapterTactics.length > 0 && team.id !== "angels_of_death") {
+    throw new RosterValidationError(
+      `队伍 ${team.name} 没有 CHAPTER TACTIC，不应填写 chapterTactics（[AOD] p.4）`,
+    );
+  }
   return {
     id: op.id,
     team: teamId,
@@ -293,6 +352,7 @@ export function teamOperativeToEngine<R extends string>(
     order: null,
     statuses: new Set(),
     stunTurns: 0,
+    ...(chapterTactics.length > 0 ? { chapterTactics } : {}),
     counteractedThisTp: false,
     counteractAnyOrder: team.id === "angels_of_death",
     keywords: mark ? [...ds.keywords, mark] : [...ds.keywords],
@@ -329,5 +389,9 @@ export function rosterToOperatives<R extends string = LegionaryRole>(
   assertValidRoster(roster, registry);
   const team = getTeamDefinition(roster.team, registry);
   if (!team) throw new RosterValidationError(`不支持的队伍 ${String(roster.team)}`);
-  return roster.operatives.map((op) => teamOperativeToEngine(team, op, teamId, options));
+  const chapterTactics =
+    roster.chapterTactics === undefined ? [] : normalizeChapterTactics(roster.chapterTactics);
+  const opOptions =
+    chapterTactics.length > 0 ? { ...options, chapterTactics } : options;
+  return roster.operatives.map((op) => teamOperativeToEngine(team, op, teamId, opOptions));
 }

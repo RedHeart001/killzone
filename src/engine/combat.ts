@@ -11,7 +11,13 @@ import type {
   Weapon,
 } from "./types";
 import {
-  accurateRetainCount,
+  effectiveAccurateRetain,
+  tacticGrantsRending,
+  tacticGrantsSaturate,
+  tacticGrantsSharpshooter,
+  tacticHardyCritOnFive,
+} from "./chapterTactics";
+import {
   effectiveHitStat,
   effectiveLethalThreshold,
   hasRule,
@@ -117,7 +123,8 @@ export function rollAttackDice(
 ): AttackDiceResult {
   const hit = effectiveHitStat(op, weapon, params, extraHitWorsen);
   const lethal = effectiveLethalThreshold(weapon, params);
-  const accurate = Math.min(weapon.atk, accurateRetainCount(weapon));
+  // Chapter Tactic SHARPSHOOTER 会给 bolt 远程武器额外 Accurate 1（合并口径见 effectiveAccurateRetain）。
+  const accurate = Math.min(weapon.atk, effectiveAccurateRetain(op, weapon));
   const toRoll = Math.max(0, weapon.atk - accurate);
 
   const initial = toRoll > 0 ? ensureRoll(roller(toRoll), toRoll) : [];
@@ -180,7 +187,8 @@ export function rollAttackDice(
   });
 
   let rendingCrits = 0;
-  if (hasRule(weapon, "rending") && criticals > 0 && rolledNormalIndices.length > 0) {
+  // Chapter Tactic AGGRESSIVE：近战武器视为带 Rending（[AOD] p.4）。
+  if ((hasRule(weapon, "rending") || tacticGrantsRending(op, weapon)) && criticals > 0 && rolledNormalIndices.length > 0) {
     normals--;
     criticals++;
     rendingCrits = 1;
@@ -194,7 +202,8 @@ export function rollAttackDice(
   }
 
   let severeCrits = 0;
-  if (hasRule(weapon, "severe") && criticals === 0 && normals > 0) {
+  // Chapter Tactic SHARPSHOOTER：bolt 远程武器视为带 Severe（[AOD] p.5、p.10 勘误）。
+  if ((hasRule(weapon, "severe") || tacticGrantsSharpshooter(op, weapon)) && criticals === 0 && normals > 0) {
     normals--;
     criticals++;
     severeCrits = 1;
@@ -258,11 +267,12 @@ export function rollDefenceDice(
     toRoll = pool - 1;
   }
   const rolls = toRoll > 0 ? ensureRoll(roller(toRoll), toRoll) : [];
+  const hardyCritOnFive = tacticHardyCritOnFive(target);
   let normals = coverNormals;
   let criticals = 0;
   for (const v of rolls) {
     if (v === 1) continue;
-    if (v === 6) criticals++;
+    if (v === 6 || (hardyCritOnFive && v >= 5)) criticals++;
     else if (v >= target.save) normals++;
   }
   return { normals, criticals, coverNormals, rolls };
@@ -598,7 +608,8 @@ export function resolveShootSequence(
       params,
       {
         inCover: cover,
-        saturate: hasRule(weapon, "saturate"),
+        // Chapter Tactic SIEGE SPECIALIST：远程武器视为带 Saturate（[AOD] p.5）。
+        saturate: hasRule(weapon, "saturate") || tacticGrantsSaturate(attacker, weapon),
         brutal: hasRule(weapon, "brutal"),
         piercing: ruleSum(weapon, "piercing"),
         piercingCrits: ruleSum(weapon, "piercing_crits"),

@@ -7,12 +7,15 @@ import {
   applyAction,
   availableTeamIds,
   boardTacticalSummary,
+  chapterTacticName,
   createUiGame,
   edgeForPoint,
   exportSessionSnapshot,
   extendAiTurn,
   forkSessionAt,
+  implementedChapterTacticIds,
   inCounteractWindow,
+  inferChapterTacticsFromState,
   inferTeamsFromState,
   legalActionsFor,
   llmIntentWindow,
@@ -109,6 +112,30 @@ export interface UiState {
    */
   alphaTeam: string;
   betaTeam: string;
+  /**
+   * 选定的 Chapter Tactics（Stage 43，§48）：主/副各一项（"" = 未选），只存界面状态，
+   * 不写入 GameState/快照/回放；与队伍选择一样，点「新开一局」时才由 `resetGame` 生效。
+   * 只对 Angels of Death 一侧有意义（没有 Chapter Tactic 的队伍忽略）。
+   */
+  alphaChapterTactics: ChapterTacticSelection;
+  betaChapterTactics: ChapterTacticSelection;
+}
+
+/** Chapter Tactic 主/副槽位选择（"" = 未选；只存界面状态）。 */
+export interface ChapterTacticSelection {
+  primary: string;
+  secondary: string;
+}
+
+const EMPTY_TACTIC_SELECTION: ChapterTacticSelection = { primary: "", secondary: "" };
+
+function tacticSelectionFromList(list?: readonly string[]): ChapterTacticSelection {
+  if (!list || list.length === 0) return { ...EMPTY_TACTIC_SELECTION };
+  return { primary: list[0] ?? "", secondary: list[1] ?? "" };
+}
+
+function tacticListFromSelection(selection: ChapterTacticSelection): string[] {
+  return [selection.primary, selection.secondary].filter((id) => id !== "");
 }
 
 /**
@@ -167,6 +194,10 @@ export interface InitialUiOptions {
   alphaTeam?: string;
   /** Beta 侧队伍 id（缺省 "legionaries"）。 */
   betaTeam?: string;
+  /** Alpha 侧 Chapter Tactics（Stage 43；仅 Angels of Death 生效，缺省 = 未选）。 */
+  alphaChapterTactics?: readonly string[];
+  /** Beta 侧 Chapter Tactics（Stage 43；仅 Angels of Death 生效，缺省 = 未选）。 */
+  betaChapterTactics?: readonly string[];
 }
 
 export function createInitialUiState(
@@ -176,14 +207,30 @@ export function createInitialUiState(
   const trimmed = seed.trim();
   const alphaTeam = teams?.alphaTeam ?? DEFAULT_TEAM_ID;
   const betaTeam = teams?.betaTeam ?? DEFAULT_TEAM_ID;
-  const session = createUiGame({ seed: trimmed, alphaTeam, betaTeam });
-  return uiStateForSession(session, trimmed, { alphaTeam, betaTeam });
+  const alphaChapterTactics = tacticSelectionFromList(teams?.alphaChapterTactics);
+  const betaChapterTactics = tacticSelectionFromList(teams?.betaChapterTactics);
+  const session = createUiGame({
+    seed: trimmed,
+    alphaTeam,
+    betaTeam,
+    alphaChapterTactics: tacticListFromSelection(alphaChapterTactics),
+    betaChapterTactics: tacticListFromSelection(betaChapterTactics),
+  });
+  return uiStateForSession(
+    session,
+    trimmed,
+    { alphaTeam, betaTeam },
+    alphaChapterTactics,
+    betaChapterTactics,
+  );
 }
 
 function uiStateForSession(
   session: UiGameSession,
   seedDraft: string,
   teams: TeamPair = { alphaTeam: DEFAULT_TEAM_ID, betaTeam: DEFAULT_TEAM_ID },
+  alphaChapterTactics: ChapterTacticSelection = { ...EMPTY_TACTIC_SELECTION },
+  betaChapterTactics: ChapterTacticSelection = { ...EMPTY_TACTIC_SELECTION },
 ): UiState {
   const matchText = matchTeamsLabel(teams.alphaTeam, teams.betaTeam);
   return {
@@ -214,6 +261,8 @@ function uiStateForSession(
     aiLlmLast: null,
     alphaTeam: teams.alphaTeam,
     betaTeam: teams.betaTeam,
+    alphaChapterTactics: { ...alphaChapterTactics },
+    betaChapterTactics: { ...betaChapterTactics },
   };
 }
 
@@ -1224,6 +1273,7 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
         ? state.aiControl
         : "off";
     const { alphaTeam, betaTeam } = inferTeamsFromState(session.state);
+    const { alphaChapterTactics, betaChapterTactics } = inferChapterTacticsFromState(session.state);
     return {
       ...state,
       ...patch,
@@ -1231,6 +1281,8 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       aiControl,
       alphaTeam,
       betaTeam,
+      alphaChapterTactics: tacticSelectionFromList(alphaChapterTactics),
+      betaChapterTactics: tacticSelectionFromList(betaChapterTactics),
       // 新会话的公开历史从空开始；权重从新快照的 replay.llmWeights 恢复（N2）。
       ai: newAiTurn(session),
       aiLlmPendingTp: null,
@@ -1270,10 +1322,12 @@ export function resetGame(state: UiState, seed?: string): UiState {
     };
   }
   try {
-    // 保留当前选定的对阵队伍（Stage 41）：先选队伍，点「新开一局」生效。
+    // 保留当前选定的对阵队伍与 Chapter Tactics（Stage 41/43）：先选好，点「新开一局」生效。
     return createInitialUiState(trimmed, {
       alphaTeam: state.alphaTeam,
       betaTeam: state.betaTeam,
+      alphaChapterTactics: tacticListFromSelection(state.alphaChapterTactics),
+      betaChapterTactics: tacticListFromSelection(state.betaChapterTactics),
     });
   } catch (error) {
     return {
@@ -1313,6 +1367,48 @@ export function setGameTeams(state: UiState, alphaTeam: string, betaTeam: string
     error: null,
     notice: detail,
   };
+}
+
+/**
+ * 切换 Chapter Tactic（Stage 43，§48）：只改界面选择的主/副槽位，不立刻重开对局；
+ * 点「新开一局」时由 `resetGame` 用它们建新会话（只对 Angels of Death 一侧生效）。
+ * 校验白名单（仅已接入引擎的选项；`""` = 清空该槽位），同值返回原引用；
+ * 主/副不能选同一项（同一 CHAPTER TACTIC 不叠加，[AOD] p.4）；变更写中文日志与 notice。
+ */
+export function setGameChapterTactics(
+  state: UiState,
+  side: "alpha" | "beta",
+  slot: "primary" | "secondary",
+  tacticId: string,
+): UiState {
+  const allowed = implementedChapterTacticIds();
+  if (tacticId !== "" && !allowed.includes(tacticId)) {
+    return rejectWithLog(
+      state,
+      "切换 CHAPTER TACTIC 被拒绝",
+      `未知或未接入的 CHAPTER TACTIC：${tacticId}（可选：${allowed.join(", ")}）`,
+    );
+  }
+  const key = side === "alpha" ? "alphaChapterTactics" : "betaChapterTactics";
+  const current = state[key];
+  const otherSlot = slot === "primary" ? current.secondary : current.primary;
+  if (tacticId !== "" && otherSlot === tacticId) {
+    return rejectWithLog(
+      state,
+      "切换 CHAPTER TACTIC 被拒绝",
+      `主、副 CHAPTER TACTIC 不能相同（${chapterTacticName(tacticId)} 不叠加，[AOD] p.4）`,
+    );
+  }
+  if (current[slot] === tacticId) return state;
+  const next: ChapterTacticSelection = { ...current, [slot]: tacticId };
+  const sideLabel = side === "alpha" ? "Alpha" : "Beta";
+  const slotLabel = slot === "primary" ? "主" : "副";
+  const label = tacticId === "" ? "（未选）" : chapterTacticName(tacticId);
+  const detail = `${sideLabel} ${slotLabel} CHAPTER TACTIC：${label}；点「新开一局」后生效（当前对局不受影响）`;
+  const patch = appendLog(state, "info", "切换 CHAPTER TACTIC", detail);
+  return side === "alpha"
+    ? { ...state, ...patch, alphaChapterTactics: next, error: null, notice: detail }
+    : { ...state, ...patch, betaChapterTactics: next, error: null, notice: detail };
 }
 
 export function setSeedDraft(state: UiState, value: string): UiState {

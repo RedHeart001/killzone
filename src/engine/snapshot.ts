@@ -1,6 +1,7 @@
 import { checkActionSpec, specMatchesStepMeta } from "./actionSpec";
 import { auditState } from "./audit";
 import { canonicalize, hashJson, stateHash } from "./canonical";
+import { isChapterTacticId } from "./chapterTactics";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import {
   ACTION_KINDS,
@@ -357,6 +358,19 @@ function validateOperative(raw: unknown, path: string, teams: readonly string[])
     if ("firstShootWeaponId" in used && used.firstShootWeaponId !== undefined) {
       nonEmptyStringAt(used.firstShootWeaponId, `${path}.astartesRepeatUsed.firstShootWeaponId`);
     }
+  }
+  if ("chapterTactics" in op && op.chapterTactics !== undefined) {
+    const list = stringArrayAt(op.chapterTactics, `${path}.chapterTactics`);
+    const seenTactics = new Set<string>();
+    list.forEach((id, index) => {
+      if (!isChapterTacticId(id)) {
+        throw new SnapshotError(`快照字段 ${path}.chapterTactics[${index}] 非法：${id}`);
+      }
+      if (seenTactics.has(id)) {
+        throw new SnapshotError(`快照字段 ${path}.chapterTactics 重复：${id}`);
+      }
+      seenTactics.add(id);
+    });
   }
   const aplPenalties = arrayAt(op.aplPenalties, `${path}.aplPenalties`);
   aplPenalties.forEach((rawPenalty, index) => {

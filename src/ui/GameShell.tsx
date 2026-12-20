@@ -80,10 +80,20 @@ export function GameShell() {
   const dismiss = useGameStore((s) => s.dismiss);
   const alphaTeam = useGameStore((s) => s.alphaTeam);
   const betaTeam = useGameStore((s) => s.betaTeam);
+  const alphaChapterTactics = useGameStore((s) => s.alphaChapterTactics);
+  const betaChapterTactics = useGameStore((s) => s.betaChapterTactics);
   const setGameTeams = useGameStore((s) => s.setGameTeams);
+  const setChapterTactic = useGameStore((s) => s.setChapterTactic);
   const teamPicker = useMemo(
-    () => buildTeamPickerVM(session.state, alphaTeam, betaTeam),
-    [session.state, alphaTeam, betaTeam],
+    () =>
+      buildTeamPickerVM(
+        session.state,
+        alphaTeam,
+        betaTeam,
+        alphaChapterTactics,
+        betaChapterTactics,
+      ),
+    [session.state, alphaTeam, betaTeam, alphaChapterTactics, betaChapterTactics],
   );
 
   // 预览/测距是高频临时状态：基础视图只在引擎状态或选择变化时重算（合法动作枚举较重）。
@@ -176,6 +186,79 @@ export function GameShell() {
                 ))}
               </select>
             </div>
+            {(teamPicker.chapterTactics.alpha.enabled || teamPicker.chapterTactics.beta.enabled) && (
+              <div className="new-game-row team-picker-row">
+                {teamPicker.chapterTactics.alpha.enabled ? (
+                  <>
+                    <label htmlFor="alpha-primary-tactic">Alpha 主 Chapter Tactic</label>
+                    <select
+                      id="alpha-primary-tactic"
+                      data-testid="alpha-primary-tactic"
+                      value={teamPicker.chapterTactics.alpha.primary}
+                      onChange={(e) => setChapterTactic("alpha", "primary", e.target.value)}
+                    >
+                      <option value="">（未选）</option>
+                      {teamPicker.chapterTactics.options.map((tactic) => (
+                        <option key={tactic.id} value={tactic.id}>
+                          {tactic.label}
+                        </option>
+                      ))}
+                    </select>
+                    <label htmlFor="alpha-secondary-tactic">Alpha 副 Chapter Tactic</label>
+                    <select
+                      id="alpha-secondary-tactic"
+                      data-testid="alpha-secondary-tactic"
+                      value={teamPicker.chapterTactics.alpha.secondary}
+                      onChange={(e) => setChapterTactic("alpha", "secondary", e.target.value)}
+                    >
+                      <option value="">（未选）</option>
+                      {teamPicker.chapterTactics.options.map((tactic) => (
+                        <option key={tactic.id} value={tactic.id}>
+                          {tactic.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : null}
+                {teamPicker.chapterTactics.beta.enabled ? (
+                  <>
+                    <label htmlFor="beta-primary-tactic">Beta 主 Chapter Tactic</label>
+                    <select
+                      id="beta-primary-tactic"
+                      data-testid="beta-primary-tactic"
+                      value={teamPicker.chapterTactics.beta.primary}
+                      onChange={(e) => setChapterTactic("beta", "primary", e.target.value)}
+                    >
+                      <option value="">（未选）</option>
+                      {teamPicker.chapterTactics.options.map((tactic) => (
+                        <option key={tactic.id} value={tactic.id}>
+                          {tactic.label}
+                        </option>
+                      ))}
+                    </select>
+                    <label htmlFor="beta-secondary-tactic">Beta 副 Chapter Tactic</label>
+                    <select
+                      id="beta-secondary-tactic"
+                      data-testid="beta-secondary-tactic"
+                      value={teamPicker.chapterTactics.beta.secondary}
+                      onChange={(e) => setChapterTactic("beta", "secondary", e.target.value)}
+                    >
+                      <option value="">（未选）</option>
+                      {teamPicker.chapterTactics.options.map((tactic) => (
+                        <option key={tactic.id} value={tactic.id}>
+                          {tactic.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : null}
+              </div>
+            )}
+            {teamPicker.chapterTactics.statusText !== null && (
+              <p className="panel-hint" data-testid="chapter-tactics-status">
+                {teamPicker.chapterTactics.statusText}
+              </p>
+            )}
             <p className="panel-hint" data-testid="team-picker-status">
               {teamPicker.statusText}
             </p>

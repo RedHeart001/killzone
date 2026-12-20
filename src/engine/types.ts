@@ -219,6 +219,12 @@ export interface Operative {
    * 缺省等价 `{ shoot: 0, fight: 0 }`。
    */
   astartesRepeatUsed?: { shoot: number; fight: number; firstShootWeaponId?: string };
+  /**
+   * Chapter Tactics（[AOD] p.4–5）：开局为队伍选定的主/副两项，值来自 `CHAPTER_TACTIC_IDS` 白名单，
+   * 已去重并排序（引擎只按集合判定）。可选字段：只写 Angels of Death 干员且仅在选了至少一项时写入
+   * （旧状态/旧快照/未选战规的 AOD 干员不写该键 ⇒ 状态哈希不变）。
+   */
+  chapterTactics?: string[];
   /** 本次激活/反制是否以减费 AP 做过 Breach；用于「(or vice versa)」限制（[TW] p.4）。 */
   breachAtReducedCost: boolean;
   /** 本次激活/反制是否已经传送过（teleport pad，每激活限一次，[TW] p.5）。 */

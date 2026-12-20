@@ -1,4 +1,5 @@
-﻿import type { Weapon, WeaponRule } from "../engine/types";
+﻿import type { ChapterTacticId } from "../engine/chapterTactics";
+import type { Weapon, WeaponRule } from "../engine/types";
 
 /**
  * Angels of Death 队伍的结构化数据（[AOD] p.1–8、p.11–14，2026-12 官方在线规则 PDF）。
@@ -14,8 +15,9 @@
  *   删除「ELIMINATOR SNIPER 与 HEAVY INTERCESSOR GUNNER 不能同时编入」的限制；
  * - 无阵营选项系统（operativeChoice = null）：本队无需每名干员选 Mark。
  *
- * 规则原文见 rules-notes §45，不在代码中复述。数据卡专属能力只登记标识，未接入引擎；
- * Astartes（重复 Shoot/Fight）、Chapter Tactics、Combat Doctrine 等亦未接入引擎。
+ * 规则原文见 rules-notes §45/§48，不在代码中复述。数据卡专属能力只登记标识，未接入引擎；
+ * Astartes（重复 Shoot/Fight，Stage 42）与 Chapter Tactics 的 AGGRESSIVE / SHARPSHOOTER /
+ * SIEGE SPECIALIST / HARDY（Stage 43）已接入引擎，其余 Chapter Tactics / ploys / 专属能力未接入。
  */
 
 export type AngelOfDeathRole =
@@ -405,6 +407,85 @@ export const AOD_ARCHETYPES = ["SECURITY", "SEEK & DESTROY"] as const;
 
 /** 阵营规则标识（[AOD] p.4–8）：原文见 rules-notes §45，未接入引擎。 */
 export const AOD_FACTION_RULES = ["astartes", "chapter_tactics"] as const;
+
+/**
+ * Chapter Tactics（[AOD] p.4–5；DUELLER / RESOLUTE / SHARPSHOOTER / SIEGE SPECIALIST 另见 p.10 勘误）。
+ * 开局为队伍选主、副各一项（可只选一项），同一项不叠加。
+ * `implemented` 标记是否已接入引擎（未接入项仅登记原文、界面不提供选择，见 rules-notes §48/§49）。
+ */
+export interface AodChapterTacticDef {
+  id: ChapterTacticId;
+  /** 官方名（数据卡原文大写）。 */
+  name: string;
+  /** 官方原文（p.4–5 正文；p.10 勘误改写的条目取勘误文本）。 */
+  text: string;
+  source: string;
+  implemented: boolean;
+}
+
+export const AOD_CHAPTER_TACTICS: readonly AodChapterTacticDef[] = [
+  {
+    id: "aggressive",
+    name: "AGGRESSIVE",
+    text: "This operative's melee weapons have the Rending weapon rule.",
+    source: "[AOD] p.4",
+    implemented: true,
+  },
+  {
+    id: "dueller",
+    name: "DUELLER",
+    text: "Whenever this operative is fighting or retaliating, each of your normal successes can block one unresolved critical success (unless the enemy operative's weapon has the Brutal weapon rule).",
+    source: "[AOD] p.4, p.10",
+    implemented: false,
+  },
+  {
+    id: "resolute",
+    name: "RESOLUTE",
+    text: "You can ignore any changes to this operative's APL stat and it isn't affected by enemy operatives' Shock weapon rule.",
+    source: "[AOD] p.4, p.10",
+    implemented: false,
+  },
+  {
+    id: "stealthy",
+    name: "STEALTHY",
+    text: "Whenever an operative is shooting this operative, if you can retain any cover saves, you can retain one additional cover save, or you can retain one cover save as a critical success instead. This isn't cumulative with improved cover saves from Vantage terrain.",
+    source: "[AOD] p.5",
+    implemented: false,
+  },
+  {
+    id: "mobile",
+    name: "MOBILE",
+    text: "This operative can perform the Fall Back action for 1 less AP. This operative can perform the Charge action while within control range of an enemy operative, and can leave that operative's control range to do so (but then normal requirements for that move apply).",
+    source: "[AOD] p.5",
+    implemented: false,
+  },
+  {
+    id: "hardy",
+    name: "HARDY",
+    text: "Whenever an operative is shooting this operative, defence dice results of 5+ are critical successes.",
+    source: "[AOD] p.5, p.9",
+    implemented: true,
+  },
+  {
+    id: "sharpshooter",
+    name: "SHARPSHOOTER",
+    text: "Whenever this operative is shooting during an activation in which it hasn't performed the Charge, Fall Back or Reposition action, its bolt weapons have the Accurate 1 and Severe weapon rules.",
+    source: "[AOD] p.5, p.10",
+    implemented: true,
+  },
+  {
+    id: "siege_specialist",
+    name: "SIEGE SPECIALIST",
+    text: "This operative's ranged weapons have the Saturate weapon rule. Whenever this operative is fighting or retaliating, enemy operatives cannot assist.",
+    source: "[AOD] p.5, p.10",
+    implemented: true,
+  },
+];
+
+/** 已接入引擎的 Chapter Tactic id（界面只提供这些选项）。 */
+export const AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS: readonly ChapterTacticId[] = AOD_CHAPTER_TACTICS.filter(
+  (t) => t.implemented,
+).map((t) => t.id);
 
 /** 数据卡专属能力标识 → 原文名（[AOD] p.1–3；仅登记，未接入引擎）。 */
 export const AOD_ABILITY_NAMES: Record<string, string> = {

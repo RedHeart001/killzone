@@ -34,6 +34,7 @@ import {
   setActiveTool,
   setAiControl,
   setAiLlmEnabled,
+  setGameChapterTactics,
   setGameTeams,
   setMoveMode,
   setSeedDraft,
@@ -159,6 +160,8 @@ export interface GameActions {
   setAiControl: (control: AiControl) => void;
   /** 切换对阵队伍（Stage 41，§46）：只改界面选择，点「新开一局」后生效。 */
   setGameTeams: (alphaTeam: string, betaTeam: string) => void;
+  /** 切换 Chapter Tactic（Stage 43，§48）：只改界面选择，点「新开一局」后生效。 */
+  setChapterTactic: (side: "alpha" | "beta", slot: "primary" | "secondary", tacticId: string) => void;
   /** AI 推演一步（只选动作，提交仍走 dispatchAction 单入口；接管开启时只推进受控阵营）。 */
   aiStep: () => void;
   /** AI 自动推演到终局（关闭接管）或到人类回合/终局（开启接管），或步数上限。 */
@@ -213,6 +216,8 @@ export const useGameStore = create<GameStore>()((set) => ({
       // 只改界面选择，不重开对局；等点「新开一局」时 resetGame 才使用它们。
       return setGameTeams(s, alphaTeam, betaTeam);
     }),
+  setChapterTactic: (side, slot, tacticId) =>
+    set((s) => setGameChapterTactics(s, side, slot, tacticId)),
   aiStep: () => set((s) => aiStep(s)),
   aiAutoPlay: () => set((s) => aiAutoPlay(s)),
   // 重置/导入会替换会话：取消等待中的 LLM 请求并丢弃其迟到结果（Stage 37）。

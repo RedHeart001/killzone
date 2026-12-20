@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **53 个测试文件 / 585 项全部通过** |
+| `pnpm test` | **55 个测试文件 / 598 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -32,7 +32,7 @@
 ### 军表与数据驱动
 
 - Legionaries 官方数据卡与武器档案；`.ros` XML 导入导出、`.rosz` ZIP 导入导出（Stage 36 补齐导出；无第三方依赖，拒绝 ZIP64/加密/路径穿越等）。
-- **第二支官方队伍 Angels of Death**（Stage 40，[AOD] p.1–14 官方在线规则 PDF）：9 张数据卡、22 条武器档案、15 个装备选项与编成组合、勘误 p.10（Move 5"、Bolt pistol 等）；注册到 `TEAM_REGISTRY`（`legionaries` + `angels_of_death`）；Stage 42 接入 **Astartes**（每次激活可做两次 Shoot/Fight、两次 Shoot 至少一次 bolt 武器、两次都用 bolt sniper rifle / heavy bolter 时第二次 +1AP、无视 order 可 Counteract）；Chapter Tactics / ploys / 专属能力仍仅登记未接入引擎。
+- **第二支官方队伍 Angels of Death**（Stage 40，[AOD] p.1–14 官方在线规则 PDF）：9 张数据卡、22 条武器档案、15 个装备选项与编成组合、勘误 p.10（Move 5"、Bolt pistol 等）；注册到 `TEAM_REGISTRY`（`legionaries` + `angels_of_death`）；Stage 42 接入 **Astartes**（每次激活可做两次 Shoot/Fight、两次 Shoot 至少一次 bolt 武器、两次都用 bolt sniper rifle / heavy bolter 时第二次 +1AP、无视 order 可 Counteract）；Stage 43 接入 **Chapter Tactics 承载 + 第一批 4 项**（AGGRESSIVE 近战 Rending、SHARPSHOOTER 未移动时 bolt 武器 Accurate 1 + Severe、SIEGE SPECIALIST 远程 Saturate、HARDY 防御骰 5+ critical）与界面战规选择（主/副各一，先选后「新开一局」生效）；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。
 - 通用 `TeamDefinition` / `TeamRegistry` 与数据驱动开局；现有两支官方队伍（Legionaries + Angels of Death）。
 - 通用 `MissionDefinition` 数据模型、校验、注册表与 `createMissionGame`；生产 `MISSION_REGISTRY` 当前为空（不编造坐标/假任务）。
 - 通用 `unique` 数据卡专属动作重建工厂；生产 `UNIQUE_ABILITY_REGISTRY` 为空。
@@ -51,11 +51,11 @@
 
 ### 界面与知识库
 
-- 2D 棋盘界面（Next.js + React）：Canvas 绘制、移动/攻击/部署高亮、测距工具、动作面板、任务规则面板（objective 控制/VP/transmitting/随机边/Shockwave token/任务动作）、战报/回放/快照复盘面板（含任务摘要及「从第 N 步继续对局」）、AI 推演面板、对阵队伍选择（Legionaries / Angels of Death）与本地化状态提示。
+- 2D 棋盘界面（Next.js + React）：Canvas 绘制、移动/攻击/部署高亮、测距工具、动作面板、任务规则面板（objective 控制/VP/transmitting/随机边/Shockwave token/任务动作）、战报/回放/快照复盘面板（含任务摘要及「从第 N 步继续对局」）、AI 推演面板、对阵队伍选择（Legionaries / Angels of Death）与 Chapter Tactics 选择（主/副各一，仅 AOD 一侧显示）及本地化状态提示。
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–42）
+## 3. M9 打磨阶段完成记录（Stage 16–43）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -87,8 +87,9 @@
 | 40 | 第二支官方队伍 Angels of Death（[AOD] p.1–14 数据卡/武器/编成 + 注册表 + 跨队开放对战回归） | `d0113bc` |
 | 41 | 界面可选对阵队伍（Legionaries / Angels of Death；先选队伍 → 点新开一局生效） | `f63b40c` |
 | 42 | Angels of Death 的 Astartes 规则（两次 Shoot/Fight、bolt 限制、两次同武器 +1AP、无视 order 反制） | `ffe76b0` |
+| 43 | Angels of Death 的 Chapter Tactics 第一批（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）+ 界面主/副选择 | 待回填 |
 
-### Stage 28–42 关键约定
+### Stage 28–43 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -118,6 +119,8 @@
 
 - Stage 42 Angels of Death 的 Astartes（`types.ts` / `engine.ts` / `actions.ts` / `snapshot.ts` / `observation.ts` / `roster.ts`，§47）：`Operative.astartes?`（`repeat:"shoot_fight_max2"`、`shootBoltRequired`、`bothShootExtraApWeapons`）与 `astartesRepeatUsed?`（`{shoot,fight,firstShootWeaponId?}`）只写 AOD 干员（缺省不写 ⇒ 旧状态哈希不变）；`canRepeat` 允许 shoot/fight 各至多 2 次（不能 2+2）；`astartesSecondShootRule` 强制两次 Shoot 至少一次 bolt；`astartesExtraShootAp` 在两次都同用 bolt sniper rifle / heavy bolter 时让 `shoot.effectiveCost` 第二次变 2AP；`payCost` 递增计数，`setOrder`/`counteract`/Ready step 清零；`counteractAnyOrder=true` 让 AOD 无视 order 反制；快照校验新可选字段、Observation 的 OperativeView 带 `astartesRepeatUsed` 且敌方禁止键含它。
 
+- Stage 43 Chapter Tactics 第一批（`chapterTactics.ts` / `combat.ts` / `types.ts` / `snapshot.ts` / `observation.ts` / `angelsOfDeath.ts` / `teams.ts` / `roster.ts` / `defaultRosters.ts` / `engineBridge.ts` / `gameController.ts` / `gameStore.ts` / `viewModel.ts` / `GameShell.tsx`，§48）：`AOD_CHAPTER_TACTICS` 登记 8 项（`{id,name,text,source,implemented}`；已接入 `aggressive` / `hardy` / `sharpshooter` / `siege_specialist`）与 `TEAM_CHAPTER_TACTICS`；`Operative.chapterTactics?` 只写 AOD 干员且非空才写（规范化去重+排序；未选战规与 Stage 42 逐位一致）；`src/engine/chapterTactics.ts` 提供 `CHAPTER_TACTIC_IDS` / `isChapterTacticId` / `hasChapterTactic` / `tacticGrantsRending` / `tacticGrantsSharpshooter` / `effectiveAccurateRetain` / `tacticGrantsSaturate` / `tacticHardyCritOnFive`；`rollAttackDice` 按 `op` 叠加 AGGRESSIVE（近战 Rending）与 SHARPSHOOTER（未做 Charge/Fall Back/Reposition 时的 bolt 远程 Accurate 1 + Severe，Accurate 合并 1+1→2）；`resolveShootSequence` 的 `saturate` 含 SIEGE SPECIALIST 远程武器；`rollDefenceDice` 对 HARDY 目标 5+ 即 critical；快照校验 `chapterTactics` 白名单/去重；Observation 双方视图都带公开 `chapterTactics`；`Roster.chapterTactics?` + `normalizeChapterTactics` + `validateRoster`（仅 AOD、白名单、不重复、至多 2 项）；`defaultRosterForTeam(teamId, side, chapterTactics?)`；`engineBridge` 增 `chapterTacticsForTeam` / `implementedChapterTacticIds` / `chapterTacticName` / `inferChapterTacticsFromState` / `createUiGame` 的 `alphaChapterTactics? / betaChapterTactics?`，`restoreSessionSnapshot` 带回战规重建 `initial`；`UiState` 增 `alphaChapterTactics / betaChapterTactics`（`{primary,secondary}`，只存界面状态）、`setGameChapterTactics`（主副不能相同、未知/未接入被拒、只改选择不重开）、store `setChapterTactic`、`viewModel.buildTeamPickerVM` 增 `chapterTactics`（只列已接入项）、`GameShell` 四个 `<select>` + `chapter-tactics-status`；导入快照回填战规槽位。
+
 ## 4. 当前缺口与后续待办
 
 ### 任务/规则数据
@@ -136,7 +139,7 @@
 
 ### 其它
 
-- 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42），**Chapter Tactics（8 项）/ ploys / Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎**；基座 `baseRadius` 仍为全员 1" 占位（官方数据卡印 32mm/40mm，未落地）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）；界面无 `.ros` 上传入口、无军表干员/装备编辑（队伍选择只有两支已注册队伍的默认军表）。
+- 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42）；**Chapter Tactics 已接入承载 + 第一批 4 项**（Stage 43：AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY，界面可选主/副各一），**DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的「敌方不能 assist」半边、ploys / Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎**；AI 效用估值未计入战规加成；基座 `baseRadius` 仍为全员 1" 占位（官方数据卡印 32mm/40mm，未落地）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）；界面无 `.ros` 上传入口、无军表干员/装备编辑（队伍选择只有两支已注册队伍的默认军表）。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。
