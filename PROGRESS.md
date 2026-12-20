@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **58 个测试文件 / 618 项全部通过** |
+| `pnpm test` | **59 个测试文件 / 624 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -55,7 +55,7 @@
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–46）
+## 3. M9 打磨阶段完成记录（Stage 16–47）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -91,8 +91,9 @@
 | 44 | Angels of Death 的 Chapter Tactics 第二批（DUELLER / RESOLUTE / MOBILE） | `3eadf71` |
 | 45 | Angels of Death 的 Chapter Tactics 收尾：STEALTHY（8 项全部接入） | `2587569` |
 | 46 | AI 效用估值计入 Chapter Tactics（期望近似与引擎同口径） | `c3afdc7` |
+| 47 | Seek Light 细分 + Light 地形掩体（coverProfile 区分 Light/Heavy 来源） | 待回填 |
 
-### Stage 28–46 关键约定
+### Stage 28–47 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -130,6 +131,8 @@
 
 - Stage 46 AI 效用估值计入 Chapter Tactics（`src/engine/chapterTactics.ts` / `src/ai/utility.ts`，§51）：`ChapterTacticSubject` 结构参数（Set/数组/缺省 actionsUsed 兼容，引擎与 AI 共用判定）；`CombatantView` 增 `chapterTactics?`/`actionsUsed?`；`attackExpectation` 计入 AGGRESSIVE（近战 Rending）、SHARPSHOOTER（bolt 远程未移动 Accurate 1 + Severe）并修正 Severe 期望分支（按 `pNoCrit` 加权）；`defenceExpectation` 增可选 attacker（SIEGE SPECIALIST Saturate）并计入 HARDY（5+ crit）、STEALTHY（保留 critical、少掷 1 颗、Brutal 仍有效）；`simulateExpectedFight` 计入 DUELLER（normal 挡 crit）与 RESOLUTE（免疫 Shock）；`apCostOf` 对 MOBILE 的 Fall Back 按 1AP 计；新增 `tests/m9AiChapterTactics.test.ts`（8 项）；引擎/状态/回放零改动。
 
+- Stage 47 Seek Light 细分 + Light 地形掩体（`types.ts` / `snapshot.ts` / `engine.ts` / `combat.ts` / `angelsOfDeath.ts` / `ai/utility.ts`，§52）：`WeaponRule` 新增 `seek_light`（快照白名单并存旧 `seek`）；`coverProfile(state, from, target, params)` 区分 Heavy（blocking/heavy 地形 + access point 墙）与 Light（light 地形）来源，`inCover = heavy || light`（补齐 light 地形掩体）；`isValidShootTarget` 对 Conceal 目标：`seek` 忽略全部、`seek_light` 仅在无 Heavy 来源时放行，cover save 不取消；AOD `bolt_sniper_rifle_executioner` 改用 `seek_light`；AI `inCoverAt` 计入 light 墙；新增 `tests/m9SeekLight.test.ts`（6 项）。
+
 ## 4. 当前缺口与后续待办
 
 ### 任务/规则数据
@@ -148,7 +151,7 @@
 
 ### 其它
 
-- 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42）；**Chapter Tactics 8 项全部接入**（Stage 43：AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY + 界面主/副选择；Stage 44：DUELLER / RESOLUTE / MOBILE；Stage 45：STEALTHY），**SIEGE SPECIALIST 的「敌方不能 assist」半边（引擎无 assist 机制）、ploys / Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎**；Stage 46 起 AI 效用估值已计入 Chapter Tactics（§51，期望近似与引擎同口径）；基座 `baseRadius` 仍为全员 1" 占位（官方数据卡印 32mm/40mm，未落地）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）；界面无 `.ros` 上传入口、无军表干员/装备编辑（队伍选择只有两支已注册队伍的默认军表）。
+- 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42）；**Chapter Tactics 8 项全部接入**（Stage 43：AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY + 界面主/副选择；Stage 44：DUELLER / RESOLUTE / MOBILE；Stage 45：STEALTHY），**`Seek Light` 细分与 Light 地形掩体已于 Stage 47（§52）补齐**；**SIEGE SPECIALIST 的「敌方不能 assist」半边（引擎无 assist 机制）、ploys / Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎**；Stage 46 起 AI 效用估值已计入 Chapter Tactics（§51，期望近似与引擎同口径）；基座 `baseRadius` 仍为全员 1" 占位（官方数据卡印 32/40mm，未落地）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）；界面无 `.ros` 上传入口、无军表干员/装备编辑（队伍选择只有两支已注册队伍的默认军表）。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。

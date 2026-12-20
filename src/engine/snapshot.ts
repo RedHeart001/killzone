@@ -69,6 +69,7 @@ const WEAPON_RULE_TYPES = [
   "rending",
   "saturate",
   "seek",
+  "seek_light",
   "severe",
   "shock",
   "silent",

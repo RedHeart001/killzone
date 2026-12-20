@@ -103,6 +103,11 @@ export type WeaponRule =
   | { type: "rending" }
   | { type: "saturate" }
   | { type: "seek" }
+  /**
+   * Seek Light（[LR] p.3，Stage 47）：选择合法目标时，带 Conceal 的目标不能使用 **Light 地形** 作为掩体
+   * （仍有 Heavy / Blocking 来源掩体时不能选中；不取消其 cover save）。旧数据/旧快照的 `seek` 保持原义。
+   */
+  | { type: "seek_light" }
   | { type: "severe" }
   | { type: "shock" }
   | { type: "silent" }

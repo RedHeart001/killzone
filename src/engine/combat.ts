@@ -1,5 +1,5 @@
 import { baseGap } from "../geometry";
-import { applyStun, findOperative, inControlRange, inCover, isVisible } from "./engine";
+import { applyStun, coverProfile, findOperative, inControlRange, inCover, isVisible } from "./engine";
 import type { RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
 import type {
@@ -438,6 +438,8 @@ export function removeIncapacitated(state: GameState): Incapacitated[] {
  * 合法目标（[LR] p.2「VALID TARGET」）：
  * - Engage：可见即可；Conceal：可见且不在 cover；
  * - Seek：选择 Conceal 目标时忽略 cover（但掩体保护仍在，[LR] p.3）；
+ * - Seek Light（Stage 47，§52）：只忽略 Light 地形提供的掩体——掩体全部来自 Light 来源时可选中；
+ *   仍有 Heavy/Blocking 来源掩体时不能选中（同样不取消 cover save）；
  * - Range x：基座间距 ≤ x；
  * - Shoot 步骤 2 的选择限制：目标 control range 内不能有攻击方的其他友方干员。
  * 攻击方自身处于敌方 control range 内不能 Shoot，由动作的 canExecute 单独判。
@@ -455,8 +457,13 @@ export function isValidShootTarget(
   if (target.woundsCurrent <= 0 || attacker.woundsCurrent <= 0) return false;
   if (weapon.rangeIn !== null && baseGap(attacker, target) > weapon.rangeIn) return false;
   if (!isVisible(state, attacker, target)) return false;
-  if (target.order === "conceal" && inCover(state, attacker, target, params) && !hasRule(weapon, "seek")) {
-    return false;
+  if (target.order === "conceal") {
+    const cover = coverProfile(state, attacker, target, params);
+    if (cover.inCover) {
+      const ignoresAllCover = hasRule(weapon, "seek");
+      const ignoresLightOnly = hasRule(weapon, "seek_light") && !cover.heavy;
+      if (!ignoresAllCover && !ignoresLightOnly) return false;
+    }
   }
   const friendlyNearTarget = state.operatives.some(
     (o) =>

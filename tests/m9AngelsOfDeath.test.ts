@@ -163,7 +163,7 @@ describe("Stage 40 Angels of Death 数据（§45）", () => {
     expect(AOD_WEAPONS.bolt_sniper_rifle_executioner!.rules).toEqual([
       { type: "heavy", only: ["dash"] },
       { type: "saturate" },
-      { type: "seek" },
+      { type: "seek_light" },
       { type: "silent" },
     ]);
     expect(AOD_WEAPONS.bolt_sniper_rifle_hyperfrag!.rules).toEqual([

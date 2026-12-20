@@ -579,26 +579,58 @@ export function openGuardWindowAfterAction(state: GameState, actingOperativeId: 
   }
 }
 
+/** 掩体来源拆解（Stage 47，§52）：Seek / Seek Light 需要区分 Light 与 Heavy 来源。 */
+export interface CoverProfile {
+  /** 是否有任何来源的掩体（Light 或 Heavy）。 */
+  inCover: boolean;
+  /** 有来自 Light 地形的掩体。 */
+  light: boolean;
+  /** 有来自 Heavy / Blocking 地形或 access point 墙的掩体。 */
+  heavy: boolean;
+}
+
 /**
  * 掩体判定（第一版口径，待 M2 用真实地形校准）。
  * [LR] p.2：目标与射击者相距 2" 以内不可能有掩体；否则看其 control range 内有无 intervening terrain。
  * 这里用「有部分圆周被挡」近似「存在 intervening terrain」，
  * 而 [UL] p.2 的「到达基座之前才算」与 [UL] p.4 的 Vantage 例外尚未建模——记入 rules-notes §10。
+ *
+ * Stage 47（§52）起按来源区分：Heavy 来源 = blocking / heavy 地形轮廓 + access point 墙；
+ * Light 来源 = light 地形轮廓。`inCover` = 任一来源有掩体（此前漏掉了 light 地形，本阶段补上）。
  */
-export function inCover(state: GameState, from: Operative, target: Operative, params: RuleParams): boolean {
-  if (baseGap(from, target) <= params.coverExemptIn) return false;
-  const walls: Obstacle[] = state.terrain
-    .filter((t) => t.kind === "blocking" || t.kind === "heavy")
-    .flatMap((t) =>
-      t.outline.map((p, i) => ({ kind: "wall" as const, a: p, b: t.outline[(i + 1) % t.outline.length]! })),
-    );
+export function coverProfile(
+  state: GameState,
+  from: Operative,
+  target: Operative,
+  params: RuleParams,
+): CoverProfile {
+  if (baseGap(from, target) <= params.coverExemptIn) {
+    return { inCover: false, light: false, heavy: false };
+  }
+  const heavyWalls: Obstacle[] = [];
+  const lightWalls: Obstacle[] = [];
+  for (const t of state.terrain) {
+    const bucket =
+      t.kind === "blocking" || t.kind === "heavy" ? heavyWalls : t.kind === "light" ? lightWalls : null;
+    if (!bucket) continue;
+    t.outline.forEach((p, i) => {
+      bucket.push({ kind: "wall", a: p, b: t.outline[(i + 1) % t.outline.length]! });
+    });
+  }
   // 关闭的 access point 是 Heavy + Wall；打开时仅两侧墙参与 cover（Exposed，[TW] p.3–4）
   for (const ap of state.accessPoints) {
     for (const seg of accessPointWalls(ap)) {
-      walls.push({ kind: "wall", a: seg.a, b: seg.b });
+      heavyWalls.push({ kind: "wall", a: seg.a, b: seg.b });
     }
   }
-  return visibilityRatio(from.position, { position: target.position, baseRadius: target.baseRadius }, walls) < 1;
+  const field = { position: target.position, baseRadius: target.baseRadius };
+  const heavy = heavyWalls.length > 0 && visibilityRatio(from.position, field, heavyWalls) < 1;
+  const light = lightWalls.length > 0 && visibilityRatio(from.position, field, lightWalls) < 1;
+  return { inCover: heavy || light, light, heavy };
+}
+
+export function inCover(state: GameState, from: Operative, target: Operative, params: RuleParams): boolean {
+  return coverProfile(state, from, target, params).inCover;
 }
 
 /**

@@ -145,7 +145,8 @@ export const AOD_WEAPONS: Record<string, Weapon> = {
     [
       { type: "heavy", only: ["dash"] },
       { type: "saturate" },
-      { type: "seek" },
+      // [AOD] p.3 数据卡印「Seek Light」：Stage 47（§52）起用独立的 seek_light 规则（只忽略 Light 掩体）。
+      { type: "seek_light" },
       { type: "silent" },
     ],
   ),

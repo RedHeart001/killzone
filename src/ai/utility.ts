@@ -349,23 +349,36 @@ export function expectedAllocatedDamage(
   return an * dmgNormal + ac * dmgCrit;
 }
 
-const wallsCache = new WeakMap<Observation, Obstacle[]>();
+const wallsCache = new WeakMap<Observation, { heavy: Obstacle[]; light: Obstacle[] }>();
 
-function wallsOf(obs: Observation): Obstacle[] {
+/**
+ * 掩体墙（Stage 47，§52 与 engine.coverProfile 同口径）：
+ * heavy = blocking/heavy 地形 + access point 墙；light = light 地形。
+ * 可见性只用 heavy/access point（与引擎 blockingWalls 的既有近似一致）。
+ */
+function coverWallsOf(obs: Observation): { heavy: Obstacle[]; light: Obstacle[] } {
   const cached = wallsCache.get(obs);
   if (cached) return cached;
-  const walls: Obstacle[] = [];
+  const heavy: Obstacle[] = [];
+  const light: Obstacle[] = [];
   for (const t of obs.terrain) {
-    if (t.kind !== "blocking" && t.kind !== "heavy") continue;
+    const bucket =
+      t.kind === "blocking" || t.kind === "heavy" ? heavy : t.kind === "light" ? light : null;
+    if (!bucket) continue;
     for (let i = 0; i < t.outline.length; i++) {
-      walls.push({ kind: "wall", a: t.outline[i]!, b: t.outline[(i + 1) % t.outline.length]! });
+      bucket.push({ kind: "wall", a: t.outline[i]!, b: t.outline[(i + 1) % t.outline.length]! });
     }
   }
   for (const ap of obs.accessPoints) {
-    for (const seg of accessPointWalls(ap)) walls.push({ kind: "wall", a: seg.a, b: seg.b });
+    for (const seg of accessPointWalls(ap)) heavy.push({ kind: "wall", a: seg.a, b: seg.b });
   }
-  wallsCache.set(obs, walls);
-  return walls;
+  const out = { heavy, light };
+  wallsCache.set(obs, out);
+  return out;
+}
+
+function wallsOf(obs: Observation): Obstacle[] {
+  return coverWallsOf(obs).heavy;
 }
 
 function visibleBetween(obs: Observation, from: Point, target: { position: Point; baseRadius: number }): boolean {
@@ -379,7 +392,9 @@ export function inCoverAt(
   fromRadius = 0,
 ): boolean {
   if (baseGap({ position: from, baseRadius: fromRadius }, target) <= obs.params.coverExemptIn) return false;
-  return visibilityRatio(from, target, wallsOf(obs)) < 1;
+  const { heavy, light } = coverWallsOf(obs);
+  if (heavy.length > 0 && visibilityRatio(from, target, heavy) < 1) return true;
+  return light.length > 0 && visibilityRatio(from, target, light) < 1;
 }
 
 export function inControlRangeAt(

@@ -2127,7 +2127,7 @@
 - **主/副无机制差异**：引擎只按集合判定两项都生效；规范化排序后同一组选择得到同一状态哈希。主/副选同一项在界面/控制器被拒（不叠加），但手工构造的快照若同侧只含一项仍合法。
 - **写键条件**：`chapterTactics` 只写 AOD 干员且只在非空时写 ⇒ 未选战规的 AOD 干员与 Stage 42 逐位一致；Legionaries 干员永不写该键。切换队伍到非 AOD 时界面槽位保留但不生效（新局军表不带战规）。
 - **AI 评分未计入战规加成**：`src/ai/utility.ts` 的 `attackExpectation` 等仍只按武器自带规则估算；对带 SHARPSHOOTER / AGGRESSIVE / SIEGE SPECIALIST / HARDY 的对局只是估值偏差（不影响引擎合法性与结算）。
-- **其余缺口不变**：ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分 / 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口 / 界面不显示 `astartesRepeatUsed`。
+- **其余缺口不变**：ploys / Faction Equipment / 数据卡专属能力 / `Seek Light` 细分（**Stage 47 §52 已实现**）/ 基座 32/40mm / 任务包数据 / TP1 SUPPORT 距离 +3″ / contest 几何近似 / 3D 棋盘 / `.ros` 上传入口 / 界面不显示 `astartesRepeatUsed`。
 
 ## 49. M9 打磨切片：Angels of Death 的 Chapter Tactics 第二批（Stage 44，已实现）
 
@@ -2242,4 +2242,41 @@
 - 期望模型仍是评分近似：Severe 按「无 crit 概率」加权；防御分配仍用 `expectedAllocatedDamage` 贪心近似；Fight 用连续期望骰数模拟引擎确定性策略。
 - AI 只看 `Observation`：`actionsUsed` 是己方视图的私有台账，敌方视图没有，故对敌方 SHARPSHOOTER 按「未移动」估算（轻度高估）；其余战规（`chapterTactics`）在双方视图均为公开信息。
 - 引擎/状态/回放零改动：本阶段不改 `GameState`、不改 `resolveFight`/`rollAttackDice` 等结算函数；冻结旧回放与旧状态哈希不变。
-- 仍缺项同 §50.4：SIEGE SPECIALIST 的 assist 半边、ploys / Faction Equipment / 数据卡专属能力、`Seek Light` 细分、基座 32/40mm、任务包数据等。
+- 仍缺项同 §50.4：SIEGE SPECIALIST 的 assist 半边、ploys / Faction Equipment / 数据卡专属能力、`Seek Light` 细分（**Stage 47 §52 已实现**）、基座 32/40mm、任务包数据等。
+
+## 52. M9 打磨切片：Seek Light 细分 + Light 地形掩体（Stage 47，已实现）
+
+依据：§50.4/§51.3 的「`Seek Light` 仍以单一 `seek` 表示」缺口；[LR] p.3：
+「Seek: When selecting a valid target, operatives with a Conceal order cannot use terrain for cover. If the rule is Seek Light, they cannot use Light terrain for cover. While this can allow operatives to be targeted (assuming they're visible), it doesn't remove their cover save (if any).」
+
+### 52.1 实现（`types.ts` / `snapshot.ts` / `engine.ts` / `combat.ts` / `angelsOfDeath.ts` / `ai/utility.ts`）
+
+- `WeaponRule` 新增 `{ type: "seek_light" }`；`snapshot.ts` 的 `WEAPON_RULE_TYPES` 加入 `"seek_light"`（**保留 `"seek"`**：旧快照/旧数据里的 `seek` 仍合法且保持原义——忽略所有掩体，不自动改写）。
+- 数据：`angelsOfDeath.ts` 的 `bolt_sniper_rifle_executioner` 由 `{type:"seek"}` 改为 `{type:"seek_light"}`（[AOD] p.3 数据卡印「Seek Light」）。
+- `engine.ts` 新增导出 **`coverProfile(state, from, target, params): CoverProfile = { inCover, light, heavy }`**：
+  - **Heavy 来源**：`blocking` / `heavy` 地形轮廓 + `accessPoints` 墙（`accessPointWalls`，关闭/打开的 hatch/breach 墙，同既有口径）；
+  - **Light 来源**：`light` 地形轮廓；
+  - `inCover = heavy || light`——**补齐此前漏掉的 Light 地形掩体**（此前 `inCover` 只统计 blocking/heavy 墙，`light` 地形完全不给 cover，与 [LR] p.2「intervening terrain」不一致）；
+  - 基座间距 ≤ `coverExemptIn`（2"）仍无掩体；用 `visibilityRatio < 1` 近似「有部分基座被挡」，与既有口径一致（Vantage 例外仍缺）；`inCover()` 改为直接返回 `coverProfile(...).inCover`。
+- `combat.ts` `isValidShootTarget`：Conceal 目标若 `coverProfile.inCover`：
+  - `seek` → 忽略所有来源的掩体（原行为）；
+  - `seek_light` 且 `!cover.heavy`（掩体**仅**来自 Light 来源）→ 可选中；
+  - 否则不能选中（Heavy + Light 混合掩体仍需 `seek`）。
+  - `resolveShootSequence` 的 `cover = inCover(...)` 不变 ⇒ **Seek / Seek Light 只影响能否被选为目标，不取消目标被射击时的 cover save**。
+- AI `utility.ts`：`wallsOf` 拆成 `coverWallsOf` 的 `{ heavy, light }` 缓存；`inCoverAt` 同时统计 light 墙（`heavy` 或 `light` 被部分阻挡即 inCover）；可见性 `visibleBetween` / `inControlRangeAt` 仍只用 heavy 墙（`blocking`/`heavy` + access point），与引擎既有 `blockingWalls` 近似一致。
+
+### 52.2 测试（`tests/m9SeekLight.test.ts` 6 项 + `tests/m9AngelsOfDeath.test.ts` 同步；全量 59 文件 624 项）
+
+- `coverProfile`：仅 Light 墙 → `{inCover:true, light:true, heavy:false}`（`inCover` 也为真）；仅 Heavy 墙 → `{true,false,true}`；两者 → `{true,true,true}`；无地形 → 全 false；基座间距 ≤2" → 全 false。
+- `isValidShootTarget`（Conceal 目标）：仅 Light 掩体——普通武器 false、`seek_light` true、`seek` true；仅 Heavy——`seek_light` false、`seek` true；Light+Heavy——`seek_light` false、`seek` true；无地形普通武器 true；Engage 目标不受限制。
+- `resolveShootSequence`：`seek_light` 武器射 Conceal + Light 掩体目标，`inCover=true`、`defence.coverNormals=1`、`rolls` 2 颗（cover save 未被取消）。
+- 数据：executioner 规则含 `seek_light` 且不含 `seek`；对 Light 掩体目标合法、对 Heavy 掩体目标不合法。
+- 快照：AOD 默认军表（含 sniper 的 executioner）导出/导入往返保留 `seek_light`；把规则改回旧 `seek` 仍可导出；未知规则 `bogus` 抛 `SnapshotError`。
+- AI：`inCoverAt` 对 Light / Heavy 墙均为 true、无地形 false。
+- 回归：59 文件 624 项全通过；typecheck/build 通过；冻结旧回放不变（旧回放无地形/无战斗）。
+
+### 52.3 口径与仍缺（截至 Stage 47）
+
+- Seek / Seek Light 不改变 cover save；Vantage 改进掩体未建模；`inCover` 现状只有「有/无掩体」一档，`rollDefenceDice` 的 cover save 也不分 Light/Heavy 档位（无 Vantage/obscured 模型）；这些仍是既有工程近似。
+- `blocking` 地形既作为 Heavy 来源掩体、也作为 `blockingWalls` 阻挡视线（既有口径），本阶段未改。
+- 其余缺口同 §51.3：assist 半边、ploys / Faction Equipment / 专属能力、基座 32/40mm、任务数据等。
