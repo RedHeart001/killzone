@@ -38,7 +38,9 @@ import {
   isCounteractWindow,
   isVisible,
   legalActions,
+  OBJECTIVE_MARKER_RADIUS_IN,
   overlapsAt,
+  SHOCKWAVE_TOKEN,
 } from "../engine/engine";
 import { KT3_PARAMS, type RuleParams } from "../engine/params";
 import { appendStep, createReplay, createReplaySession, replayGame } from "../engine/replay";
@@ -51,6 +53,12 @@ import type {
   ActionSpec,
   Context,
   GameState,
+  KillzoneEdge,
+  MissionActionRuntime,
+  MissionRuntimeRules,
+  MissionVpConditionKind,
+  MissionVpRule,
+  ObjectiveState,
   Operative,
   Point,
   ReplayLog,
@@ -88,6 +96,12 @@ export type {
   ActionSpec,
   BattleReport,
   GameState,
+  KillzoneEdge,
+  MissionActionRuntime,
+  MissionRuntimeRules,
+  MissionVpConditionKind,
+  MissionVpRule,
+  ObjectiveState,
   Operative,
   Point,
   ReplayLog,
@@ -97,7 +111,15 @@ export type {
 };
 export type { BoardEdge, CoverGrade };
 export type { AiChoice, AiTurnState, DecisionSource };
-export { BOARD_EDGES, DEFAULT_GAME_SEED, KT3_PARAMS, defaultOperativeLabel, pointOnBoard };
+export {
+  BOARD_EDGES,
+  DEFAULT_GAME_SEED,
+  KT3_PARAMS,
+  OBJECTIVE_MARKER_RADIUS_IN,
+  SHOCKWAVE_TOKEN,
+  defaultOperativeLabel,
+  pointOnBoard,
+};
 
 export interface UiGameSession {
   state: GameState;

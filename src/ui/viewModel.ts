@@ -1,5 +1,6 @@
 import {
   BOARD_EDGES,
+  SHOCKWAVE_TOKEN,
   actionCostFor,
   actionSpecOf,
   coverInfo,
@@ -17,9 +18,15 @@ import {
   type CoverInfo,
   type DeployPreview,
   type GameState,
+  type KillzoneEdge,
   type MeasureResult,
+  type MissionActionRuntime,
+  type MissionRuntimeRules,
+  type MissionVpConditionKind,
+  type MissionVpRule,
   type MovePreview,
   type MovePreviewKind,
+  type ObjectiveState,
   type Operative,
   type Point,
   type RuleParams,
@@ -353,7 +360,11 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
       title = "终局 · 平局";
     }
     const vpText = state.teams.map((t) => `${teamLabel(t)} ${state.vp[t] ?? 0}`).join(" · ");
-    subtitle = `VP ${vpText}（胜负口径：${result?.basis ?? "vp_comparison"}；无任务开放对战不结算任务 VP）。`;
+    const vpBasis =
+      state.mode === "mission" && state.missionRules
+        ? "任务模式按任务规则结算任务 VP"
+        : "无任务开放对战不结算任务 VP";
+    subtitle = `VP ${vpText}（胜负口径：${result?.basis ?? "vp_comparison"}；${vpBasis}）。`;
   }
 
   const notes: string[] = [];
@@ -412,6 +423,301 @@ export function buildScoreBar(state: GameState, params: RuleParams): ScoreBarVM 
       ? Math.max(0, params.turningPoints - state.tp + (state.phase === "turning_point" ? 1 : 0))
       : params.turningPoints;
   return { teams, tp: state.tp, turningPoints: params.turningPoints, remainingTps };
+}
+
+// ---------------------------------------------------------------------------
+// 任务状态与任务运行时规则展示（M9 Stage 33，§38）
+//
+// 全部展示数值由 `GameState` / `missionRules` / 参数派生（不在组件里硬编码规则值）；
+// 仅当 `mode === "mission"` 且存在 `missionRules` 时 `buildMissionView` 才返回非 null，
+// 开放对战与不带 rules 的旧任务保持原有界面路径。
+// ---------------------------------------------------------------------------
+
+export function statusLabel(status: string): string {
+  switch (status) {
+    case "stunned":
+      return "Stunned（眩晕）";
+    case SHOCKWAVE_TOKEN:
+      return "Shockwave token（冲击波标记）";
+    default:
+      return status;
+  }
+}
+
+export function statusDescription(status: string): string {
+  switch (status) {
+    case SHOCKWAVE_TOKEN:
+      return "Shockwave token：己方仍有未 expended 且不持有该 token 的干员时，带 token 的干员不能激活或执行动作；带 token 的干员 expended 时移除该 token。";
+    case "stunned":
+      return "Stunned：生效 APL −1（下限 0），持续到目标的下一次激活结束；若在其自身激活中施加，则本次与下一次激活都受影响。";
+    default:
+      return statusLabel(status);
+  }
+}
+
+export function objectiveKindLabel(kind: ObjectiveState["kind"]): string {
+  return kind === "primary" ? "主要 Objective" : "次要 Objective";
+}
+
+export function objectiveControllerLabel(controller: TeamId | null): string {
+  return controller ? `${teamLabel(controller)} 控制` : "未被控制";
+}
+
+export function objectiveControlledTpsText(
+  controlledTps: Record<string, number>,
+  teams: readonly TeamId[],
+): string {
+  return teams.map((team) => `${teamLabel(team)} ${controlledTps[team] ?? 0}`).join(" · ");
+}
+
+/** 棋盘目标标签：本地化控制方，并标注 transmitting（缺省视为 false）。 */
+export function objectiveBoardLabel(
+  objective: Pick<ObjectiveState, "id" | "controller" | "transmitting">,
+): string {
+  const parts = [`目标 ${objective.id}`];
+  if (objective.controller) parts.push(teamLabel(objective.controller));
+  if (objective.transmitting) parts.push("传输中");
+  return parts.join(" · ");
+}
+
+export function missionVpConditionLabel(condition: MissionVpConditionKind): string {
+  switch (condition) {
+    case "controls_any_transmitting":
+      return "控制至少 1 个 transmitting objective marker";
+    case "controls_more_transmitting_than_enemy":
+      return "控制的 transmitting objective marker 数严格多于敌方";
+  }
+}
+
+export function missionVpRuleText(rule: MissionVpRule): string {
+  return `${missionVpConditionLabel(rule.condition)} → +${rule.vp}VP`;
+}
+
+export function missionVpFromTpText(vpFromTp: number): string {
+  return `TP${vpFromTp} 起每个 TP 结束时按下列条件结算 VP（更早的 TP 结束不结算）`;
+}
+
+export function missionScoringStatusText(state: GameState, vpFromTp: number): string {
+  if (state.phase === "game_end") return "对局已结束：任务 VP 已按任务规则结算";
+  if (state.phase !== "turning_point") return "尚未进入 Turning Point：暂不结算任务 VP";
+  return state.tp >= vpFromTp
+    ? `当前 TP${state.tp}：本 TP 结束时会结算任务 VP`
+    : `当前 TP${state.tp}：本 TP 结束不结算任务 VP（从 TP${vpFromTp} 起结算）`;
+}
+
+export type MissionTpRulesSource = Pick<
+  MissionRuntimeRules,
+  "moveStatModifiers" | "dashStumble" | "readyStepEffects"
+>;
+
+function signedInches(deltaIn: number): string {
+  if (deltaIn > 0) return `+${deltaIn}″`;
+  if (deltaIn < 0) return `−${Math.abs(deltaIn)}″`;
+  return "±0″";
+}
+
+export function missionTpRuleLines(rules: MissionTpRulesSource, tp: number): string[] {
+  const lines: string[] = [];
+  for (const modifier of rules.moveStatModifiers ?? []) {
+    if (modifier.tp === tp) {
+      lines.push(`Move 属性 ${signedInches(modifier.deltaIn)}（本 TP 内）`);
+    }
+  }
+  for (const stumble of rules.dashStumble ?? []) {
+    if (stumble.tp === tp) {
+      lines.push(`Dash 失误：掷骰出 ${stumble.onRoll} 则本次移动上限 ${stumble.maxMoveIn}″`);
+    }
+  }
+  for (const effect of rules.readyStepEffects ?? []) {
+    if (effect.tp !== tp) continue;
+    if (effect.heavyDamageDice) {
+      lines.push(
+        `Ready step：与 Massif Ballistus 边之间在 control range 内无 Heavy 地形的干员受 ${effect.heavyDamageDice} 伤害（分别掷骰）`,
+      );
+    }
+    if (effect.shockwaveToken) {
+      lines.push(
+        "Ready step：与 Massif Ballistus 边之间在 control range 内无 Light/Heavy 地形的干员获得 Shockwave token",
+      );
+    }
+  }
+  return lines;
+}
+
+export interface MissionTpRuleLineVM {
+  tp: number;
+  lines: string[];
+}
+
+/** 汇总每 TP 有实际规则文本的条目（按 TP 升序；无规则的 TP 不列出）。 */
+export function missionTpRuleSchedule(rules: MissionTpRulesSource): MissionTpRuleLineVM[] {
+  const tps = new Set<number>();
+  for (const modifier of rules.moveStatModifiers ?? []) tps.add(modifier.tp);
+  for (const stumble of rules.dashStumble ?? []) tps.add(stumble.tp);
+  for (const effect of rules.readyStepEffects ?? []) tps.add(effect.tp);
+  return [...tps]
+    .sort((a, b) => a - b)
+    .map((tp) => ({ tp, lines: missionTpRuleLines(rules, tp) }))
+    .filter((row) => row.lines.length > 0);
+}
+
+export function massifBallistusEdgeText(
+  required: boolean,
+  edge: KillzoneEdge | null | undefined,
+): string | null {
+  if (!edge && !required) return null;
+  if (!edge) return "Massif Ballistus 边：尚未确定（随机中立边）";
+  return `Massif Ballistus 边：${edgeLabel(edge)}（${edgeLabelEn(edge)}）`;
+}
+
+const MISSION_ACTION_LABELS: Record<string, string> = {
+  initiate_transmission: "发起传输 INITIATE TRANSMISSION",
+};
+
+export function missionActionLabel(id: string): string {
+  return MISSION_ACTION_LABELS[id] ?? id;
+}
+
+export function missionActionEffectText(effect: MissionActionRuntime["effect"]): string {
+  switch (effect) {
+    case "objective_transmitting_until_next_tp":
+      return "目标 objective 进入 transmitting，直到下个 TP 开始";
+  }
+}
+
+export function missionActionConstraintTexts(action: MissionActionRuntime): string[] {
+  const out: string[] = [];
+  if (action.forbiddenTurningPoints.length > 0) {
+    out.push(`TP${action.forbiddenTurningPoints.join("、TP")} 不可执行`);
+  }
+  if (action.forbiddenInEnemyControlRange) out.push("不可在敌方 control range 内执行");
+  return out;
+}
+
+export interface MissionActionVM {
+  id: string;
+  label: string;
+  ap: number;
+  costText: string;
+  constraints: string[];
+  effectText: string;
+}
+
+export function buildMissionActionVM(action: MissionActionRuntime): MissionActionVM {
+  return {
+    id: action.id,
+    label: missionActionLabel(action.id),
+    ap: action.ap,
+    costText: `${action.ap}AP`,
+    constraints: missionActionConstraintTexts(action),
+    effectText: missionActionEffectText(action.effect),
+  };
+}
+
+export interface MissionObjectiveVM {
+  id: string;
+  kind: ObjectiveState["kind"];
+  kindLabel: string;
+  controller: TeamId | null;
+  controllerLabel: string;
+  controlledTps: Record<string, number>;
+  controlledTpsText: string;
+  transmitting: boolean;
+  boardLabel: string;
+}
+
+export interface MissionVpRuleVM {
+  id: string;
+  condition: MissionVpConditionKind;
+  conditionLabel: string;
+  vp: number;
+  text: string;
+}
+
+export interface MissionShockwaveOperativeVM {
+  id: string;
+  label: string;
+  team: TeamId;
+  teamLabel: string;
+}
+
+export interface MissionMassifEdgeVM {
+  required: boolean;
+  edge: KillzoneEdge | null;
+  text: string;
+}
+
+export interface MissionViewVM {
+  objectives: MissionObjectiveVM[];
+  vpFromTp: number;
+  vpFromTpText: string;
+  scoringStatusText: string;
+  vpRules: MissionVpRuleVM[];
+  currentTp: number;
+  currentTpLines: string[];
+  tpSchedule: MissionTpRuleLineVM[];
+  massifEdge: MissionMassifEdgeVM | null;
+  actions: MissionActionVM[];
+  shockwaveTokenRequired: boolean;
+  shockwaveOperatives: MissionShockwaveOperativeVM[];
+}
+
+/**
+ * 任务面板视图模型：仅 `mode === "mission"` 且任务带运行时规则时返回非 null；
+ * 开放对战与不带 rules 的旧任务返回 null（界面不渲染任务面板）。
+ */
+export function buildMissionView(state: GameState): MissionViewVM | null {
+  if (state.mode !== "mission" || !state.missionRules) return null;
+  const rules = state.missionRules;
+  const teams = state.teams;
+  const objectives: MissionObjectiveVM[] = state.objectives.map((objective) => {
+    const controlledTps: Record<string, number> = {};
+    for (const team of teams) controlledTps[team] = objective.controlledTps[team] ?? 0;
+    return {
+      id: objective.id,
+      kind: objective.kind,
+      kindLabel: objectiveKindLabel(objective.kind),
+      controller: objective.controller,
+      controllerLabel: objectiveControllerLabel(objective.controller),
+      controlledTps,
+      controlledTpsText: objectiveControlledTpsText(controlledTps, teams),
+      transmitting: objective.transmitting === true,
+      boardLabel: objectiveBoardLabel(objective),
+    };
+  });
+  const vpRules: MissionVpRuleVM[] = rules.vpRules.map((rule) => ({
+    id: rule.id,
+    condition: rule.condition,
+    conditionLabel: missionVpConditionLabel(rule.condition),
+    vp: rule.vp,
+    text: missionVpRuleText(rule),
+  }));
+  const massifRequired = rules.randomMassifBallistusEdge === true;
+  const massifText = massifBallistusEdgeText(massifRequired, state.massifBallistusEdge);
+  const shockwaveOperatives: MissionShockwaveOperativeVM[] = state.operatives
+    .filter((op) => op.statuses.has(SHOCKWAVE_TOKEN))
+    .map((op) => ({
+      id: op.id,
+      label: operativeLabel(op.id),
+      team: op.team,
+      teamLabel: teamLabel(op.team),
+    }));
+  return {
+    objectives,
+    vpFromTp: rules.vpFromTp,
+    vpFromTpText: missionVpFromTpText(rules.vpFromTp),
+    scoringStatusText: missionScoringStatusText(state, rules.vpFromTp),
+    vpRules,
+    currentTp: state.tp,
+    currentTpLines: state.tp > 0 ? missionTpRuleLines(rules, state.tp) : [],
+    tpSchedule: missionTpRuleSchedule(rules),
+    massifEdge: massifText
+      ? { required: massifRequired, edge: state.massifBallistusEdge ?? null, text: massifText }
+      : null,
+    actions: (rules.missionActions ?? []).map(buildMissionActionVM),
+    shockwaveTokenRequired: (rules.readyStepEffects ?? []).some((effect) => effect.shockwaveToken === true),
+    shockwaveOperatives,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1058,6 +1364,8 @@ export interface GameView {
   legalActions: Action[];
   phase: PhaseIndicatorVM;
   score: ScoreBarVM;
+  /** 任务规则与状态 VM；仅 mission 且带 missionRules 时非 null（开放对战/旧任务为 null）。 */
+  mission: MissionViewVM | null;
   operatives: OperativeCardVM[];
   activationQueue: ActivationQueueVM;
   actionBar: ActionBarVM;
@@ -1167,6 +1475,7 @@ export function buildGameView(input: GameViewInput): GameView {
     legalActions,
     phase: buildPhaseIndicator(state, params),
     score: buildScoreBar(state, params),
+    mission: buildMissionView(state),
     operatives,
     activationQueue: buildActivationQueue(state),
     actionBar,

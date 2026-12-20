@@ -1,13 +1,21 @@
 import { auditBattleResult, auditCpLedger } from "./audit";
+import { SHOCKWAVE_TOKEN } from "./engine";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import { replayGame } from "./replay";
 import type {
   BattleResult,
   DamageEvent,
   GameState,
+  KillzoneEdge,
+  MissionActionRuntime,
+  MissionDashStumbleModifier,
+  MissionMoveStatModifier,
+  MissionReadyStepEffect,
+  MissionVpRule,
   Phase,
   ReplayLog,
   TeamId,
+  VpEvent,
 } from "./types";
 
 /**
@@ -44,6 +52,32 @@ export interface ObjectiveControlRow {
   controlledTps: Record<TeamId, number>;
   /** 各阵营控制时长的最大值，便于排序/展示。 */
   maxControlledTps: number;
+  /**
+   * 是否处于 transmitting（Stage 33）。仅在 `mode === "mission"` 且状态带
+   * `missionRules` 时写入该键；开放对战与旧任务包不写键，保持旧战报形状不变。
+   */
+  transmitting?: boolean;
+}
+
+/**
+ * 战报中的任务摘要（Stage 33）。仅在 `mode === "mission"` 且状态带 `missionRules`
+ * 时写入 `BattleReport.mission`；内容全部从 `state.missionRules` / `state` 派生。
+ */
+export interface MissionReportSummary {
+  vpFromTp: number;
+  vpRules: MissionVpRule[];
+  /** VP 流水快照（来自 state.vpLedger）。 */
+  vpLedger: VpEvent[];
+  randomMassifBallistusEdge: boolean;
+  massifBallistusEdge: KillzoneEdge | null;
+  moveStatModifiers: MissionMoveStatModifier[];
+  dashStumble: MissionDashStumbleModifier[];
+  readyStepEffects: MissionReadyStepEffect[];
+  missionActions: MissionActionRuntime[];
+  /** 当前处于 transmitting 的 objective id。 */
+  transmittingObjectives: string[];
+  /** 当前持有 Shockwave token 的干员 id。 */
+  shockwaveOperatives: string[];
 }
 
 export interface OperativeSurvival {
@@ -115,6 +149,8 @@ export interface BattleReport {
   damageSource: "replay" | "unavailable";
   /** 实际重放的步数（无回放日志时为 null）。 */
   steps: number | null;
+  /** 任务规则/状态摘要（仅 mission 且带 missionRules 时写入该键）。 */
+  mission?: MissionReportSummary;
 }
 
 export interface ReportOptions {
@@ -175,19 +211,23 @@ export function buildReport(state: GameState, options: ReportOptions = {}): Batt
     return { tp: row.tp, gained, spent, closing: { ...row.closing } };
   });
 
+  const missionRules = state.mode === "mission" ? state.missionRules : undefined;
+
   const objectives: ObjectiveControlRow[] = state.objectives.map((objective) => {
     const controlledTps = emptyTeamCounts(teams);
     for (const team of teams) {
       controlledTps[team] = objective.controlledTps[team] ?? 0;
     }
     const values = Object.values(controlledTps);
-    return {
+    const row: ObjectiveControlRow = {
       id: objective.id,
       kind: objective.kind,
       controller: objective.controller,
       controlledTps,
       maxControlledTps: values.length > 0 ? Math.max(...values) : 0,
     };
+    if (missionRules) row.transmitting = objective.transmitting === true;
+    return row;
   });
 
   const objectiveControlTotals = emptyTeamCounts(teams);
@@ -318,7 +358,7 @@ export function buildReport(state: GameState, options: ReportOptions = {}): Batt
     }));
   }
 
-  return {
+  const report: BattleReport = {
     edition: state.edition,
     mode: state.mode,
     seed: state.rng.seed,
@@ -347,4 +387,29 @@ export function buildReport(state: GameState, options: ReportOptions = {}): Batt
     damageSource,
     steps,
   };
+
+  if (missionRules) {
+    report.mission = {
+      vpFromTp: missionRules.vpFromTp,
+      vpRules: missionRules.vpRules.map((rule) => ({ ...rule })),
+      vpLedger: state.vpLedger.map((event) => ({ ...event })),
+      randomMassifBallistusEdge: missionRules.randomMassifBallistusEdge === true,
+      massifBallistusEdge: state.massifBallistusEdge ?? null,
+      moveStatModifiers: (missionRules.moveStatModifiers ?? []).map((modifier) => ({ ...modifier })),
+      dashStumble: (missionRules.dashStumble ?? []).map((stumble) => ({ ...stumble })),
+      readyStepEffects: (missionRules.readyStepEffects ?? []).map((effect) => ({ ...effect })),
+      missionActions: (missionRules.missionActions ?? []).map((action) => ({
+        ...action,
+        forbiddenTurningPoints: [...action.forbiddenTurningPoints],
+      })),
+      transmittingObjectives: state.objectives
+        .filter((objective) => objective.transmitting === true)
+        .map((objective) => objective.id),
+      shockwaveOperatives: state.operatives
+        .filter((op) => op.statuses.has(SHOCKWAVE_TOKEN))
+        .map((op) => op.id),
+    };
+  }
+
+  return report;
 }

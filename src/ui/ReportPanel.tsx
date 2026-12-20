@@ -3,7 +3,14 @@
 import { useMemo, useState } from "react";
 import { replayLength, replayStepLabel, type BattleReport } from "./engineBridge";
 import { useGameStore } from "./gameStore";
-import { operativeLabel, teamLabel } from "./viewModel";
+import {
+  massifBallistusEdgeText,
+  missionActionLabel,
+  missionTpRuleSchedule,
+  missionVpRuleText,
+  operativeLabel,
+  teamLabel,
+} from "./viewModel";
 
 /**
  * 复盘面板（M9 打磨 Stage 19）：战报、逐步回放查看与快照导出/导入。
@@ -20,6 +27,17 @@ function perTeam(record: Record<string, number>, teams: string[]): string {
 
 function ReportBody({ report }: { report: BattleReport }) {
   const teams = report.teams;
+  const mission = report.mission;
+  const massifText = mission
+    ? massifBallistusEdgeText(mission.randomMassifBallistusEdge, mission.massifBallistusEdge)
+    : null;
+  const tpSchedule = mission
+    ? missionTpRuleSchedule({
+        moveStatModifiers: mission.moveStatModifiers,
+        dashStumble: mission.dashStumble,
+        readyStepEffects: mission.readyStepEffects,
+      })
+    : [];
   return (
     <div className="report-body" data-testid="report-body">
       <div className="report-row" data-testid="report-summary">
@@ -49,13 +67,48 @@ function ReportBody({ report }: { report: BattleReport }) {
             : "不可用（无回放日志，不臆造）"}
         </span>
       </div>
+      {mission && (
+        <div className="report-row" data-testid="report-mission">
+          <span className="report-key">任务</span>
+          <span>
+            VP 自 TP{mission.vpFromTp} 起结算
+            {mission.vpRules.length > 0
+              ? `：${mission.vpRules.map((rule) => `${missionVpRuleText(rule)}（${rule.id}）`).join(" ｜ ")}`
+              : "：无 VP 条件"}
+            {" ｜ "}VP 流水 {mission.vpLedger.length} 条
+            {massifText ? ` ｜ ${massifText}` : ""}
+            {mission.missionActions.length > 0
+              ? ` ｜ 任务动作：${mission.missionActions.map((action) => missionActionLabel(action.id)).join("、")}`
+              : ""}
+            {` ｜ 传输中 objective：${mission.transmittingObjectives.length > 0 ? mission.transmittingObjectives.join("、") : "无"}`}
+            {` ｜ Shockwave token：${
+              mission.shockwaveOperatives.length > 0
+                ? mission.shockwaveOperatives.map((id) => operativeLabel(id)).join("、")
+                : "无"
+            }`}
+            {tpSchedule.length > 0
+              ? ` ｜ TP 规则：${tpSchedule
+                  .map((row) => `TP${row.tp} ${row.lines.join("；")}`)
+                  .join(" ｜ ")}`
+              : ""}
+          </span>
+        </div>
+      )}
       <div className="report-row" data-testid="report-objectives">
         <span className="report-key">Objective</span>
         <span>
           {report.objectives.length === 0
-            ? "无（开放对战不结算任务控制）"
+            ? mission
+              ? "无（本任务没有 objective）"
+              : "无（开放对战不结算任务控制）"
             : report.objectives
-                .map((o) => `${o.id}:${perTeam(o.controlledTps, teams)}`)
+                .map((o) =>
+                  mission
+                    ? `${o.id}:${perTeam(o.controlledTps, teams)}（${
+                        o.controller ? `${teamLabel(o.controller)} 控制` : "未被控制"
+                      }${o.transmitting ? " · 传输中" : ""}）`
+                    : `${o.id}:${perTeam(o.controlledTps, teams)}`,
+                )
                 .join(" ｜ ")}
           {" · "}合计 {perTeam(report.objectiveControlTotals, teams)}
         </span>

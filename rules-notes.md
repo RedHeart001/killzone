@@ -1561,5 +1561,48 @@
 - Hivestorm 地图 / objective marker 数量与坐标 / 部署区多边形仍缺（官方 2 页 PDF 不含），`Transmission crit op` 与 `game sequence` 在付费 Team Core Book；生产 `MISSION_REGISTRY` 仍为空，界面尚无任务包选择/开局入口。
 - contest 几何为工程近似（用 `objective.zone` 区域 + marker 中心可见近似「control range of marker」），待官方核心规则书 PDF 页码核对后校准；多 objective `zone` 重叠的归属、marker 40mm 基座与地形的精确交互未建模。
 - `INITIATE TRANSMISSION` 只实现 Hivestorm 登记的 `objective_transmitting_until_next_tp` 效果；`Transmission crit op` 的其它计分/连携与 `game sequence` 未接入；「actor 本人是否需在 objective 附近」按卡面口径未额外限制，待官方 FAQ/核心书核对。
-- 界面尚未展示 objective controller/controlledTps/transmitting/`massifBallistusEdge` 与任务规则面板；战报已有 controlledTps 聚合但未在 UI 解释任务 VP 规则。
+- 界面尚未展示 objective controller/controlledTps/transmitting/`massifBallistusEdge` 与任务规则面板；战报已有 controlledTps 聚合但未在 UI 解释任务 VP 规则（Stage 33 已补齐，见 §38）。
 - TP1 SUPPORT 距离 +3″（引擎无 SUPPORT 规则族）、其它 15 份 Mission Packs、Approved Ops 2026 地图坐标人工转译仍未做；终局仍按 `vp_comparison`（未单列全灭/特殊终局）。
+
+## 38. M9 打磨切片：任务规则 / objective / VP / transmitting / Shockwave token / 随机边的界面与战报展示（Stage 33，已实现）
+
+依据：规则数值来源沿用 §28–§37，不新增引擎规则或状态字段。本阶段只把既有 `GameState` / `missionRules` 派生到界面与战报，所有展示数值与文案由 `viewModel` / `ReportPanel` 从引擎状态与参数派生，不在组件内硬编码规则值；开放对战与旧任务（`mode === "mission"` 但无 `missionRules`）保持既有界面路径与文案，状态哈希与冻结旧回放不变。
+
+### 38.1 视图模型（`src/ui/viewModel.ts`）
+
+- **`GameView.mission: MissionViewVM | null`**：由 `buildGameView` 调 `buildMissionView(state)` 填充。`buildMissionView` 仅在 `state.mode === "mission" && state.missionRules !== undefined` 时返回 VM，否则返回 `null`（`open_play` 即使带规则也不展示）。
+- **`MissionViewVM`**：
+  - `objectives`：`id` / `kind` / `kindLabel` / `controller` / `controllerLabel` / `controlledTps` / `controlledTpsText` / `transmitting`（缺省视为 `false`）/ `boardLabel`；
+  - `vpFromTp` / `vpFromTpText` / `scoringStatusText`；`vpRules`（`id` / `condition` / `conditionLabel` / `vp` / `text`）；
+  - `currentTp` / `currentTpLines`（当前 TP 的 Move 修正、Dash 失误、Ready step 伤害/Shockwave token）与 `tpSchedule`（有规则的各 TP 一览）；`massifEdge`（`required` / `edge` / `text`；随机规则启用但边尚未确定时文本明示「尚未确定」，不编造）；
+  - `actions`（`id` / `label` / `ap` / `costText` / `constraints` / `effectText`）；`shockwaveTokenRequired` / `shockwaveOperatives`（当前 `statuses` 含 `SHOCKWAVE_TOKEN` 的干员）。
+- **派生辅助**：`statusLabel` / `statusDescription`（`stunned`、`shockwave_token`，未知状态原样返回）、`objectiveBoardLabel`（如「目标 center · Alpha · 传输中」）、`missionVpRuleText`、`missionTpRuleLines` / `missionTpRuleSchedule`、`missionActionLabel` / `missionActionEffectText` / `missionActionConstraintTexts` 等，全部为纯函数。
+- **`buildPhaseIndicator` 终局文案**：`mode === "mission" && missionRules` 时 subtitle 用「任务模式按任务规则结算任务 VP」；开放对战与旧任务保持「无任务开放对战不结算任务 VP」。
+
+### 38.2 组件与棋盘
+
+- 新增 **`src/ui/MissionPanel.tsx`**（只消费 `MissionViewVM`，`mission === null` 返回 `null`）：展示任务 VP 条件与当前结算状态、objective kind/controller/controlledTps/transmitting、随机 Massif Ballistus 边、当前 TP 规则与全 TP 一览、Shockwave token 持有者、任务动作成本/限制/效果。`GameShell.tsx` 将棋盘与任务面板包入 `.center-column` 并在棋盘下方渲染；footer 说明新开一局默认为无任务开放对战、载入带 `missionRules` 的任务对局时展示任务信息（任务地图坐标仍不编造）。`tests/m6Architecture.test.ts` 组件白名单加入 `MissionPanel`。
+- **`OperativePanel.tsx`**：状态 chip 展示 `statusLabel(status)` 并 `title={statusDescription(status)}`；`OperativeCardVM.statuses` 仍保留原始字符串数组（数据层不翻译，既有断言不变）。
+- **`renderBoard.ts`**：objective 标签改用 `objectiveBoardLabel(objective)`（本地化控制方并标注「传输中」）；带 `SHOCKWAVE_TOKEN` 的干员绘制琥珀色点划线外环（半径 `r + 10`、`setLineDash([2, 3])`，在 `save/restore` 内并复位 dash）。
+- **`ReportPanel.tsx`**：仅 `report.mission` 存在时渲染 `report-mission` 行（VP 起始 TP 与规则文案、VP 流水条数、随机边、任务动作、transmitting objective、Shockwave token 持有者、TP 规则一览）；`report-objectives` 行在同一条件下追加 controller/传输中与「无（本任务没有 objective）」。开放对战与旧任务文案保持不变。
+
+### 38.3 战报（`src/engine/report.ts`）
+
+- **`ObjectiveControlRow.transmitting?: boolean`** 与 **`BattleReport.mission?: MissionReportSummary`**：仅在 `state.mode === "mission" && state.missionRules` 时写入该键；开放对战与无 `missionRules` 的旧任务不写键（`tests/m7.test.ts` 的 objective 形状精确断言不变）。
+- **`MissionReportSummary`**：`vpFromTp`、`vpRules` 副本、`vpLedger` 快照、`randomMassifBallistusEdge`、`massifBallistusEdge`（`null` = 未确定）、`moveStatModifiers`、`dashStumble`、`readyStepEffects`、`missionActions`（含 `forbiddenTurningPoints` 副本）、`transmittingObjectives`、`shockwaveOperatives`。所有数组/对象均复制，改报告不污染对局状态。
+- `report.ts` 只读 `GameState`，不改变 `stateHash`；冻结旧回放回归（133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`）继续通过。
+
+### 38.4 测试与验收对照（`tests/m9MissionDisplay.test.ts` 7 项 + `tests/m9MissionUi.test.tsx` 4 项；全量 45 文件 493 项）
+
+- 展示 VM：状态/目标/VP/动作标签与约束；`buildMissionView` 对开放对战、旧任务（无 `missionRules`）与误带规则的开放对战均返回 `null`；任务态的 objectives / VP 规则 / 随机边（含未确定）/ TP 规则与 schedule / 任务动作 / Shockwave 持有者均按状态派生；终局阶段文案区分任务与开放对战。
+- 只读性：`buildMissionView` / `buildGameView` / `buildReport` / `buildPhaseIndicator` 前后 `stateHash` 与状态深度相等。
+- 战报：mission+rules 写入 `mission` 摘要与 objective `transmitting`；摘要为副本；开放对战与无规则旧任务无 `mission` / `transmitting` 键且 objective 形状与旧版一致。
+- 棋盘：`renderBoard` 绘制「目标 center · Alpha · 传输中」/「目标 flank」标签；Shockwave token 干员出现 `[2, 3]` dash 外环，无 token 局面不出现。
+- jsdom：`MissionPanel` 对 `null` 不渲染、任务态展示完整信息；`GameShell` 默认开放对战无任务面板、载入任务会话后显示面板且状态 chip 本地化（title 含说明）；`ReportPanel` 仅在 `report.mission` 存在时渲染任务行并显示 objective 控制/传输中；开放对战与无规则旧任务不出现任务行且开放对战文案不变。
+- 全量：`pnpm typecheck`、`pnpm test`（45 文件 493 项，其中 Stage 33 新增 11 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 38.5 缺口与未做项（截至 Stage 33）
+
+- 任务面板仅在载入带 `missionRules` 的任务会话（如快照导入/测试注入）时出现；生产 `MISSION_REGISTRY` 仍为空，界面仍无任务包选择/任务模式开局入口；真实任务地图与 objective/部署区坐标仍缺（不编造）。
+- `Transmission crit op`、`game sequence` 在付费 Team Core Book；TP1 SUPPORT 距离 +3″ 无 SUPPORT 规则族；contest 几何仍为工程近似（§37.3）；其它 15 份 Mission Packs 与 Approved Ops 2026 地图坐标转译未做。
+- LLM 尚未接管当前棋盘会话、AI 推演未区分只接管某一阵营、无暂停/单步回退；3D 棋盘（可选）未做。

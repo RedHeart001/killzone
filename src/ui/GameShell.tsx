@@ -8,6 +8,7 @@ import { BoardCanvas } from "./BoardCanvas";
 import { EventLog } from "./EventLog";
 import { useGameStore } from "./gameStore";
 import { MeasurePanel } from "./MeasurePanel";
+import { MissionPanel } from "./MissionPanel";
 import { OperativePanel } from "./OperativePanel";
 import { ReportPanel } from "./ReportPanel";
 import { PhaseBar, ScoreBar } from "./StatusBars";
@@ -178,14 +179,17 @@ export function GameShell() {
       <main className="game-grid">
         <OperativePanel view={view} />
 
-        <section className="panel board-panel" aria-label="棋盘与测距">
-          <MeasurePanel view={view} />
-          <BoardCanvas view={view} />
-          <div className="board-footnote">
-            <span>棋盘 30″ × 22″ · 坐标以英寸存储，仅在 Canvas 渲染时换算像素</span>
-            <span>拖动部署/移动时实时显示绿色可放置或红色原因；非法落点不会提交</span>
-          </div>
-        </section>
+        <div className="center-column">
+          <section className="panel board-panel" aria-label="棋盘与测距">
+            <MeasurePanel view={view} />
+            <BoardCanvas view={view} />
+            <div className="board-footnote">
+              <span>棋盘 30″ × 22″ · 坐标以英寸存储，仅在 Canvas 渲染时换算像素</span>
+              <span>拖动部署/移动时实时显示绿色可放置或红色原因；非法落点不会提交</span>
+            </div>
+          </section>
+          <MissionPanel mission={view.mission} />
+        </div>
 
         <div className="side-column">
           <ActionPanel view={view} />
@@ -199,9 +203,11 @@ export function GameShell() {
       <footer className="app-footer">
         <strong>实现口径（v4 M6 / rules-notes §18）：</strong>
         第 3 版没有独立 scout 阶段——部署即 Conceal；v4 的「侦察先后手与移动范围」映射为部署选边、逐模型部署区高亮与
-        Strategy phase 的先后手选择（roll / choose initiative）。本地缺少任务包、战略诡计（ploy）与点数数据：本界面只提供
-        <strong> 无任务开放对战</strong>，VP 保留 <code>vp_comparison</code> 钩子并恒为 0–0；战略诡计轮次只能 Pass；UI
-        与引擎之间只经 <code>Action</code> 单入口（<code>engineBridge.applyAction → commit</code>）。
+        Strategy phase 的先后手选择（roll / choose initiative）。本地缺少战略诡计（ploy）与点数数据：新开一局默认为
+        <strong> 无任务开放对战</strong>（VP 保留 <code>vp_comparison</code> 钩子并恒为 0–0）；载入带{" "}
+        <code>missionRules</code> 的任务对局时，界面展示 objective 控制、任务 VP 条件、transmitting、Shockwave token
+        与随机 Massif Ballistus 边（任务地图坐标仍不编造）。战略诡计轮次只能 Pass；UI 与引擎之间只经{" "}
+        <code>Action</code> 单入口（<code>engineBridge.applyAction → commit</code>）。
       </footer>
     </div>
   );

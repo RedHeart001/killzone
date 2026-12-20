@@ -1,7 +1,8 @@
-import type { GameState, Point, RuleParams } from "./engineBridge";
+import { SHOCKWAVE_TOKEN, type GameState, type Point, type RuleParams } from "./engineBridge";
 import {
   COVER_COLORS,
   MOVE_KIND_COLORS,
+  objectiveBoardLabel,
   teamColor,
   type GameView,
   type MoveTargetVM,
@@ -335,7 +336,7 @@ function drawFeatures(ctx: CanvasRenderingContext2D, layout: BoardLayout, state:
     const center = polygonCentroidPx(layout, objective.zone);
     drawPill(
       ctx,
-      `目标 ${objective.id}${objective.controller ? ` · ${objective.controller}` : ""}`,
+      objectiveBoardLabel(objective),
       center.x,
       center.y,
       "rgba(120, 53, 15, 0.85)",
@@ -626,6 +627,15 @@ function drawOperatives(ctx: CanvasRenderingContext2D, layout: BoardLayout, view
       ctx.strokeStyle = "#f8fafc";
       ctx.lineWidth = 2;
       ctx.stroke();
+    }
+    if (op.statuses.includes(SHOCKWAVE_TOKEN)) {
+      // Shockwave token：琥珀色点划线外环（§36/§38）
+      drawCircle(ctx, p.x, p.y, r + 10);
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([2, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     ctx.restore();
 

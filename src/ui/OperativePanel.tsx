@@ -2,7 +2,12 @@
 
 import { actionSpecOf, type Action } from "./engineBridge";
 import { useGameStore } from "./gameStore";
-import type { GameView, OperativeCardVM } from "./viewModel";
+import {
+  statusDescription,
+  statusLabel,
+  type GameView,
+  type OperativeCardVM,
+} from "./viewModel";
 
 function activateActionFor(view: GameView, opId: string, order: "engage" | "conceal"): Action | null {
   for (const action of view.legalActions) {
@@ -104,8 +109,8 @@ function OperativeCard({
         {op.onGuard && <span className="chip chip-guard">On Guard</span>}
         {op.injured && <span className="chip chip-injured">Injured</span>}
         {op.statuses.map((status) => (
-          <span key={status} className="chip chip-status">
-            {status}
+          <span key={status} className="chip chip-status" title={statusDescription(status)}>
+            {statusLabel(status)}
           </span>
         ))}
       </div>

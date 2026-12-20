@@ -738,11 +738,60 @@ input {
 
 /* ---------------- board panel ---------------- */
 
+.center-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
 .board-panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+/* ---------------- mission panel ---------------- */
+
+.mission-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.mission-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.mission-key {
+  flex: 0 0 86px;
+  color: var(--muted);
+}
+
+.mission-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mission-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.mission-schedule {
+  font-size: 12px;
+}
+
+.mission-schedule summary {
+  cursor: pointer;
+  color: var(--muted);
 }
 
 .board-tools {
