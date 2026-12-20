@@ -1606,3 +1606,62 @@
 - 任务面板仅在载入带 `missionRules` 的任务会话（如快照导入/测试注入）时出现；生产 `MISSION_REGISTRY` 仍为空，界面仍无任务包选择/任务模式开局入口；真实任务地图与 objective/部署区坐标仍缺（不编造）。
 - `Transmission crit op`、`game sequence` 在付费 Team Core Book；TP1 SUPPORT 距离 +3″ 无 SUPPORT 规则族；contest 几何仍为工程近似（§37.3）；其它 15 份 Mission Packs 与 Approved Ops 2026 地图坐标转译未做。
 - LLM 尚未接管当前棋盘会话、AI 推演未区分只接管某一阵营、无暂停/单步回退；3D 棋盘（可选）未做。
+
+## 39. M9 打磨切片：棋盘 AI 仅接管单一阵营（Stage 34，已实现）
+
+依据：§31.5 的「AI 推演会替当前行动方做决定（不区分人类 / AI 阵营），没有只接管某一阵营的开关」缺口。本阶段**不新增任何规则取值、不新增 EngineState 字段、不改变 Action 合法性**：接管只是界面/控制器的编排层闸门，决定 AI 何时可以用 `dispatchAction` 单入口提交动作；关闭接管时（`"off"`）逐步保持 §31 的旧逻辑、文案、测试与确定性。
+
+### 39.1 当前待行动阵营 `pendingTeam(state)`（`src/ui/engineBridge.ts`）
+
+- 只读导出 **`pendingTeam(state: GameState): TeamId | null`** 与 **`AiControl = "off" | TeamId`**。归属口径与引擎闸门 `activationGate` 一致，仅用于限制 AI 推演，不放宽任何合法性：
+  - `setup` / `game_end` → `null`；
+  - `deploy`：尚无部署区（开放对战未选边）→ `initiative ?? activeTeam`（[LR] p.1 部署带给 initiative 方先选边）；已有部署区（任务模式预置或已选边）→ `activeTeam ?? initiative`；
+  - `guardWindow !== null` → `guardWindow`（[TW] p.7 on guard 打断窗口归窗口持有方，优先于仍在激活中的敌方干员）；
+  - `pendingMove !== null` → 该移动干员所属阵营（[TW] p.3 / [UL] p.9 剩余移动只能由该干员完成）；
+  - `activeOperativeId !== null` → 该激活/反制干员所属阵营；
+  - `subPhase === "strategy"`：`strategyStep === "roll"` → `null`（系统掷骰流程）；`strategyStep === "decide"` → `initiativeDecider`（[LR] p.1）；`strategyStep === "gambits"` → `activeTeam`；
+  - 其余（Firefight 选择激活/反制窗口/Pass）→ `activeTeam`（交替激活与 Counteract 窗口均以 `activeTeam` 为当前行动方，[LR] p.1）。
+- **系统流程动作**：setup 的 `start_deployment`、Strategy 的 `roll_initiative` 不属于任何阵营（`pendingTeam === null`），开启接管时 AI 仍可推进（否则会卡死在开局或每个 TP 的 Strategy roll）；它们不改写归属，之后仍由实际待行动阵营决定 AI 是否可继续。
+- `aiNextAction(session, turn?, control = "off")`：`control !== "off"` 时给 `chooseAiAction` 传 `{ perspective: control }`，让 Observation 的己方/敌方视角跟被接管阵营走（守卫窗口/反制窗口等 `activeTeam` 可能不是受控方的场景仍只用受控方视角）；`src/ai/driver.ts` 的 `AiGameOptions.perspective` 只覆盖 `observe` 的 perspective，不改变合法动作集合与确定性；缺省（含 `"off"`）路径逐字不变。
+
+### 39.2 控制器与状态（`src/ui/gameController.ts`、`gameStore.ts`）
+
+- `UiState.aiControl: AiControl`：`createInitialUiState` / `resetGame` 初始化为 `"off"`；`importSnapshotText` 保留当前接管设置，但若导入会话的 `state.teams` 不含该阵营则回退 `"off"`。接管设置只是控制器 UI 状态，**不写入 GameState、快照或回放**，不影响状态哈希与 N2。
+- 新增纯函数 **`setAiControl(state, control)`**：`control !== "off"` 且不在本局 `state.teams` 中时 `rejectWithLog`（error +「切换 AI 接管被拒绝」error 日志，不改 session）；与当前值相同时原样返回；否则写一条「切换 AI 接管」info 日志与中文 notice（关闭 / `AI 接管 Alpha：AI 只推进 Alpha 的回合，另一方由玩家操作`），清空 error。`gameStore.ts` 增加同名 action 接到 controller。
+- **`aiStep(state)`**：
+  - `phase === "game_end"` 仍先拒绝（旧文案不变）；
+  - `aiControl !== "off"` 时取 `pendingTeam`；非 `null` 且不等于受控阵营 → `rejectWithLog`，detail 为「当前轮到 Beta（由玩家操作）；AI 只接管 Alpha」这类中文说明，不改 session / 回放；
+  - 允许时仍由 `aiNextAction` 挑选 → `dispatchAction` 提交（Action 单入口不变）；接管模式日志 detail 前缀「接管 X · 来源：…」、notice 标注「AI 推演（接管 X · 来源）」；`"off"` 时日志/notice 与旧版逐字一致。
+- **`aiAutoPlay(state, maxSteps)`**：
+  - `"off"`：完全沿用 §31 循环到 `game_end`（含「AI 自动推演完成」「AI 自动推演超步数上限」文案与错误语义）；
+  - 开启接管：`aiAutoPlayTakeover` 在每次推演前检查 `pendingTeam`，仅在 `phase !== "game_end"`、`steps < maxSteps` 且 `pendingTeam === null || pendingTeam === 受控阵营` 时调用 `aiStep`；遇到人类阵营立即停止，**不报错**（`error: null`），每条 AI 日志带受控阵营；
+  - 停下时：已到 `game_end` → 记「AI 自动推演完成」info（`共 N 步（AI 接管 X） · 终局 game_end · TP …`）与 `AI 自动推演完成：N 步到终局（TP …）` notice；停在人类回合 → 记「AI 自动推演暂停」info（区分未推进/已推进 N 步后停在 Y 回合），notice 以 `AI 接管 X：…` 开头并点名等待的人类阵营；若受控方自己耗满 `maxSteps` 仍未到终局 → 沿用「AI 自动推演超步数上限」明确报错（不静默截断）；单步 `aiStep` 没有推进时立即报错防死循环（同旧逻辑）。
+- **人类操作**：玩家仍通过既有棋盘/动作面板经 `dispatchAction → applyAction → commit` 操作另一方；本阶段未在 `dispatchAction` 对玩家手动操作被接管阵营增加拦截（需求只约束 AI 推演；引擎闸门与 Action 单入口保持不变）。
+
+### 39.3 面板与展示（`src/ui/viewModel.ts`、`AiPanel.tsx`、`globals.css`）
+
+- **`buildAiTakeoverVM(state, control)`**（只从 `GameState` / `teams` / `pendingTeam` 与接管设置派生，不硬编码规则值或阵营列表）：`control`、`controlLabel`、`pendingTeam`、`pendingLabel`、`controlledTurn`（仅接管开启且 `pendingTeam === control`）、`statusText` 与 `options`（值 `"off"` + 各 `state.teams`，标签「关闭」+ `teamLabel(team)` 即 Alpha / Beta）。状态文案区分：未开启接管、系统流程动作、轮到受控阵营 AI 可推演、轮到人类阵营 AI 不会替其行动、对局已结束。
+- **`AiPanel.tsx`**：
+  - 新增 `<label htmlFor="ai-control-select">AI 接管阵营</label>` 与 `<select id="ai-control-select" data-testid="ai-control-select">`，读 `useGameStore` 的 `aiControl` 并调 `setAiControl`（不引入引擎 import）；
+  - 新增 `data-testid="ai-control-status"` 提示当前状态；
+  - 接管开启时自动按钮文案改为「AI 自动推演到人类回合/终局」，提示改为「AI 接管 X：只推进 X 的回合，停在人类回合或终局；每一步仍经 Action 单入口提交」；关闭时保留旧文案「AI 自动推演到终局」与既有提示（含「Action 单入口」「对局已结束」）；
+  - **不改 Action 单入口**：`tests/m6Architecture.test.ts` 的 import 白名单、`commit(` 仅 `engineBridge.ts:1`、`applyAction(` 仅在 `engineBridge` 定义与 `gameController.dispatchAction` 调用等断言继续通过。
+- `globals.css` 增补 `.ai-control-row`、`.ai-actions`、`.ai-panel .panel-hint` 样式（仅布局/外观，无规则数值）。
+
+### 39.4 测试与验收对照（`tests/m9AiControl.test.ts` 7 项 + `tests/m9AiUi.test.tsx` 追加 1 项；全量 46 文件 501 项）
+
+- `pendingTeam`：setup→null；开放对战 deploy 未选边归 initiative、任务预置部署区归 activeTeam；Strategy roll→null、decide→initiativeDecider、gambits→activeTeam；guardWindow 优先于激活干员；activeOperativeId / pendingMove 取干员所属阵营；game_end→null。
+- `setAiControl`：默认 `"off"`；相同值原样返回；切换写中文 info 日志/notice；非法阵营 `rejectWithLog`（不改 session、error + 中文 error 日志）；导出/导入快照保留合法接管；`resetGame` 归零。
+- 接管 Beta：setup 的 `start_deployment` 系统流程被允许推进（若 Beta 先手可继续自己的部署），停在人类 Alpha 回合；`aiStep` 被拒（session/state 原样、error 含「当前轮到 Alpha」「AI 只接管 Beta」、最后一条为 error 日志）；玩家经 `dispatchAction` 操作 Alpha 若干步后轮到 Beta，`aiStep` 成功提交部署且日志/notice 带「接管 Beta」。
+- 接管步数上限：从开局经 `dispatchAction(startDeployment)` 后接管 initiative 方，`aiAutoPlay(ui, 1)` 推进 1 步后明确报「超过步数上限 1」，日志「AI 自动推演超步数上限」，不静默截断。
+- 任务模式：`makeState`（`mode:"mission"`、部署区预置、Beta 先手）接管 Beta，`aiStep` 成功部署 `b1`，随后轮到 Alpha 即被拒（证明任务模式与开放对战通用）。
+- 接管整局（参数化 Alpha / Beta 两例）：初始接管受控阵营，循环中受控/系统流程交给 `aiAutoPlay`，人类阵营由测试策略经 `dispatchAction` 操作；断言 `aiAutoPlay` 每次返回无 error 且不替人类阵营行动（非终局时必停在人类回合），最终到 `game_end`（TP4 有 result），AI 日志全部标注受控阵营，逐步骤检查 AI 从未产生人类阵营的动作，`replayGame(initial, replay)` 终局哈希与实战一致（N2）。
+- jsdom（`m9AiUi.test.tsx`）：接管控件默认 `off`，选项值与文案为 `off/关闭`、`alpha/Alpha`、`beta/Beta`；切换 Alpha 后写日志、状态提示含「AI 接管 Alpha」、自动按钮含「人类回合」；点自动推演停在 Beta 回合（error null、有「AI 自动推演暂停」日志、notice 含「AI 接管 Alpha」「Beta」、状态提示「当前轮到 Beta（由你操作）」）；Beta 回合点推演一步被拒（回放不变、error banner 显示「AI 只接管 Alpha」、error 日志「AI 推演被拒绝」）；切回关闭后错误清空、旧提示恢复「Action 单入口」「接管未开启」。
+- 关闭模式回归：`tests/m9AiTakeover.test.ts` 7 项逐字通过（`aiAutoPlay` 打到终局、与 `runAiGame` 同种子终局哈希一致、确定性、超限报错、导入快照等）；全量 `pnpm typecheck`、`pnpm test`（46 文件 501 项，其中 Stage 34 新增 8 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+
+### 39.5 缺口与未做项（截至 Stage 34）
+
+- 接管仍只用内置无 LLM 决策（行为树 + 效用评分）；**带 LLM 接管当前棋盘会话**尚未实现（需服务端读取已保存配置、脱敏 Observation、权重写入 `ReplayLog.llmWeights` 且保持 Action 单入口，留待后续阶段）。
+- 接管设置只存在 `UiState`，不随快照/回放保存或恢复（重开/重置归 `"off"`，导入快照仅保留调用方当前合法设置）；没有暂停/继续、单步回退到某步继续或「让 AI 接管到某事件」等更细粒度控制。
+- 未拦截玩家手动操作被接管阵营（只约束 AI 推演）；`start_deployment` / `roll_initiative` 系统流程始终允许 AI 推进；自动推演与 §31 一样是同步循环（长局阻塞主线程，有 `AI_AUTO_MAX_STEPS` 上限兜底）。
+- 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5 所列缺口不变；3D 棋盘未做。

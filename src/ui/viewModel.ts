@@ -10,9 +10,11 @@ import {
   inCounteractWindow,
   legalActionsFor,
   operativeApl,
+  pendingTeam,
   type Action,
   type ActionKind,
   type ActionSpec,
+  type AiControl,
   type BoardEdge,
   type CoverGrade,
   type CoverInfo,
@@ -55,6 +57,58 @@ export function teamLabel(team: TeamId | null | undefined): string {
   if (team === "alpha") return "Alpha";
   if (team === "beta") return "Beta";
   return team;
+}
+
+/**
+ * AI 单阵营接管面板的展示视图（Stage 34，§39）：只从引擎状态与当前接管设置派生，
+ * 不在组件里硬编码阵营名或流程归属。
+ */
+export interface AiControlOptionVM {
+  value: AiControl;
+  label: string;
+}
+
+export interface AiTakeoverVM {
+  control: AiControl;
+  controlLabel: string;
+  pendingTeam: TeamId | null;
+  pendingLabel: string;
+  /** 当前是否正轮到被 AI 接管的阵营（系统流程或人类回合为 false）。 */
+  controlledTurn: boolean;
+  statusText: string;
+  options: AiControlOptionVM[];
+}
+
+export function buildAiTakeoverVM(state: GameState, control: AiControl): AiTakeoverVM {
+  const valid = control === "off" || state.teams.includes(control) ? control : "off";
+  const pending = pendingTeam(state);
+  const controlLabel = valid === "off" ? "关闭" : teamLabel(valid);
+  const pendingLabel = teamLabel(pending);
+  let statusText: string;
+  if (state.phase === "game_end") {
+    statusText =
+      valid === "off" ? "接管未开启；对局已结束。" : `AI 接管 ${controlLabel} · 对局已结束。`;
+  } else if (valid === "off") {
+    statusText = "接管未开启：推演一步 / 自动推演按当前行动方执行（双方都可能被 AI 操作）。";
+  } else if (pending === null) {
+    statusText = `AI 接管 ${controlLabel}：当前是系统流程动作（不属于任何阵营），可由任一方推进。`;
+  } else if (pending === valid) {
+    statusText = `AI 接管 ${controlLabel}：当前轮到 ${pendingLabel}，AI 可以推演其回合。`;
+  } else {
+    statusText = `AI 接管 ${controlLabel}：当前轮到 ${pendingLabel}（由你操作），AI 不会替 ${pendingLabel} 行动。`;
+  }
+  return {
+    control: valid,
+    controlLabel,
+    pendingTeam: pending,
+    pendingLabel,
+    controlledTurn: valid !== "off" && pending === valid,
+    statusText,
+    options: [
+      { value: "off", label: "关闭" },
+      ...state.teams.map((team) => ({ value: team, label: teamLabel(team) })),
+    ],
+  };
 }
 
 export function operativeLabel(id: string): string {

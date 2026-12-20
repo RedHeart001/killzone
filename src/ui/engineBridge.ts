@@ -860,18 +860,63 @@ export function replayLength(session: UiGameSession): number {
 }
 
 // ---------------------------------------------------------------------------
-// AI 推演（§31）：只**选**动作，提交仍走 dispatchAction → applyAction → commit 单入口
+// AI 推演（§31 / §39）：只**选**动作，提交仍走 dispatchAction → applyAction → commit 单入口
 // ---------------------------------------------------------------------------
+
+/**
+ * AI 接管设置（Stage 34，§39）：
+ * - `"off"`：不按阵营接管，沿用 §31 口径（AI 推演当前行动方）；
+ * - 某个 TeamId：AI 只接管该阵营的回合，另一方由玩家操作。
+ */
+export type AiControl = "off" | TeamId;
+
+/**
+ * 当前待行动阵营（只读派生；Stage 34 单阵营接管闸门）：
+ * - setup / game_end / Strategy 的 roll 掷骰是系统流程，返回 null（不属于任何阵营）；
+ * - guardWindow 归窗口持有方；pendingMove / 当前激活干员优先取其所属阵营；
+ * - Strategy decide 归 initiativeDecider；gambits / deploy / firefight 归 activeTeam；
+ * - deploy 尚未选部署区时归 initiative 方（开放对战 [LR] p.1）。
+ * 与引擎闸门 `activationGate` 的归属判定同口径：只用于限制 AI 何时可推演，不放宽任何合法性。
+ */
+export function pendingTeam(state: GameState): TeamId | null {
+  if (state.phase === "setup" || state.phase === "game_end") return null;
+  if (state.phase === "deploy") {
+    if (Object.keys(state.dropZones).length === 0) return state.initiative ?? state.activeTeam;
+    return state.activeTeam ?? state.initiative;
+  }
+  if (state.guardWindow !== null) return state.guardWindow;
+  if (state.pendingMove !== null) {
+    const op = findOperative(state, state.pendingMove.actorId);
+    if (op) return op.team;
+  }
+  if (state.activeOperativeId !== null) {
+    const op = findOperative(state, state.activeOperativeId);
+    if (op) return op.team;
+  }
+  if (state.subPhase === "strategy") {
+    if (state.strategyStep === "roll") return null;
+    if (state.strategyStep === "decide") return state.initiativeDecider;
+    return state.activeTeam;
+  }
+  return state.activeTeam;
+}
 
 /**
  * 为当前对局状态挑一个 AI 动作（只读：不提交、不改状态、不掷骰）。
  * 与整局 AI 驱动共用同一套行为树 + 效用评分 + 兜底策略（§16/§17/§27）。
+ * `control` 非 "off" 时以被接管阵营为 Observation 视角（守卫打断窗口等场景下
+ * `activeTeam` 可能仍是对手，视角必须跟被接管阵营走）。
  */
 export function aiNextAction(
   session: UiGameSession,
   turn: AiTurnState = createAiTurnState(session.replay),
+  control: AiControl = "off",
 ): AiChoice {
-  return chooseAiAction(session.state, session.params, turn);
+  const options =
+    control !== "off" && session.state.teams.includes(control)
+      ? { perspective: control }
+      : {};
+  return chooseAiAction(session.state, session.params, turn, options);
 }
 
 /** 建一份 AI 推演运行时（权重来自回放日志的 llmWeights，无 LLM 时为空）。 */

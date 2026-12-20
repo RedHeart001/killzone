@@ -11,6 +11,7 @@ import {
   legalActionsFor,
   measureLine,
   newAiTurn,
+  pendingTeam,
   previewDeploy,
   previewMove,
   replayFrameAt,
@@ -19,6 +20,7 @@ import {
   restoreSessionSnapshot,
   type Action,
   type ActionSpec,
+  type AiControl,
   type AiTurnState,
   type DeployPreview,
   type GameState,
@@ -76,6 +78,8 @@ export interface UiState {
   report: ReportPanelState;
   /** AI 推演运行时（§31）：公开动作历史 + 每 TP 权重；只影响「选哪个动作」，不改状态。 */
   ai: AiTurnState;
+  /** AI 接管设置（Stage 34，§39）："off" 或单个 TeamId；只限制 AI 何时可推演，不改引擎状态。 */
+  aiControl: AiControl;
 }
 
 /**
@@ -158,6 +162,7 @@ function uiStateForSession(session: UiGameSession, seedDraft: string): UiState {
     nextLogId: 2,
     report: initialReportPanel(),
     ai: newAiTurn(session),
+    aiControl: "off",
   };
 }
 
@@ -348,18 +353,50 @@ export function refreshReport(state: UiState): UiState {
 }
 
 /**
- * 跳到回放某个步数（0 = 初始状态，total = 末尾），只读查看该步之后的状态摘要。
- * 缺少 initial、序号越界或重放校验失败时不改对局状态，返回 error + 日志。
+ * 切换 AI 接管阵营（Stage 34，§39）：
+ * - `"off"`：关闭按阵营接管（推演当前行动方，旧语义不变）；
+ * - 某 TeamId：AI 只接管该阵营的回合，另一方由玩家操作。
+ * 只校验本局阵营并记录切换日志，不触碰对局状态/回放。
  */
+export function setAiControl(state: UiState, control: AiControl): UiState {
+  if (control !== "off" && !state.session.state.teams.includes(control)) {
+    return rejectWithLog(state, "切换 AI 接管被拒绝", `未知阵营：${control}`);
+  }
+  if (state.aiControl === control) return state;
+  const detail =
+    control === "off"
+      ? "AI 接管已关闭：推演一步/自动推演按当前行动方执行"
+      : `AI 接管 ${teamLabel(control)}：AI 只推进 ${teamLabel(control)} 的回合，另一方由玩家操作`;
+  const patch = appendLog(state, "info", "切换 AI 接管", detail);
+  return {
+    ...state,
+    ...patch,
+    aiControl: control,
+    error: null,
+    notice: detail,
+  };
+}
+
 /**
  * AI 推演：让 AI 为当前局面挑一个动作并**通过 `dispatchAction` 提交**（Action 单入口不变）。
  * 只选一笔，不改写状态；返回 `aiSource` 说明它是行为树 / 效用评分 / 兜底哪一路。
+ * 开启单阵营接管时，若当前待行动阵营不是被接管阵营则拒绝（系统流程动作除外）。
  */
 export function aiStep(state: UiState): UiState {
   if (state.session.state.phase === "game_end") {
     return rejectWithLog(state, "AI 推演被拒绝", "对局已经结束，没有可推演的下一步");
   }
-  const choice = aiNextAction(state.session, state.ai);
+  if (state.aiControl !== "off") {
+    const side = pendingTeam(state.session.state);
+    if (side !== null && side !== state.aiControl) {
+      return rejectWithLog(
+        state,
+        "AI 推演被拒绝",
+        `当前轮到 ${teamLabel(side)}（由玩家操作）；AI 只接管 ${teamLabel(state.aiControl)}`,
+      );
+    }
+  }
+  const choice = aiNextAction(state.session, state.ai, state.aiControl);
   const dispatched = dispatchAction(state, choice.action);
   if (dispatched.error !== null) {
     return {
@@ -375,11 +412,21 @@ export function aiStep(state: UiState): UiState {
         : choice.source === "fallback_policy"
           ? "确定性兜底策略"
           : "兜底";
-  const patch = appendLog(dispatched, "info", "AI 推演", `来源：${sourceLabel}（评分 ${choice.totalScore.toFixed(2)}）`);
+  const takeoverTag =
+    state.aiControl === "off" ? "" : `接管 ${teamLabel(state.aiControl)} · `;
+  const patch = appendLog(
+    dispatched,
+    "info",
+    "AI 推演",
+    `${takeoverTag}来源：${sourceLabel}（评分 ${choice.totalScore.toFixed(2)}）`,
+  );
   return {
     ...dispatched,
     ...patch,
-    notice: `AI 推演（${sourceLabel}）：${describeAction(choice.action, state.session.state, state.session.params)}`,
+    notice:
+      state.aiControl === "off"
+        ? `AI 推演（${sourceLabel}）：${describeAction(choice.action, state.session.state, state.session.params)}`
+        : `AI 推演（接管 ${teamLabel(state.aiControl)} · ${sourceLabel}）：${describeAction(choice.action, state.session.state, state.session.params)}`,
   };
 }
 
@@ -387,10 +434,15 @@ export function aiStep(state: UiState): UiState {
 export const AI_AUTO_MAX_STEPS = 2000;
 
 /**
- * AI 自动推演到终局（或达到步数上限）：循环 `aiStep`，每一步都经 `dispatchAction` 单入口。
+ * AI 自动推演（Stage 27/34，§31/§39）：
+ * - 接管关闭：循环 `aiStep` 到终局（或步数上限），每一步都经 `dispatchAction` 单入口；
+ * - 接管某一阵营：只推进该阵营的回合（系统流程动作一并推进），停在人类阵营回合或终局并给出明确提示。
  * 返回的 `steps` 是本次实际推演的动作条数；超上限时不静默截断而是明确报错。
  */
 export function aiAutoPlay(state: UiState, maxSteps: number = AI_AUTO_MAX_STEPS): UiState {
+  if (state.aiControl !== "off") {
+    return aiAutoPlayTakeover(state, maxSteps);
+  }
   let current = state;
   let steps = 0;
   while (current.session.state.phase !== "game_end" && steps < maxSteps) {
@@ -428,6 +480,65 @@ export function aiAutoPlay(state: UiState, maxSteps: number = AI_AUTO_MAX_STEPS)
   };
 }
 
+function aiAutoPlayTakeover(state: UiState, maxSteps: number): UiState {
+  const control = state.aiControl;
+  const controlLabel = teamLabel(control);
+  let current = state;
+  let steps = 0;
+  while (current.session.state.phase !== "game_end" && steps < maxSteps) {
+    const side = pendingTeam(current.session.state);
+    if (side !== null && side !== control) break;
+    const next = aiStep(current);
+    if (next.session === current.session) {
+      return {
+        ...next,
+        error: next.error ?? "AI 推演没有推进对局状态",
+      };
+    }
+    current = next;
+    steps += 1;
+  }
+  if (current.session.state.phase === "game_end") {
+    const patch = appendLog(
+      current,
+      "info",
+      "AI 自动推演完成",
+      `共 ${steps} 步（AI 接管 ${controlLabel}） · 终局 ${current.session.state.phase} · TP ${current.session.state.tp}`,
+    );
+    return {
+      ...current,
+      ...patch,
+      error: null,
+      notice: `AI 自动推演完成：${steps} 步到终局（TP ${current.session.state.tp}）`,
+    };
+  }
+  const side = pendingTeam(current.session.state);
+  if (side !== null && side !== control) {
+    const detail =
+      steps === 0
+        ? `当前轮到 ${teamLabel(side)}（由玩家操作）；AI 只接管 ${controlLabel}，未推进`
+        : `已由 ${controlLabel} 推进 ${steps} 步，停在 ${teamLabel(side)} 回合（由玩家操作）`;
+    const patch = appendLog(current, "info", "AI 自动推演暂停", detail);
+    return {
+      ...current,
+      ...patch,
+      error: null,
+      notice: `AI 接管 ${controlLabel}：${detail}`,
+    };
+  }
+  const patch = appendLog(
+    current,
+    "error",
+    "AI 自动推演超步数上限",
+    `已推演 ${steps} 步仍未到 game_end（上限 ${maxSteps}）`,
+  );
+  return { ...current, ...patch, error: `AI 自动推演超过步数上限 ${maxSteps}`, notice: null };
+}
+
+/**
+ * 跳到回放某个步数（0 = 初始状态，total = 末尾），只读查看该步之后的状态摘要。
+ * 缺少 initial、序号越界或重放校验失败时不改对局状态，返回 error + 日志。
+ */
 export function seekReplay(state: UiState, index: number): UiState {
   const total = replayLength(state.session);
   if (!Number.isInteger(index) || index < 0 || index > total) {
@@ -529,10 +640,15 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       "导入会话快照",
       `种子 ${session.seed} · 已重放 ${session.replay.steps.length} 步`,
     );
+    const aiControl =
+      state.aiControl === "off" || session.state.teams.includes(state.aiControl)
+        ? state.aiControl
+        : "off";
     return {
       ...state,
       ...patch,
       session,
+      aiControl,
       selectedOperativeId: null,
       selectedTargetId: null,
       moveMode: null,

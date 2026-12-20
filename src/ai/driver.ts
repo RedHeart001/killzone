@@ -104,6 +104,11 @@ export interface AiGameOptions {
   llmMaxAttempts?: number;
   /** AI 对 AI 时给 LLM 摘要使用的视角；缺省取 TP 开场时的 perspectiveTeam。 */
   llmPerspective?: TeamId;
+  /**
+   * 决策视角覆盖（Stage 34 单阵营接管用）：只影响 Observation 的己方/敌方视角，
+   * 不改变合法动作集与确定性；缺省按 perspectiveTeam(state) 推断。
+   */
+  perspective?: TeamId;
   /** 步数上限，默认 5000；超过即抛错以暴露死循环。 */
   maxSteps?: number;
   onStep?: (record: AiStepRecord, state: GameState) => void;
@@ -264,6 +269,10 @@ function decide(
   const candidates = enumerateCandidates(state, ctx.params);
   const legal = legalActions(candidates, state, ctx);
   if (legal.length === 0) return { ranked: [], source: "fallback" };
+  const perspective =
+    options.perspective !== undefined && state.teams.includes(options.perspective)
+      ? options.perspective
+      : perspectiveTeam(state);
 
   // 非激活阶段（开局、部署、Strategy 流程）：默认走行为树，关闭后退回确定性兜底策略。
   const isFlowPhase =
@@ -272,7 +281,7 @@ function decide(
     (state.phase === "turning_point" && state.subPhase === "strategy");
   if (isFlowPhase) {
     if (options.behaviorTree !== false) {
-      const obs = observe(state, perspectiveTeam(state), legal, ctx.params, {
+      const obs = observe(state, perspective, legal, ctx.params, {
         history: { actions: history },
       });
       const bt = runBehaviorTree(obs);
@@ -308,7 +317,6 @@ function decide(
   }
 
   // Turning Point（Firefight，以及关闭行为树时的 Strategy）：效用评分只读 Observation。
-  const perspective = perspectiveTeam(state);
   const obs = observe(state, perspective, legal, ctx.params, { history: { actions: history } });
   const weights = weightsForTp(options, tpWeights, state.tp);
   const ranked = rankActions(obs, legal, weights);
@@ -493,7 +501,9 @@ async function prepareLlmIntent(
   const perspective =
     options.llmPerspective && state.teams.includes(options.llmPerspective)
       ? options.llmPerspective
-      : perspectiveTeam(state);
+      : options.perspective && state.teams.includes(options.perspective)
+        ? options.perspective
+        : perspectiveTeam(state);
   const legal = legalActions(
     enumerateCandidates(state, ctx.params),
     state,

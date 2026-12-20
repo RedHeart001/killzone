@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Action, MovePreviewKind, Point } from "./engineBridge";
+import type { Action, AiControl, MovePreviewKind, Point } from "./engineBridge";
 import {
   aiAutoPlay,
   aiStep,
@@ -23,6 +23,7 @@ import {
   selectOperative,
   selectTarget,
   setActiveTool,
+  setAiControl,
   setMoveMode,
   setSeedDraft,
   toggleReportPanel,
@@ -55,9 +56,11 @@ export interface GameActions {
   replayStepBy: (delta: number) => void;
   exportSnapshotText: () => void;
   importSnapshotText: (raw: string) => void;
-  /** AI 推演一步（只选动作，提交仍走 dispatchAction 单入口）。 */
+  /** AI 接管单一阵营（"off" 关闭 / Alpha / Beta；只限制 AI 何时行动，不触碰对局状态）。 */
+  setAiControl: (control: AiControl) => void;
+  /** AI 推演一步（只选动作，提交仍走 dispatchAction 单入口；接管开启时只推进受控阵营）。 */
   aiStep: () => void;
-  /** AI 自动推演到终局（或步数上限）。 */
+  /** AI 自动推演到终局（关闭接管）或到人类回合/终局（开启接管），或步数上限。 */
   aiAutoPlay: () => void;
 }
 
@@ -92,6 +95,7 @@ export const useGameStore = create<GameStore>()((set) => ({
   replayStepBy: (delta) => set((s) => replayStepBy(s, delta)),
   exportSnapshotText: () => set((s) => exportSnapshotText(s)),
   importSnapshotText: (raw) => set((s) => importSnapshotText(s, raw)),
+  setAiControl: (control) => set((s) => setAiControl(s, control)),
   aiStep: () => set((s) => aiStep(s)),
   aiAutoPlay: () => set((s) => aiAutoPlay(s)),
 }));
