@@ -64,7 +64,7 @@ describe("Stage 51 Ploy 按钮（jsdom，§56）", () => {
     expect(buttons).toHaveLength(4);
     const fickle = buttons.find((b) => b.textContent?.includes("FICKLE FATES"));
     expect(fickle).toBeDefined();
-    expect(buttons.some((b) => b.textContent?.includes("效果未接入"))).toBe(true);
+    expect(buttons.some((b) => b.textContent?.includes("效果未接入"))).toBe(false);
     expect(fickle!.textContent).toContain(`${KT3_PARAMS.ployCostCp}CP`);
 
     const beforeHash = stateHash(state);

@@ -4,6 +4,7 @@ import { accessPointWalls } from "./access";
 import { stateHash } from "./canonical";
 import { tacticIgnoresAplChanges } from "./chapterTactics";
 import type { RuleParams } from "./params";
+import { markMovedThisTp } from "./ploys";
 import { teleportPadControlRangeLink } from "./teleport";
 import type {
   Action,
@@ -359,6 +360,8 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   state.gambitsUsed = emptyTeamRecord(state.teams, () => []);
   // Firefight ploy 每 TP 限次记录随新 TP 重置；仅在键存在时删除，保持旧状态哈希不变。
   if (state.firefightPloysUsed !== undefined) delete state.firefightPloysUsed;
+  // QUICKSILVER SPEED 的「本 TP 移动过」记录随新 TP 重置（仅键存在时删除）。
+  if (state.movedThisTp !== undefined) delete state.movedThisTp;
   // on guard 持续到「下个 TP 开始」；on guard 打断后的 counteract 禁令按 TP 重置（[TW] p.7；[UL] p.8）
   for (const op of state.operatives) {
     op.onGuard = false;
@@ -927,6 +930,17 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   }
 
   const next = payCost(result, action, state, cost);
+  // QUICKSILVER SPEED（[LG] p.7, p.11）：本 TP 已使用该 ploy 的阵营，
+  // 其干员执行移动动作（Reposition / Dash / Fall Back / Charge）后记入 movedThisTp。
+  if (
+    actorBefore &&
+    (action.kind === "reposition" ||
+      action.kind === "dash" ||
+      action.kind === "fall_back" ||
+      action.kind === "charge")
+  ) {
+    markMovedThisTp(next, actorBefore);
+  }
   if (OBJECTIVE_CONTROL_ACTIONS.includes(action.kind)) {
     refreshObjectiveControl(next, ctx.params);
   }

@@ -1,7 +1,13 @@
 import { baseGap } from "../geometry";
 import { countAssistingOperatives } from "./assist";
-import { applyStun, coverProfile, findOperative, inControlRange, inCover, isVisible } from "./engine";
+import { applyStun, coverProfile, findOperative, inControlRange, inCover, isInjured, isVisible } from "./engine";
 import type { RuleParams } from "./params";
+import {
+  implacableDefenceMods,
+  quicksilverMoved,
+  quicksilverWorsensMeleeHit,
+  teamUsedStrategyPloy,
+} from "./ploys";
 import { preRoll, resolve } from "./rng";
 import type {
   DamageKind,
@@ -61,11 +67,6 @@ function ensureRoll(values: number[], expected: number): number[] {
     if (!Number.isInteger(v) || v < 1 || v > 6) throw new RangeError(`骰点非法：${v}`);
   }
   return values;
-}
-
-/** 本 TP 该阵营是否已使用某个 Strategy ploy（gambitsUsed 在每 TP Ready step 重置）。 */
-function teamUsedStrategyPloy(state: GameState, team: TeamId, ployId: string): boolean {
-  return (state.gambitsUsed[team] ?? []).includes(ployId);
 }
 
 /**
@@ -179,8 +180,9 @@ export function rollAttackDice(
   roller: DiceRoller,
   extraHitWorsen = 0,
   extraHitImprove = 0,
+  state?: GameState,
 ): AttackDiceResult {
-  const hit = effectiveHitStat(op, weapon, params, extraHitWorsen, extraHitImprove);
+  const hit = effectiveHitStat(op, weapon, params, extraHitWorsen, extraHitImprove, state);
   const lethal = effectiveLethalThreshold(weapon, params);
   // Chapter Tactic SHARPSHOOTER 会给 bolt 远程武器额外 Accurate 1（合并口径见 effectiveAccurateRetain）。
   const accurate = Math.min(weapon.atk, effectiveAccurateRetain(op, weapon));
@@ -636,6 +638,22 @@ export interface ShootSequenceResult {
   incapacitated: Incapacitated[];
 }
 
+/**
+ * QUICKSILVER SPEED 第二段（[LG] p.7, p.11）：移动过的友方 LEGIONARY SLAANESH 干员
+ * 被 6" 外敌方干员射击时，敌方武器 Hit 变差 1；不与 Injured 叠加。
+ */
+function quicksilverShootWorsen(
+  state: GameState,
+  attacker: Operative,
+  target: Operative,
+): number {
+  if (!target.keywords.includes("LEGIONARY") || !target.keywords.includes("SLAANESH")) return 0;
+  if (!quicksilverMoved(state, target)) return 0;
+  if (baseGap(attacker, target) <= 6) return 0;
+  if (isInjured(attacker)) return 0;
+  return 1;
+}
+
 export interface ShootSequenceOptions {
   /** Blast 次要目标沿用主目标的掩体结论（[UL] p.6）。 */
   coverOverride?: boolean;
@@ -664,7 +682,10 @@ export function resolveShootSequence(
 
   const cover = opts.coverOverride ?? inCover(state, attacker, target, params);
   const attackWeapon = fickleFatesAttackWeapon(state, attacker, target, weapon);
-  const attack = rollAttackDice(attacker, attackWeapon, params, roller, opts.hitWorsen ?? 0);
+  // QUICKSILVER SPEED 第二段：移动过的友方 LEGIONARY SLAANESH 被 6" 外射击时，敌方武器 Hit 变差 1；
+  // 不与 Injured 叠加（攻击方已 Injured 则不再额外变差）。
+  const hitWorsen = (opts.hitWorsen ?? 0) + quicksilverShootWorsen(state, attacker, target);
+  const attack = rollAttackDice(attacker, attackWeapon, params, roller, hitWorsen, 0, state);
 
   const dev = applyDevastating(state, attackerId, targetId, weapon, attack.criticals, observer);
 
@@ -680,6 +701,7 @@ export function resolveShootSequence(
 
   const stillAlive = findOperative(state, targetId);
   if (stillAlive && stillAlive.woundsCurrent > 0) {
+    const defenceMods = implacableDefenceMods(state, attacker, target, weapon);
     defence = rollDefenceDice(
       stillAlive,
       params,
@@ -688,8 +710,8 @@ export function resolveShootSequence(
         // Chapter Tactic SIEGE SPECIALIST：远程武器视为带 Saturate（[AOD] p.5）。
         saturate: hasRule(weapon, "saturate") || tacticGrantsSaturate(attacker, weapon),
         brutal: hasRule(weapon, "brutal"),
-        piercing: ruleSum(weapon, "piercing"),
-        piercingCrits: ruleSum(weapon, "piercing_crits"),
+        piercing: defenceMods.piercing,
+        piercingCrits: defenceMods.piercingCrits,
         attackerCriticals: attack.criticals,
       },
       roller,
@@ -787,6 +809,7 @@ export function resolveShoot(
   }
 
   const hitWorsen = opts.hitWorsen ?? 0;
+  const hotQuicksilverWorsen = quicksilverShootWorsen(state, attacker, primary);
   const primaryResult = resolveShootSequence(
     state,
     attackerId,
@@ -827,7 +850,14 @@ export function resolveShoot(
     const attackerNow = findOperative(state, attackerId);
     if (attackerNow) {
       const [roll] = ensureRoll(roller(1), 1);
-      const hitStat = effectiveHitStat(attackerNow, weapon, params, hitWorsen);
+      const hitStat = effectiveHitStat(
+        attackerNow,
+        weapon,
+        params,
+        hitWorsen + hotQuicksilverWorsen,
+        0,
+        state,
+      );
       let damage = 0;
       if (roll! < hitStat) {
         damage = roll! * 2;
@@ -929,19 +959,33 @@ export function resolveFight(
     (a, b) => inControlRange(state, a, b, params.controlRangeIn),
   );
 
+  // QUICKSILVER SPEED 第一段：移动过的友方 LEGIONARY 参与近战时，敌方近战武器 Hit 变差 1；
+  // 不与 Injured 叠加（被变差一方已 Injured 则不再额外变差）。
+  const attackerHitWorsen =
+    quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !isInjured(attacker) ? 1 : 0;
+  const defenderHitWorsen =
+    quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !isInjured(defender) ? 1 : 0;
   const attackerAttack = rollAttackDice(
     attacker,
     attackerWeapon,
     params,
     roller,
-    0,
+    attackerHitWorsen,
     attackerAssists,
+    state,
   );
   // Point-blank shot 之后到被打断敌方激活结束前不能 retaliate（[TW] p.7）：
   // 防守方不掷攻击骰、不参与 Strike/Block（规则未给出更多细则，口径见 rules-notes §12）。
   const defenderAttack: AttackDiceResult = opts.defenderCannotRetaliate
     ? {
-        hitStat: effectiveHitStat(defender, defenderWeapon, params, 0, defenderAssists),
+        hitStat: effectiveHitStat(
+          defender,
+          defenderWeapon,
+          params,
+          defenderHitWorsen,
+          defenderAssists,
+          state,
+        ),
         normals: 0,
         criticals: 0,
         fails: 0,
@@ -951,7 +995,15 @@ export function resolveFight(
         punishingNormals: 0,
         severeCrits: 0,
       }
-    : rollAttackDice(defender, defenderWeapon, params, roller, 0, defenderAssists);
+    : rollAttackDice(
+        defender,
+        defenderWeapon,
+        params,
+        roller,
+        defenderHitWorsen,
+        defenderAssists,
+        state,
+      );
   const log: FightStepLog[] = [];
 
   // Devastating 在保有 critical 时立即生效（双方骰子同一步骤保留，均结算）

@@ -295,7 +295,7 @@
 - **Astartes**：每次激活可做**两次 Shoot 或两次 Fight**；若做两次 Shoot，至少一次必须选 bolt pistol / boltgun / tainted bolt pistol；**不论 order 都能 counteract** [LG] p.6
 - **Strategy ploys**（都是 STRATEGIC GAMBIT，1CP，每 TP 每个限一次 [LR] p.1）：
   - **Blood for the Blood God**：非 KHORNE 友方 LEGIONARY 战斗时首次 strike +1 伤害（上限 7）；KHORNE 友方近战武器两值 Dmg +1（上限 7）[LG] p.6
-  - **Implacable**：射击友方 LEGIONARY 时，敌方 Piercing 1 改为 Piercing Crits 1；友方 NURGLE 无视 Injured 的属性变化 [LG] p.6, p.11
+  - **Implacable**：射击友方 LEGIONARY 时，敌方 Piercing 1 改为 Piercing Crits 1；友方 LEGIONARY NURGLE 无视 Injured 的属性变化 [LG] p.6, p.11
   - **Quicksilver Speed**：本 TP 做过移动动作的友方 LEGIONARY 战斗/反击时，敌方近战 Hit +1（变差 1）；本 TP 做过移动动作的友方 SLAANESH 被 6" 外射击时，敌方武器 Hit 变差 1；不与 Injured 叠加 [LG] p.7, p.11
   - **Fickle Fates**：友方射击 ready 敌方时远程武器获得 Balanced（已有则改为 Relentless）；友方 TZEENTCH 被射击时若保留 critical，可把一个 fail 当作 normal success [LG] p.7, p.11
 - **Firefight ploys**（1CP，每 TP 每个限一次）：
@@ -303,7 +303,7 @@
   - **Mutability and Change**：TZEENTCH 友方激活时，本激活 APL +1 但同一动作不能做两次；WARRIOR 本 TP 不能改关键词 [LG] p.7, p.11
   - **Malignant Aura**：NURGLE 友方射击选目标时，本动作内对 3" 内敌方（含次要目标）远程武器获得 Piercing 1 [LG] p.8
   - **Sickening Captivation**：SLAANESH 友方激活中做动作前后，选 4" 内可见敌方，其下次激活结束前 APL −1 [LG] p.8
-- **Stage 51（§56）现状**：Ploy 框架（Strategy / Firefight ploy 动作、每 TP 限次、CP 台账、快照与回放）已接入；Legionaries 8 条 ploy 数据已登记并显式标注接入状态；效果仅接入 **Blood for the Blood God 第二段**（KHORNE 近战两值 Dmg +1，上限 7）与 **Fickle Fates 第一段**（射击 ready 敌方获得 Balanced / 已有则 Relentless），其余 6 条及两 effect 的其余段落未实现（详见 §56.3）。
+- **Stage 52（§57）现状**：Ploy 框架与 8 条数据不变；已接入 **Implacable 两段**（射击友方 LEGIONARY：Piercing 1 → Piercing Crits 1；友方 LEGIONARY NURGLE 无视 Injured 的 Hit/Move 变化）与 **Quicksilver Speed 两段**（本 TP 移动过的友方 LEGIONARY 近战/反击时敌方近战 Hit 变差 1；移动过的友方 LEGIONARY SLAANESH 被 6" 外射击时敌方武器 Hit 变差 1；均不与 Injured 叠加）；连同 Stage 51 的 Blood for the Blood God 第二段 / Fickle Fates 第一段，4 条 Strategy ploy 均已标记接入；剩余 4 条 Firefight ploy 与上述两 effect 的其余段落未实现（详见 §56.3、§57）。
 - **Faction equipment**：
   - **Warded Armour（STRATEGIC GAMBIT）**：选一名友方 LEGIONARY，直到下个 Strategy phase 的 Ready step，其 Save 变为 2+ [LG] p.8
   - **Tainted Rounds**：每 TP 一次，友方 LEGIONARY 做 Shoot 选 bolt pistol / boltgun 时，该动作结束前武器获得 Rending [LG] p.8
@@ -2427,7 +2427,7 @@
 
 - **Fickle Fates 第一段**（`[LG] p.7, p.11`）：友方 LEGIONARY 干员用远程武器射击 ready 敌方干员时，本次攻击骰视为武器额外拥有 Balanced；若武器原本已有 Balanced（如 reaper chaincannon），则改为拥有 Relentless（已同时有 Relentless 则不重复追加）。实现为传给 `rollAttackDice` 的临时武器副本，不修改武器数据、不写状态；未使用该 ploy / 目标非 ready / 非远程 / 非 LEGIONARY 时不改变骰序与 rng 消耗。判定条件：`gambitsUsed[attacker.team]` 含 `"fickle_fates"`、攻击者 `keywords` 含 `"LEGIONARY"`、目标为敌方且 `activationState === "ready"`。
 - **Blood for the Blood God 第二段**（`[LG] p.6, p.11`）：友方 LEGIONARY KHORNE 干员的近战武器两值 Dmg 各 +1，上限 7（如 4/5 → 5/6、6/7 → 7/7）；在近战结算中用于击倒/格挡判定、实际伤害、战报日志与 `DamageObserver`。判定条件：`gambitsUsed[operative.team]` 含 `"blood_for_the_blood_god"`、干员 `keywords` 同时含 `"LEGIONARY"` 与 `"KHORNE"`、武器 `kind === "melee"`；远程武器、非 KHORNE、非 LEGIONARY 不触发。
-- **未实现部分（显式缺口）**：Blood for the Blood God 第一段（非 KHORNE 首次 strike +1 伤害，上限 7）；Fickle Fates 第二段（TZEENTCH 友方防御时保留 critical 可将一枚 fail 当 normal）与「不与 Injured 叠加」；Implacable、Quicksilver Speed、Unending Bloodshed、Mutability and Change、Malignant Aura、Sickening Captivation 的全部效果；以及 Firefight ploy 的具体触发时机/目标校验与 Marks of Chaos 被动（§8.3 / §53.3）。
+- **未实现部分（显式缺口）**：Blood for the Blood God 第一段（非 KHORNE 首次 strike +1 伤害，上限 7）；Fickle Fates 第二段（TZEENTCH 友方防御时保留 critical 可将一枚 fail 当 normal）与「不与 Injured 叠加」；Implacable、Quicksilver Speed（**已于 Stage 52 §57 接入**）、Unending Bloodshed、Mutability and Change、Malignant Aura、Sickening Captivation 的全部效果；以及 Firefight ploy 的具体触发时机/目标校验与 Marks of Chaos 被动（§8.3 / §53.3）。
 
 ### 56.4 界面派生（`src/ui/engineBridge.ts`、`viewModel.ts`、`GameShell.tsx`）
 
@@ -2448,3 +2448,46 @@
 - 引擎侧 `firefight_ploy` 的 `canExecute` 不做 ploy 归属校验、具体触发窗口校验与目标合法性校验；界面候选只列出已登记的 Legionaries ploy，但策略/火拼动作若手工携带任意 `ployId` 仍会按通用费用执行（待后续各 ploy 效果接入时逐步加严，或由动作参数扩展）。
 - 除 Command Re-roll 外的限次口径目前按每 TP 每方每种 ploy 一次实现；Command Re-roll 尚未作为 ploy 登记/接入豁免。
 - Angels of Death 的 ploys 尚未登记；Marks of Chaos 被动、Faction Equipment 仍缺（既有缺口不变）。
+
+## 57. M9 打磨切片：Legionaries 其余 Strategy ploy 效果第一批（Stage 52，已实现）
+
+依据：`[LG] p.6–7` Legionaries STRATEGY PLOYS 原文与 `[LG] p.11` 勘误；本阶段接入 **Implacable** 两段与 **Quicksilver Speed** 两段，不改 ploy 数据文本/费用，不改 Strategy/Firefight 动作框架。新增条件写入的可选状态键 `movedThisTp`，记录本 TP 做过移动动作的干员，供 Quicksilver Speed 使用；旧状态、开放对战与冻结旧回放不含该键，状态哈希不变。
+
+### 57.1 规则原文与口径（`[LG] p.6–7, p.11`）
+
+- **IMPLACABLE**（`[LG] p.6, p.11`；p.11 勘误把 `NURGLE` 关键词移到其他段落、重排段落，并把第一段改为）：
+  - 第一段：「Whenever an operative is shooting a friendly LEGIONARY operative, weapons with the Piercing 1 weapon rule have the Piercing Crits 1 weapon rule instead.」→ 仅把攻击方武器规则中 `x === 1` 的 `piercing` 换成 `piercing_crits`；`Piercing 2+` 与既有 `Piercing Crits x` 保持不变。仅当目标为敌方（`target.team !== attacker.team`）、目标方本 TP 的 `gambitsUsed` 含 `implacable`、目标 `keywords` 含 `LEGIONARY` 时生效；Blast/Torrent 的次要目标按各自目标逐一结算。
+  - 第二段：「You can ignore any changes to the stats of friendly LEGIONARY NURGLE operatives from being injured (including their weapons' stats).」→ 干员 `keywords` 同时含 `LEGIONARY` 与 `NURGLE`、且其阵营本 TP 的 `gambitsUsed` 含 `implacable` 时，Injured 不再带来 Hit 与 Move 惩罚（武器 Hit 走 `effectiveHitStat`，Move 走 `effectiveMoveIn`）。只忽略 Injured 的属性变化，不取消 `isInjured` 状态本身。
+- **QUICKSILVER SPEED**（`[LG] p.7, p.11`；勘误重写前两段）：
+  - 第一段：「Whenever a friendly LEGIONARY operative that performed an action in which it moved during this turning point is fighting or retaliating, worsen the Hit stat of the enemy operative's melee weapons by 1.」→ 本 TP 做过移动动作的友方 LEGIONARY 在近战中作为攻击方（fighting）或防守方（retaliating）时，对方近战武器 Hit 变差 1。
+  - 第二段：「Whenever an operative is shooting a friendly LEGIONARY SLAANESH operative more than 6" from it that performed an action in which it moved during this turning point, worsen the Hit stat of the enemy operative's weapons by 1.」→ 本 TP 做过移动动作的友方 LEGIONARY SLAANESH 被基座边缘距离 **> 6"** 的敌方射击时，敌方武器 Hit 变差 1（恰好 6" 不触发）。
+  - 第三段：「In all cases for this ploy, this isn't cumulative with being injured.」→ 被变差方若已 Injured，只保留 Injured 本身的 +1，不再额外叠加 +1（不会成为 5+ 再叠加）。
+
+### 57.2 实现（`src/engine/ploys.ts` 新、`types.ts`、`weapons.ts`、`actions.ts`、`combat.ts`、`engine.ts`、`snapshot.ts`、`src/data/ploys.ts`）
+
+- 新增纯函数模块 `src/engine/ploys.ts`（引擎仍不 import 数据层，按 ploy id 查状态）：
+  - `teamUsedStrategyPloy`（从 `combat.ts` 移入共用）；
+  - `markMovedThisTp` / `quicksilverMoved`：只在阵营本 TP 已用 `quicksilver_speed` 时记录并读取移动过的干员 id，同 id 不重复追加；
+  - `quicksilverWorsensMeleeHit`：对 `kind === "melee"` 的敌方武器与含 `LEGIONARY` 的已移动友方返回 true；
+  - `implacableIgnoresInjured`：判定 `LEGIONARY` + `NURGLE` + 本队本 TP 已用 `implacable`；
+  - `implacableDefenceMods`：按规则逐条把 `piercing x=1` 改为等值 `piercing_crits`，同时保留其他 `piercing` 与既有 `piercing_crits` 的总值。
+- `GameState.movedThisTp?: Record<TeamId, string[]>`：**条件写入**可选键（仅使用 `quicksilver_speed` 的阵营发生移动动作后才出现，写全队键）；`snapshot.ts` 校验为恰好覆盖本局全部阵营键且值为字符串数组，非法形状抛 `SnapshotError`。`enterTurningPoint` 与 `chooseInitiative` 的 Ready step 仅在键存在时 `delete`；旧状态/旧回放不含该键 ⇒ 状态哈希不变。
+- 移动动作追踪：`commit` 在 `apply` 成功并 `payCost` 之后，对 `reposition` / `dash` / `fall_back` / `charge`（由干员执行的动作）调用 `markMovedThisTp`；反制期间的同名动作同样记录；不改变 `ActionSpec`、成本、RNG 消耗或 AI 候选顺序。
+- Implacable 接入：`effectiveHitStat` 新增可选 `state` 参数（`rollAttackDice` 同步透传），Injured 惩罚在 `implacableIgnoresInjured` 为真时置 0；`effectiveMoveIn` 同样跳过 Injured 的 Move 惩罚；`resolveShootSequence` / `resolveFight`（含 `defenderCannotRetaliate` 分支）/ `resolveShoot` Hot 判定均传入 `state`。`resolveShootSequence` 防御修正改用 `implacableDefenceMods`，其余伤害/骰序逻辑不变。
+- Quicksilver Speed 接入：`resolveFight` 双方分别用 `quicksilverWorsensMeleeHit` 与 `!isInjured(...)` 计算对方近战 Hit 的 `worsen`；`resolveShootSequence` 用 `quicksilverShootWorsen`（关键词 + 已移动 + `baseGap > 6` + 攻击方未 Injured）叠加到 `hitWorsen`，`resolveShoot` 的 Hot 判定使用同一修正；与已有 Fickle Fates / Blood for the Blood God 逻辑并存。
+- 数据与界面：`src/data/ploys.ts` 把 `implacable`（`piercing_1_to_piercing_crits_1_vs_legionary`、`nurgle_ignore_injured`）与 `quicksilver_speed`（`moved_friendly_worsen_enemy_melee_hit`、`moved_slaanesh_far_worsen_enemy_shoot_hit`）标为 `implemented: true`；因此 4 条 Strategy ploy 在界面均不再显示「效果未接入」，4 条 Firefight ploy 仍显式标注未接入。无需改 `ActionSpec`/快照动作白名单。
+
+### 57.3 口径与仍缺（截至 Stage 52）
+
+- 「本 TP 做过移动动作」按引擎移动动作种类 `reposition` / `dash` / `fall_back` / `charge` 记录（`finish_move` 是嵌入移动动作的收尾，不再重复记录）；带 `teleport` 变体的移动动作也按动作种类记录。规则原文未给出传送是否算「moved」的专项 FAQ，此处为工程口径，待官方 FAQ 核对。
+- 为保旧状态哈希，`movedThisTp` 仅在该阵营本 TP 已使用 `quicksilver_speed` 后才写入；正常流程里 Strategy ploy 在 Strategy phase 的 gambit 轮次先于任何激活移动，因此不会漏记。若手工构造状态在 ploy 使用前已有移动，则不追溯记录。
+- 「不与 Injured 叠加」按结算时 `isInjured` 判定：被变差方 Injured 时不再追加 ploy 的 Hit 变差；Implacable 只取消 Injured 的属性变化，不改变 `isInjured` 判定，供其他仍以 Injured 为条件的规则（若有）读取。
+- AI 启发式不建模这两条 Strategy ploy（AI 候选不生成 `strategic_gambit`；人类经界面使用 ploy 后 AI 的期望估值不读取 ploy 状态，与既有 Fickle Fates / Blood for the Blood God 口径一致）。
+- **仍缺**：Blood for the Blood God 第一段（非 KHORNE 首次 strike +1 伤害，上限 7）；Fickle Fates 第二段（TZEENTCH 友方防御时保留 critical 可将一枚 fail 当 normal）；4 条 Firefight ploy（Unending Bloodshed / Mutability and Change / Malignant Aura / Sickening Captivation）及其触发时机/目标校验；Command Re-roll 与 Angels of Death ploys；Marks of Chaos 被动、Faction Equipment、数据卡专属能力（§56.6 / §53.3 不变）。
+
+### 57.4 测试（新增 `tests/m9PloysLegionaries.test.ts` 16 项；更新 `tests/m9Ploys.test.ts` / `tests/m9PloysUi.test.tsx`；全量 66 文件 688 项）
+
+- Implacable 第一段：无 critical 时 Piercing 1 不再减防御骰（3 颗 vs 2 颗、伤害 3 vs 6）；有 critical 时 Piercing Crits 1 生效；Piercing 2 保持不变；非 LEGIONARY 目标或非目标方使用 ploy 不替换。
+- Implacable 第二段：受伤 LEGIONARY NURGLE 在友方使用 ploy 时 Move 6" / Hit 3+ 且射击全中；非 NURGLE、非 LEGIONARY、敌方使用或未使用时仍受 Injured 惩罚（Move 4" / Hit 4+）。
+- Quicksilver Speed：commit Reposition/Dash 写 `movedThisTp`（去重）、未使用 ploy 不写键；移动过的友方近战使敌方近战 Hit 3+ → 4+；防守方移动时反向恶化攻击方近战 Hit；未移动/未用 ploy/非 LEGIONARY/远程均不触发；敌方 Injured 时不叠加（只 4+）；移动过的 LEGIONARY SLAANESH 被 >6" 射击时 Hit 3+ → 4+，关键词/恰好 6"/6" 内/未移动/未用 ploy 不触发，攻击方 Injured 不叠加；`enterTurningPoint` / `chooseInitiative` 仅在键存在时清除；快照往返、旧状态无键哈希不变、非法 `movedThisTp` 形状被拒。
+- 数据/回归：4 条 Strategy ploy 均 `implemented` 且其余 4 条仍显式未接入；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变且不含 `movedThisTp`；`pnpm typecheck`、`pnpm test`（66 文件 688 项）、`pnpm build` 通过。

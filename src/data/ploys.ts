@@ -35,8 +35,8 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
       "You can ignore any changes to the stats of friendly LEGIONARY NURGLE operatives from being injured (including their weapons' stats).",
     ].join("\n"),
     source: "[LG] p.6, p.11",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["piercing_1_to_piercing_crits_1_vs_legionary", "nurgle_ignore_injured"],
   },
   {
     id: "quicksilver_speed",
@@ -51,8 +51,8 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
       "In all cases for this ploy, this isn't cumulative with being injured.",
     ].join("\n"),
     source: "[LG] p.7, p.11",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["moved_friendly_worsen_enemy_melee_hit", "moved_slaanesh_far_worsen_enemy_shoot_hit"],
   },
   {
     id: "fickle_fates",

@@ -627,6 +627,12 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
       stringArrayAt(firefightPloysUsed[team], `state.firefightPloysUsed.${team}`);
     }
   }
+  if (state.movedThisTp !== undefined) {
+    const movedThisTp = teamKeysRecordAt(state.movedThisTp, teams, "state.movedThisTp");
+    for (const team of teams) {
+      stringArrayAt(movedThisTp[team], `state.movedThisTp.${team}`);
+    }
+  }
 
   const dropZones = recordAt(state.dropZones, "state.dropZones");
   for (const [team, zone] of Object.entries(dropZones)) {

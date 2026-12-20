@@ -1,6 +1,7 @@
 import { isInjured } from "./engine";
+import { implacableIgnoresInjured } from "./ploys";
 import type { RuleParams } from "./params";
-import type { MoveActionKind, Operative, Weapon, WeaponRule } from "./types";
+import type { GameState, MoveActionKind, Operative, Weapon, WeaponRule } from "./types";
 
 /**
  * 武器规则的纯函数助手（不依赖 GameState）。
@@ -114,10 +115,11 @@ export function effectiveHitStat(
   params: RuleParams,
   extraWorsen = 0,
   extraImprove = 0,
+  state?: GameState,
 ): number {
-  return (
-    weapon.hit + (isInjured(op) ? params.injured.hitPenalty : 0) + extraWorsen - extraImprove
-  );
+  const injuredPenalty =
+    isInjured(op) && !implacableIgnoresInjured(state, op) ? params.injured.hitPenalty : 0;
+  return weapon.hit + injuredPenalty + extraWorsen - extraImprove;
 }
 
 /** 带 x 数值的范围型规则 BLAST / TORRENT 的最大值；无该规则返回 null。 */

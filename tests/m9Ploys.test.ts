@@ -158,7 +158,7 @@ describe("Stage 51 ploy 数据模型与校验（§56）", () => {
     }
     expect(
       LEGIONARY_PLOYS.filter((p) => p.implemented).map((p) => p.id),
-    ).toEqual(["blood_for_the_blood_god", "fickle_fates"]);
+    ).toEqual(["blood_for_the_blood_god", "implacable", "quicksilver_speed", "fickle_fates"]);
 
     expect(LEGIONARIES_TEAM.ploys).toBe(LEGIONARY_PLOYS);
     expect(validateTeamDefinition(LEGIONARIES_TEAM)).toEqual([]);
@@ -734,11 +734,12 @@ describe("Stage 51 桥接与视图派生（§56）", () => {
     expect(findTeamPloy("legionaries", "unknown")).toBeNull();
     expect(findTeamPloy("unknown", "fickle_fates")).toBeNull();
     expect(ployDisplayName("legionaries", "fickle_fates")).toBe("FICKLE FATES");
-    expect(ployDisplayName("legionaries", "implacable")).toContain("效果未接入");
+    expect(ployDisplayName("legionaries", "implacable")).toBe("IMPLACABLE");
+    expect(ployDisplayName("legionaries", "unending_bloodshed")).toContain("效果未接入");
     expect(ployDisplayName("legionaries", "gambit-demo")).toBe("gambit-demo");
   });
 
-  it("Strategy 动作栏：使用 Ploy 分组、官方名与参数成本，未接入效果有标注", () => {
+  it("Strategy 动作栏：使用 Ploy 分组、官方名与参数成本，4 条 Strategy 均已接入无未接入标注", () => {
     const state = makeDeployedState({
       subPhase: "strategy",
       strategyStep: "gambits",
@@ -768,7 +769,9 @@ describe("Stage 51 桥接与视图派生（§56）", () => {
         return spec?.kind === "strategic_gambit" && spec.ployId === ployId;
       });
     expect(findOption("fickle_fates")?.label).toContain("FICKLE FATES");
-    expect(findOption("implacable")?.label).toContain("效果未接入");
+    expect(findOption("implacable")?.label).toContain("IMPLACABLE");
+    expect(findOption("implacable")?.label).not.toContain("效果未接入");
+    expect(ploySection.options.some((o) => o.label.includes("效果未接入"))).toBe(false);
   });
 
   it("Firefight 动作栏与 describeAction：双方火拼 ploy 按参数成本展示；Strategy 轮次提示不含 Firefight 动作", () => {

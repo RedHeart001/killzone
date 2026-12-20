@@ -48,6 +48,7 @@ import {
   hasInterveningLightOrHeavyTerrainToEdge,
   neutralKillzoneEdges,
 } from "./missionGeometry";
+import { implacableIgnoresInjured } from "./ploys";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
 import {
@@ -100,10 +101,9 @@ export function missionMoveDeltaIn(state: GameState | null | undefined): number 
 
 /** 生效的 Move：Injured 时减 2"（[LR] p.2），并叠加任务每 TP 的 Move 属性修正。 */
 export function effectiveMoveIn(op: Operative, params: RuleParams, state?: GameState): number {
-  const base =
-    op.moveIn +
-    missionMoveDeltaIn(state) -
-    (isInjured(op) ? params.injured.movePenaltyIn : 0);
+  const injured =
+    isInjured(op) && !implacableIgnoresInjured(state, op) ? params.injured.movePenaltyIn : 0;
+  const base = op.moveIn + missionMoveDeltaIn(state) - injured;
   return Math.max(0, base);
 }
 
@@ -1757,6 +1757,8 @@ export function chooseInitiative(
       next.gambitsUsed = emptyTeamRecord(next.teams, () => []);
       // Firefight ploy 每 TP 限次记录在 Ready step 重置；仅在键存在时删除，保持旧状态哈希不变。
       if (next.firefightPloysUsed !== undefined) delete next.firefightPloysUsed;
+      // QUICKSILVER SPEED 的「本 TP 移动过」记录同样按 TP 清零（仅键存在时删除）。
+      if (next.movedThisTp !== undefined) delete next.movedThisTp;
 
       // TP3 任务规则 Ready step 效果（[HG] p.2 Devastating Report；§36）：
       // 先按 operative id 升序逐个掷 D3+1 伤害（D3 = ceil(D6/2)，分别掷骰），移除失能者；

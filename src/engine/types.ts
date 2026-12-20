@@ -505,6 +505,11 @@ export interface GameState {
    * 可选键：只在一方首次使用 firefight ploy 后写入；旧状态不含该键，状态哈希不变。
    */
   firefightPloysUsed?: Record<TeamId, string[]>;
+  /**
+   * 本 TP 各阵营「做过移动动作」的干员 id（仅该阵营本 TP 已用 quicksilver_speed 时条件写入）。
+   * 可选键：旧状态/旧回放不含该键，状态哈希不变；每 TP Ready step 清零。
+   */
+  movedThisTp?: Record<TeamId, string[]>;
   /** 任务给定的双方部署区（英寸坐标多边形）；deploy 只认这里。 */
   dropZones: Record<TeamId, Point[]>;
   operatives: Operative[];
