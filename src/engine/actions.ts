@@ -110,6 +110,15 @@ function dashStumbleFor(state: GameState): MissionDashStumbleModifier | null {
   return state.missionRules.dashStumble.find((rule) => rule.tp === state.tp) ?? null;
 }
 
+/** 当前对局的 INITIATE TRANSMISSION 任务动作规则（仅 mission 且带对应 missionRules 时存在）。 */
+function transmissionRuleFor(state: GameState) {
+  if (state.mode !== "mission") return undefined;
+  return state.missionRules?.missionActions?.find(
+    (rule) =>
+      rule.id === "initiate_transmission" && rule.effect === "objective_transmitting_until_next_tp",
+  );
+}
+
 /** 掷 1D6 并推进 next.rng（规则掷骰统一走 preRoll/resolve，保证 N2 可复现）。 */
 function rollD6(next: GameState): number {
   const { roll, next: rngNext } = preRoll(next.rng, 1);
@@ -1049,6 +1058,60 @@ export function hatchwayFight(
         true,
         ctx2.damageObserver,
       );
+      return next;
+    },
+  };
+}
+
+/**
+ * INITIATE TRANSMISSION，1AP（[HG] p.2 MISSION ACTION；[W-CR] objective 控制口径）：
+ * 目标必须是己方控制的 1 个 objective marker，使其进入 transmitting 直到下个 TP 开始。
+ * - 仅当任务规则含 `missionActions` 的 `initiate_transmission`（effect 匹配）时可用；
+ *   开放对战 / 旧任务包 / 无该动作规则的任务不可用（§37）；
+ * - 禁用 TP（Hivestorm：第 1 TP）与「处于敌方 control range 内」按规则数据判定；
+ * - 目标已 transmitting 或不是己方控制时不可用；
+ * - 反制中作为 1AP 动作同样可用（[UL] p.3）。
+ */
+export function initiateTransmission(
+  actorId: string,
+  objectiveId: string,
+  params: RuleParams,
+  id = `initiateTransmission:${actorId}:${objectiveId}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "initiate_transmission", actorId, objectiveId };
+  return {
+    id,
+    kind: "initiate_transmission",
+    actorId,
+    cost: { ap: 1 },
+    spec,
+    effectiveCost(state) {
+      const rule = transmissionRuleFor(state);
+      return { ap: rule ? rule.ap : 1 };
+    },
+    canExecute(state) {
+      const op = activeOp(state, actorId);
+      if (!op || !op.deployed || op.woundsCurrent <= 0) return false;
+      const rule = transmissionRuleFor(state);
+      if (!rule) return false;
+      if (rule.forbiddenTurningPoints.includes(state.tp)) return false;
+      if (
+        rule.forbiddenInEnemyControlRange &&
+        enemiesInControlRange(state, op, params.controlRangeIn).length > 0
+      ) {
+        return false;
+      }
+      const objective = state.objectives.find((o) => o.id === objectiveId);
+      if (!objective) return false;
+      if (objective.controller !== op.team) return false;
+      if (objective.transmitting === true) return false;
+      return true;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      const objective = next.objectives.find((o) => o.id === objectiveId);
+      if (!objective) return { aborted: true, reason: `找不到 objective ${objectiveId}` };
+      objective.transmitting = true;
       return next;
     },
   };

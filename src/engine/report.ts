@@ -15,8 +15,8 @@ import type {
  *
  * 数据来源全部是对局里已有的流水与快照，不额外发明规则：
  * - objective 控制时长：直接聚合 `ObjectiveState.controlledTps`（每方在该 objective
- *   累计控制的 TP 数）；任务控制判定本身未接入（本地免费 PDF 无任务数据，§12），
- *   所以这里只做统计、不做判定；
+ *   累计控制的 TP 数）；控制判定由引擎在带 `missionRules` 的任务中按 contest APL
+ *   刷新并在 TP 结束累计（§37），战报这里只做统计、不重复判定；
  * - CP 消耗曲线：复用 `auditCpLedger` 的逐 TP 聚合（gained / spent / closing）；
  * - VP 与终局结果：复用 `auditVpLedger` 与 `auditBattleResult`；
  * - 每枚干员的存活回合数：提供回放日志（initial + log）时逐步重放，在每个 TP 结束

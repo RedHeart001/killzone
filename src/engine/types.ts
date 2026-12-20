@@ -57,6 +57,7 @@ export const ACTION_KINDS = [
   "operate_hatch", // Close Quarters 通用动作，1AP（[TW] p.3）
   "hatchway_fight", // Close Quarters 通用动作，1AP，视为 Fight（[TW] p.7）
   "breach", // Close Quarters 任务动作，2AP，可减至 1AP（[TW] p.4）
+  "initiate_transmission", // Hivestorm 任务动作，1AP（[HG] p.2；[W-CR] objective 控制口径）
   "unique",
   "finish_move", // 嵌入 Operate Hatch 的 Dash/Reposition 剩余移动（0AP，不算新动作；[TW] p.3）
   "on_guard_interrupt", // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
@@ -273,6 +274,16 @@ export interface MissionReadyStepEffect {
   shockwaveToken?: boolean;
 }
 
+/** 运行时任务动作（只保留引擎判定/扣费/结算所需字段；出处留在任务数据层）。 */
+export interface MissionActionRuntime {
+  /** 动作 id；与 `ActionKind` 同名时由该动作工厂消费（当前：initiate_transmission）。 */
+  id: string;
+  ap: number;
+  forbiddenTurningPoints: number[];
+  forbiddenInEnemyControlRange: boolean;
+  effect: "objective_transmitting_until_next_tp";
+}
+
 export interface MissionRuntimeRules {
   /** 从第几个 TP 的**结束**开始结算 VP（Hivestorm: 2 = "after the first"）。 */
   vpFromTp: number;
@@ -285,6 +296,8 @@ export interface MissionRuntimeRules {
   randomMassifBallistusEdge?: boolean;
   /** 每 TP Ready step 的额外任务规则（Hivestorm TP3 Devastating Report）。 */
   readyStepEffects?: MissionReadyStepEffect[];
+  /** 任务动作（可选；无该键 = 该任务没有任务动作，旧快照兼容）。 */
+  missionActions?: MissionActionRuntime[];
 }
 
 /** 第 3 版的 CP 收支项（rules-notes §6）。 */
@@ -589,6 +602,7 @@ export type ActionSpec =
       defenderWeaponId?: string;
     }
   | { id: string; kind: "operate_hatch" | "breach"; actorId: string; accessPointId: string }
+  | { id: string; kind: "initiate_transmission"; actorId: string; objectiveId: string }
   | {
       id: string;
       kind: "hatchway_fight";

@@ -1,4 +1,5 @@
 import type {
+  MissionActionRuntime,
   MissionReadyStepEffect,
   MissionRuntimeRules,
   MissionVpConditionKind,
@@ -65,7 +66,7 @@ export interface MissionActionDef {
   forbiddenTurningPoints: readonly number[];
   /** 处于敌方 control range 内时不能执行。 */
   forbiddenInEnemyControlRange: boolean;
-  /** 动作效果（当前登记 Hivestorm 的 transmitting 效果，尚未接引擎动作写入路径）。 */
+  /** 动作效果（当前登记 Hivestorm 的 transmitting 效果，由 initiate_transmission 动作写入）。 */
   effect: "objective_transmitting_until_next_tp";
   source: string;
 }
@@ -119,8 +120,8 @@ export interface MissionSetupRuleDef {
 
 /**
  * 任务包的结构化规则数据（官方文本可核对部分）。
- * 只有 `vpFromTp` / `vpRules` 会翻译进 `GameState.missionRules` 参与当前引擎结算；
- * 其余字段登记官方取值与出处，未接引擎的项在 rules-notes 里显式列缺口（§32）。
+ * 可由引擎消费的字段经 `missionRulesToRuntime` 翻译进 `GameState.missionRules`；
+ * 其余元数据/未接引擎的项留在数据层并在 rules-notes 里显式列缺口（§32/§37）。
  */
 export interface MissionRulesDef {
   /** 从第几个 TP 的结束开始结算 VP（"At the end of each turning point after the first" ⇒ 2）。 */
@@ -499,7 +500,8 @@ export function validateMissionDefinition(mission: MissionDefinition): string[] 
 
 /**
  * 把任务定义的结构化规则翻译成 `GameState.missionRules` 的运行时子集（深拷贝）。
- * 只保留引擎当前结算用到的 `vpFromTp` 与 `vpRules`；其余规则元数据留在数据层。
+ * 只保留引擎当前判定/结算用到的字段（VP、Move、Dash、随机边、Ready step、任务动作）；
+ * 其余规则元数据（name/source/turningPointRules 原文等）留在数据层。
  */
 export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRules {
   const moveStatModifiers = (rules.turningPointRules ?? [])
@@ -528,6 +530,13 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
     }
   }
   const readyStepEffects = [...readyByTp.values()].sort((a, b) => a.tp - b.tp);
+  const missionActions: MissionActionRuntime[] = (rules.missionActions ?? []).map((action) => ({
+    id: action.id,
+    ap: action.ap,
+    forbiddenTurningPoints: [...action.forbiddenTurningPoints],
+    forbiddenInEnemyControlRange: action.forbiddenInEnemyControlRange,
+    effect: action.effect,
+  }));
   return {
     vpFromTp: rules.vpFromTp,
     vpRules: rules.vpRules.map((rule) => ({
@@ -539,6 +548,7 @@ export function missionRulesToRuntime(rules: MissionRulesDef): MissionRuntimeRul
     ...(dashStumble.length > 0 ? { dashStumble } : {}),
     ...(randomMassifBallistusEdge ? { randomMassifBallistusEdge: true } : {}),
     ...(readyStepEffects.length > 0 ? { readyStepEffects } : {}),
+    ...(missionActions.length > 0 ? { missionActions } : {}),
   };
 }
 
@@ -586,7 +596,7 @@ export interface MissionSetupData {
 
 /**
  * 把任务定义翻译成引擎状态字段（深拷贝，避免任务定义被状态修改污染）。
- * 仅做形状搬运：不判定任务控制、不结算 VP（任务计分规则仍缺数据，§12/§14）。
+ * 仅做形状搬运：任务控制判定与 VP 结算由引擎在动作/TP 边界按 missionRules 处理（§37）。
  */
 export function missionToSetupData(mission: MissionDefinition): MissionSetupData {
   const dropZones: Record<TeamId, Point[]> = {};

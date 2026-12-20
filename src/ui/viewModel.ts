@@ -208,6 +208,8 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `操作舱门：${actor} · ${spec.accessPointId}`;
     case "breach":
       return `破门：${actor} · ${spec.accessPointId}`;
+    case "initiate_transmission":
+      return `发起传输：${actor} → ${spec.objectiveId}`;
     case "hatchway_fight":
       return `舱门近战：${actor} → ${targetDisplay(state, spec.targetId)}（${weaponName(
         state,

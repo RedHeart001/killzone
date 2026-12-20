@@ -12,6 +12,7 @@ import {
   finishMove,
   guard,
   hatchwayFight,
+  initiateTransmission,
   onGuardInterrupt,
   operateHatch,
   passGambit,
@@ -62,6 +63,7 @@ const SPEC_KINDS = [
   "fight",
   "operate_hatch",
   "breach",
+  "initiate_transmission",
   "hatchway_fight",
   "on_guard_interrupt",
   "spend_cp",
@@ -270,6 +272,10 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       spec = { ...spec, accessPointId: c.nonEmptyString(raw.accessPointId, "action.accessPointId") };
       break;
     }
+    case "initiate_transmission": {
+      spec = { ...spec, objectiveId: c.nonEmptyString(raw.objectiveId, "action.objectiveId") };
+      break;
+    }
     case "hatchway_fight": {
       const accessPointId = c.nonEmptyString(raw.accessPointId, "action.accessPointId");
       const targetId = c.nonEmptyString(raw.targetId, "action.targetId");
@@ -432,6 +438,8 @@ export function actionFromSpec(
       return operateHatch(spec.actorId, spec.accessPointId, params, spec.id);
     case "breach":
       return breach(spec.actorId, spec.accessPointId, params, spec.id);
+    case "initiate_transmission":
+      return initiateTransmission(spec.actorId, spec.objectiveId, params, spec.id);
     case "hatchway_fight":
       return hatchwayFight(spec.actorId, spec.accessPointId, spec.targetId, params, spec.id, {
         ...(spec.weaponId !== undefined ? { weaponId: spec.weaponId } : {}),

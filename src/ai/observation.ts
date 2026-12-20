@@ -103,6 +103,8 @@ export interface ObjectiveView {
   zone: Point[];
   controller: TeamId | null;
   controlledTps: Record<TeamId, number>;
+  /** 是否处于 transmitting（公开状态；缺省视为 false）。 */
+  transmitting: boolean;
 }
 
 export interface Observation {
@@ -365,6 +367,7 @@ export function observe(
     zone: clonePoints(o.zone),
     controller: o.controller,
     controlledTps: { ...o.controlledTps },
+    transmitting: o.transmitting === true,
   }));
   const dropZones: Record<TeamId, Point[]> = {};
   for (const [team, zone] of Object.entries(state.dropZones)) dropZones[team] = clonePoints(zone);

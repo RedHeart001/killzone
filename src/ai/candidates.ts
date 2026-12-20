@@ -14,6 +14,7 @@ import {
   finishMove,
   guard,
   hatchwayFight,
+  initiateTransmission,
   onGuardInterrupt,
   operateHatch,
   passGambit,
@@ -278,6 +279,29 @@ function addOperativeActions(
     }
     if (ap.kind === "breach" && ap.status === "closed") {
       out.push(breach(op.id, ap.id, params, id(`breach:${op.id}:${ap.id}`)));
+    }
+  }
+
+  const transmissionRule =
+    state.mode === "mission"
+      ? state.missionRules?.missionActions?.find(
+          (rule) =>
+            rule.id === "initiate_transmission" &&
+            rule.effect === "objective_transmitting_until_next_tp",
+        )
+      : undefined;
+  if (transmissionRule) {
+    for (const objective of state.objectives) {
+      if (objective.controller === op.team && objective.transmitting !== true) {
+        out.push(
+          initiateTransmission(
+            op.id,
+            objective.id,
+            params,
+            id(`initiateTransmission:${op.id}:${objective.id}`),
+          ),
+        );
+      }
     }
   }
 }

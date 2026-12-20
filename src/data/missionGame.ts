@@ -18,10 +18,11 @@ import type { TeamRegistry } from "./team";
  * - 状态仍是同一个 `GameState` 形状（**不新增字段** ⇒ 旧回放与状态哈希不变）；
  * - `mode: "mission"`：部署区由任务数据给定（`dropZones` 预置 ⇒ `choose_drop_zone` 不再可用）；
  * - `objectives` / `terrain` 来自任务定义；
- * - 若任务定义带 `rules`，只把运行时子集（`vpFromTp` / `vpRules`）写进
- *   `state.missionRules` 供 `settleTurningPointVp` 按数据结算；不写入该键的旧任务/开放对战
- *   状态哈希不变（§32）。
- * - 终局仍按 `vp_comparison`（§14）；objective 控制判定与 transmitting 动作写入路径仍未接（§32）。
+ * - 若任务定义带 `rules`，只把运行时子集写进 `state.missionRules` 供引擎按数据结算
+ *   （VP、Move/Dash/Ready step、任务动作、objective 控制）；不写入该键的旧任务/开放对战
+ *   状态哈希不变（§32/§37）。
+ * - 终局仍按 `vp_comparison`（§14）；objective 控制由 `refreshObjectiveControl` 写入，
+ *   transmitting 由 `initiate_transmission` 动作写入（§37）。
  *
  * 纪律：官方任务包坐标 / 任务图缺失时只接受调用方提供完整 `MissionDefinition`（校验 + 搬运），
  * 不内置任何任务坐标数据。

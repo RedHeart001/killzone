@@ -1337,8 +1337,8 @@
 
 ### 32.3 数据模型与引擎接线
 
-- **`MissionRulesDef`（`src/data/mission.ts`）**：`source` 强制非空；`vpFromTp` / `vpRules`（condition = `controls_any_transmitting` | `controls_more_transmitting_than_enemy`，vp 为正整数，每条带 `source`）；另登记 `missionActions`（ap、禁用 TP、敌方 control range 禁用、effect、source）、`turningPointRules`（move/support/ready-step damage/shockwave/dash stumble 的结构化字段与 source）、`setupRules`、`battleEndsAfterTp`、`note`。`validateMissionDefinition` 对全部字段做形状/取值/重复 id/source 校验；`missionRulesToRuntime` 只取运行时子集 `{ vpFromTp, vpRules }`。
-- **`MissionDefinition.rules?`** 与 **`createMissionGame`**：只有 `mode === "mission"` 且任务定义带 `rules` 时，才写入可选键 `GameState.missionRules`（开放对战与不带 rules 的旧任务包不写该键 ⇒ 旧回放/旧状态哈希不变）。Stage 29（§33）起运行时子集还包含 `moveStatModifiers`（从 `turningPointRules` 的 `move_stat_modifier` 翻译）。
+- **`MissionRulesDef`（`src/data/mission.ts`）**：`source` 强制非空；`vpFromTp` / `vpRules`（condition = `controls_any_transmitting` | `controls_more_transmitting_than_enemy`，vp 为正整数，每条带 `source`）；另登记 `missionActions`（ap、禁用 TP、敌方 control range 禁用、effect、source）、`turningPointRules`（move/support/ready-step damage/shockwave/dash stumble 的结构化字段与 source）、`setupRules`、`battleEndsAfterTp`、`note`。`validateMissionDefinition` 对全部字段做形状/取值/重复 id/source 校验；`missionRulesToRuntime` 只取运行时子集（Stage 28 为 `{ vpFromTp, vpRules }`；后续按 §33/§34/§35/§36/§37 逐步加入 `moveStatModifiers`、`dashStumble`、`randomMassifBallistusEdge`、`readyStepEffects`、`missionActions` 可选键，均为非空才写）。
+- **`MissionDefinition.rules?`** 与 **`createMissionGame`**：只有 `mode === "mission"` 且任务定义带 `rules` 时，才写入可选键 `GameState.missionRules`（开放对战与不带 rules 的旧任务包不写该键 ⇒ 旧回放/旧状态哈希不变）。Stage 29（§33）起运行时子集还包含 `moveStatModifiers`（从 `turningPointRules` 的 `move_stat_modifier` 翻译）；Stage 30（§34）起含 `dashStumble`，Stage 31a（§35）起含 `randomMassifBallistusEdge`，Stage 31b（§36）起含 `readyStepEffects`，Stage 32（§37）起含 `missionActions`。
 - **`ObjectiveState.transmitting?`**：可选布尔字段（缺省视为 false；旧状态/旧快照不写该键）。
 - **`settleTurningPointVp`（`src/engine/engine.ts`）**：开放对战、无 objectives、无 `missionRules`、`tp < vpFromTp` 时直接返回；否则按 `state.teams` 顺序、`vpRules` 顺序判断，满足则 `addVp(..., "mission_objective")` 入账（VP 只增不减，进 `vpLedger`）。Hivestorm 数据 ⇒ TP2/TP3/TP4 结束时：控制任意 transmitting = +1VP；控制数严格多于敌方 = 再 +1VP（1 vs 0 得 2VP；1 vs 1 各 1VP；2 vs 1 时 2 与 1）。
 - **`enterTurningPoint`**：进入下个 TP 时把 `objective.transmitting` 置 false（「until the start of the next turning point」）。
@@ -1355,13 +1355,13 @@
 - 快照拒绝：重算 stateHash 后的畸形 `vp`/`condition`/`transmitting` 与 `open_play` 携带 `missionRules` 均被拒绝。
 - 全量：`pnpm typecheck`、`pnpm test`（40 文件 459 项，其中 Stage 28 新增 6 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
 
-### 32.5 缺口与未做项（截至 Stage 28）
+### 32.5 缺口与未做项（截至 Stage 32）
 
 - **不是可玩的完整 Hivestorm 任务**：官方 2 页 PDF 不含任务地图 / objective marker 数量与坐标 / 部署区多边形，且引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book；因此无法生成完整 `MissionDefinition`，生产 `MISSION_REGISTRY` 仍为空，界面也还没有任务包选择/开局入口。
-- **`ObjectiveState.controller` / `transmitting` 无引擎写入路径**：`INITIATE TRANSMISSION` 尚不是可提交 Action，objective 控制判定（谁 control 一个 objective marker）与 `controlledTps` 累计也仍未实现（控制判定需核心规则书，不臆造）；目前 VP 结算只消费状态中已有的这两个字段（测试用受控场景/手动写入验证）。
-- **每 TP 规则部分未接引擎**：TP1 Move+1"、TP4 Move−2" 已在 Stage 29（§33）接入有效 Move，TP4 Dash 掷骰失误已在 Stage 30（§34）接入，Facing the Firing 随机边已在 Stage 31a（§35）接入，TP3 Ready step D3+1 伤害与 Shockwave token 已在 Stage 31b（§36）接入；TP1 的 SUPPORT+3" 仍作为官方结构化数据登记（引擎无 SUPPORT 规则族）。
+- **`ObjectiveState.controller` / `transmitting` 写入路径已在 Stage 32（§37）接入**：`refreshObjectiveControl` 按 [W-CR] APL contesting 口径刷新 controller（仅 mission + `missionRules`），`initiate_transmission` 动作在合法时写入 `transmitting`，`endTurningPoint` 累计 `controlledTps`；口径与几何近似见 §37。
+- **每 TP 规则**：TP1 Move+1"、TP4 Move−2" 已在 Stage 29（§33）接入有效 Move，TP4 Dash 掷骰失误已在 Stage 30（§34）接入，Facing the Firing 随机边已在 Stage 31a（§35）接入，TP3 Ready step D3+1 伤害与 Shockwave token 已在 Stage 31b（§36）接入；TP1 的 SUPPORT+3" 仍作为官方结构化数据登记（引擎无 SUPPORT 规则族）。
 - **其它 15 份 Mission Packs 未转数据**；Approved Ops 2026（地图/地形布局）与 Mission Packs Update Log 只抽查了存在性/勘误，未作为引擎取值来源。
-- 终局仍按 `vp_comparison` 工程口径（`result.basis` 不变）；[HG] p.2 只给 VP 条件与 4 TP 终局，未给平局/全灭细则。
+- 终局仍按 `vp_comparison` 工程口径（`result.basis` 不变）；[W-CR] 的「VP 最多者胜、全平 draw」与既有 `vp_comparison` 一致，但 [HG] p.2 未给全灭/特殊终局细则。
 
 ## 33. M9 打磨切片：任务每 TP 规则的 Move 属性修正接入（Stage 29，已实现）
 
@@ -1495,4 +1495,71 @@
 
 - Ready step 效果只在 `chooseInitiative` 的 Ready step 时结算一次；没有 `chooseInitiative` 之后再次触发的路径；TP3 若 Ready step 直接导致某方全部失能，现有引擎不做特殊胜负结算（仍按 4 TP/`vp_comparison` 口径，后续可与官方终局条件一起处理）。
 - Shockwave token 状态只在 `operatives[i].statuses` 存储，UI 尚未有专门 token 图标/文字提示；`massifBallistusEdge` 同样未在界面显示。
-- TP1 的 SUPPORT 距离 +3"（引擎无 SUPPORT 规则族）、INITIATE TRANSMISSION 动作与 objective 控制判定（[W-CR] APL 口径已查到，见 §35.3）、真实任务地图/坐标、生产 `MISSION_REGISTRY` 仍未做（§32.5 其余缺口不变）。
+- TP1 的 SUPPORT 距离 +3"（引擎无 SUPPORT 规则族）、真实任务地图/坐标、生产 `MISSION_REGISTRY` 仍未做；INITIATE TRANSMISSION 动作与 objective 控制判定已在 Stage 32（§37）接入（[W-CR] APL 口径见 §35.3/§37.1；§32.5 其余缺口不变）。
+
+## 37. M9 打磨切片：objective 控制（APL contesting）与 `INITIATE TRANSMISSION` 任务动作（Stage 32，已实现）
+
+依据：[HG] p.2 已登记的 MISSION ACTION · INITIATE TRANSMISSION 与 VICTORY POINTS（§32.2）；objective 控制口径在核心规则书（本地免费 PDF 不含），采用 Wahapedia 二手转录（`[W-CR]`，见 §35.3，**待官方核心书 PDF 页码核对**，不冒充官方 PDF）。本阶段落地可执行的 objective 控制判定、`controlledTps` 累计、`initiate_transmission` 动作与 AI/界面接线；Hivestorm 地图/坐标、`Transmission crit op`、`game sequence` 与生产 `MISSION_REGISTRY` 缺口不变。
+
+### 37.1 规则口径（`[W-CR]`，二手转录待官方核对）
+
+- objective marker 直径 40mm；
+- 位于 marker control range（可见且在 control range 内）的 operative **contest** 该 marker；未部署/失能者不计；
+- 某方 control 该 marker ⇔ 己方 contesting operatives 的**总 APL 严格大于**敌方 contesting 总 APL；相等（含 0 vs 0）⇒ 无人控制（`controller = null`）；
+- **control cannot change during an action**：动作 `apply` 期间不重算，动作提交完成（以及 TP 结束时）才刷新；
+- 终局 VP 最多者胜、全部相同为 draw（引擎既有 `vp_comparison` 已符合；`result.basis` 不变）；D3 = `ceil(D6/2)`（§36 已用于 Ready step 伤害）。
+- 总 APL 按 `effectiveApl(op)` 计算（含 Stun −1 与临时 APL 惩罚如 Breach；下限 0），因此 `end_activation` 移除 Stun/APL 惩罚、`choose_initiative` 的 TP3 Ready step 造成失能或移除等都会改变 contest 结果。
+
+### 37.2 数据与运行时规则
+
+- **`MissionActionDef.name` / `source`**：留在数据层用于出处核对；运行时子集 **`MissionActionRuntime`** 只有 `{ id, ap, forbiddenTurningPoints, forbiddenInEnemyControlRange, effect }`（无 `name`/`source`），不把官方文本/元数据写进 `GameState`。
+- **`MissionRuntimeRules.missionActions?`**：`missionRulesToRuntime` 从 `rules.missionActions` 翻译，且**仅在非空时写入该键**（开放对战、旧任务包、无 missionActions 的任务状态哈希不变）。Hivestorm 运行时为：
+  `[{ id: "initiate_transmission", ap: 1, forbiddenTurningPoints: [1], forbiddenInEnemyControlRange: true, effect: "objective_transmitting_until_next_tp" }]`。
+- **数据校验（`src/data/mission.ts`）**：校验 `missionActions` 为数组；每项 id 非空且唯一、name 非空、ap 非负整数、forbiddenTurningPoints 为正整数数组、forbiddenInEnemyControlRange 为布尔、effect ∈ `objective_transmitting_until_next_tp`、source 非空。
+- **`ActionKind` / `ActionSpec`（`src/engine/types.ts`、`src/engine/actionSpec.ts`）**：新增 `"initiate_transmission"`；spec 变体 `{ id, kind, actorId, objectiveId }`；`actionSpec.ts` 校验 objectiveId 非空并可从 spec 重建动作（回放 N2 必需）；`initiateTransmission(actorId, objectiveId, params, id?)` 工厂的 `effectiveCost` 取运行时规则的 `ap`（非硬编码 1）。
+- **快照（`src/engine/snapshot.ts`）**：`validateMissionRuntimeRules` 校验可选 `missionActions`（id 非空唯一、ap ≥ 0 整数、forbiddenTurningPoints 每项 ≥ 1 整数、布尔、effect 枚举）；`ObjectiveState.transmitting` 已有布尔校验；往返保留，畸形（重算 stateHash 后）被拒。
+
+### 37.3 引擎实现
+
+- **几何近似（明确的工程口径，非官方三维精确几何）**：
+  - `OBJECTIVE_MARKER_DIAMETER_IN = 40 / 25.4`、`OBJECTIVE_MARKER_RADIUS_IN`（常量不写入 `RuleParams`/`GameState`，旧状态哈希不变）；仅用作 marker 基座模拟。
+  - `objectiveCenter(objective)` 取 `zone` 顶点平均，近似 marker 位置。
+  - `operativeContestsObjective(state, op, objective, _params)`：op 已部署且存活；op 基座与 `objective.zone` 相交（圆心在多边形内，或圆心到任一边距离 ≤ `baseRadius`）且 marker 中心到 op 的 `visibilityRatio > 0`（Blocking 墙遮挡则不计）。**注意**：这是以 `objective.zone` 充当 contest 区域的近似，未调用 `params.controlRangeIn` 做「marker 基座 control range 内」距离判定（官方 contest 条件待核心书页码核对后再校准）。
+  - `refreshObjectiveControl(state, params)`：**仅当 `mode === "mission"` 且存在 `missionRules` 且 `objectives` 非空**时生效（否则返回 false 且完全不动状态 ⇒ 旧任务/开放对战/冻结旧回放哈希不变）；对每个 objective 按 `state.teams` 汇总 contesting 者的 `effectiveApl`，严格最大且唯一者成为 `controller`，平手或全 0 为 `null`；返回是否发生变化。
+- **刷新时机（control cannot change during an action）**：
+  - `commit` 在 `payCost` 之后且 `advanceTurn` 之前，对 `OBJECTIVE_CONTROL_ACTIONS` 中的动作调用 `refreshObjectiveControl`（`deploy`、`choose_initiative`、`reposition`、`dash`、`fall_back`、`charge`、`finish_move`、`shoot`、`fight`、`hatchway_fight`、`on_guard_interrupt`、`breach`、`operate_hatch`、`end_activation`、`unique`）；动作 `apply` 内部不刷新，因此单步动作中途（如 shoot 已移除目标后）controller 仍为动作前值。
+  - `endTurningPoint`：在 mission + `missionRules` 下先 `refreshObjectiveControl`，再把每个非空 controller 的本 TP 计入 `objective.controlledTps[team] += 1`，随后才 `settleTurningPointVp`（确保 transmitting VP 使用刷新后的 controller），再进入下个 TP。旧任务（无 missionRules）不刷新、不累计。
+  - `enterTurningPoint` 进入下个 TP 时把所有 `objective.transmitting` 置 false（既有 Stage 28 行为；「until the start of the next turning point」）。
+- **`initiate_transmission`（`src/engine/actions.ts`）**：
+  - `transmissionRuleFor(state)`：仅 `mode === "mission"` 且 `missionRules.missionActions` 中存在 `id === "initiate_transmission"` 且 `effect === "objective_transmitting_until_next_tp"` 的规则时生效。
+  - `canExecute`：当前 active operative 且已部署存活；规则存在；`state.tp` 不在 `forbiddenTurningPoints`；`forbiddenInEnemyControlRange` 为 true 时 `enemiesInControlRange(...).length === 0`；目标 objective 存在、`controller === op.team`、尚未 `transmitting`。
+  - `apply`：克隆状态并设 `objective.transmitting = true`（不在此刻结算 VP；VP 在 TP 结束的 `settleTurningPointVp` 按 transmitting + controller 结算）。
+  - 已加入 `OPERATIVE_ACTIONS`（受每次激活限一次、APL 闸门、Shockwave token 激活闸门约束；反制窗口中作为免费 1AP 动作执行后自动结束反制）；无规则时 `canExecute` 拒绝（开放对战/旧任务不可执行）。
+  - 引擎不额外检查「目标 objective 在 actor 附近」——按卡面文案「One objective marker the active operative controls」仅要求阵营控制；是否要求操作者本人在 marker 范围内待官方核心书/任务 FAQ 核对，当前按卡面口径保留。
+- **AI 与界面接线**：
+  - `enumerateCandidates`（`src/ai/candidates.ts`）：在运行时规则存在时对每名干员枚举其阵营控制且未 transmitting 的 objective（`initiateTransmission` 候选；合法性仍由 `legalActions` / `commit` 决定）。
+  - `Observation.objectives[].transmitting: boolean` 必填公开字段（`observe` 映射 `o.transmitting === true`）；`TacticalSummary` 未改，保持既有脱敏摘要断言。
+  - `scoreAction`（`src/ai/utility.ts`）：`initiate_transmission` 给 `objective += 1` 与 `addAplEfficiency`；`KIND_PRIORITY.initiate_transmission = 72`；不匹配/已 transmitting 的 objective 不加 objective 分。
+  - `describeAction`（`src/ui/viewModel.ts`）：`发起传输：<actor> → <objectiveId>`。
+
+### 37.4 测试与验收对照（`tests/m9ObjectiveControl.test.ts` 10 项 + `tests/m9HivestormMission.test.ts` 10 项；全量 43 文件 482 项）
+
+- contest 几何：40mm 常量；zone 内/基座压边（0.8″ 内 vs 1.1″ 外）；未部署/失能不 contest；Blocking 墙遮挡 marker 中心可见性。
+- 控制判定：平手 → null；2 枚 vs 1 枚 → 控制；按 effective APL 求和而非人数；双方 Stun 后平手 → null；未部署/失能者不计；无 contesting 者 → null。
+- 刷新门控与 TP 边界：mission+rules 下 TP 结束刷新并累计 `controlledTps`（alpha → beta 换手累计各 1）；进入下个 TP 清除 transmitting；无 missionRules 旧任务与 `open_play` 调用 refresh 返回 false 且哈希不变、旧任务 TP 结束不刷新/不累计。
+- 动作期间不变：shoot apply 后（b1 已被移除）controller 仍是动作前的 beta，commit 后刷新为 alpha；`end_activation` 移除 Stun 后刷新（beta → null）；`choose_initiative` 后刷新（beta → alpha）。
+- `initiate_transmission` 合法性：TP1 拒绝（规则移除 TP1 限制后允许）；敌方进入 control range 拒绝（关闭规则开关后允许）；controller 为 null/beta、已 transmitting、objective 不存在、无 missionRules、`open_play`、无 missionActions、带 Shockwave token 被闸门拦截均拒绝；规则数据驱动。
+- 执行：写入 transmitting、记录 `ReplayStep.action` 与 `cost.ap`、actor `aplSpent`/`actionsUsed`；同一激活第二次被限一次闸门拒绝；规则 `ap=2` 时 `actionCost`/界面成本文本/扣费均为 2；ActionSpec 空 objectiveId 被拒且合法 spec 可重建提交。
+- 反制窗口：`counteract` 后执行 `initiate_transmission` 成功、成本记 1AP 但不扣 AP/不记 `actionsUsed`、自动结束反制并将回合交给 beta。
+- Hivestorm 集成：规则数据/运行时子集含 `missionActions` 且不含 `source`/`name`；真实 TP2 流程（a3 Reposition + Dash 进入 ZONE_A → initiate_transmission → endTurningPoint）得 `vp {alpha:2,beta:0}`、`controller=alpha`、`controlledTps={alpha:1}`、进入 TP3 清除 transmitting，`auditState` 通过，TP2 回放哈希一致，TP2 开始/结束快照往返保真。
+- 真实流程回放/快照（新文件）：从开局经真实部署与 TP1 到 TP2，`setOrder` + `initiate_transmission`；`replayGame(initial, tp2Replay)` 终局哈希一致且两次逐点哈希一致；`exportSnapshot`/`importSnapshot` 往返保留 transmitting 与 `missionActions` 运行时键集合（无 name/source）；重算 stateHash 后畸形 `missionActions`（重复 id、空 id、负 ap、forbiddenTurningPoints 含 0、非布尔、非法 effect）均被拒绝（`m9HivestormMission.test.ts` 同步补充同类断言）。
+- AI/界面：候选只枚举己方控制且未 transmitting 的 objective（敌方/已 transmitting 不枚举；无 rules/无 missionActions 不枚举）；Observation 暴露公开 transmitting 且 `assertObservationSafe` 通过；scoreAction 有正向 objective 分/已 transmitting 为 0；`describeAction` 中文标签与 `buildActionBar` 的 common 分组/1AP 成本文本正确。
+- 全量：`pnpm typecheck`、`pnpm test`（43 文件 482 项，其中 Stage 32 新增 10 项 + 扩充既有测试）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979…f86f32`。
+
+### 37.5 缺口与未做项（截至 Stage 32）
+
+- Hivestorm 地图 / objective marker 数量与坐标 / 部署区多边形仍缺（官方 2 页 PDF 不含），`Transmission crit op` 与 `game sequence` 在付费 Team Core Book；生产 `MISSION_REGISTRY` 仍为空，界面尚无任务包选择/开局入口。
+- contest 几何为工程近似（用 `objective.zone` 区域 + marker 中心可见近似「control range of marker」），待官方核心规则书 PDF 页码核对后校准；多 objective `zone` 重叠的归属、marker 40mm 基座与地形的精确交互未建模。
+- `INITIATE TRANSMISSION` 只实现 Hivestorm 登记的 `objective_transmitting_until_next_tp` 效果；`Transmission crit op` 的其它计分/连携与 `game sequence` 未接入；「actor 本人是否需在 objective 附近」按卡面口径未额外限制，待官方 FAQ/核心书核对。
+- 界面尚未展示 objective controller/controlledTps/transmitting/`massifBallistusEdge` 与任务规则面板；战报已有 controlledTps 聚合但未在 UI 解释任务 VP 规则。
+- TP1 SUPPORT 距离 +3″（引擎无 SUPPORT 规则族）、其它 15 份 Mission Packs、Approved Ops 2026 地图坐标人工转译仍未做；终局仍按 `vp_comparison`（未单列全灭/特殊终局）。

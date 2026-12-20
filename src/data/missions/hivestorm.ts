@@ -13,9 +13,9 @@ import type { MissionRulesDef } from "../mission";
  * - 该免费 2 页 PDF **不含**任务地图 / objective marker 数量与坐标 / 部署区多边形 /
  *   Transmission crit op / game sequence（后两者在付费 Team Core Book）——因此这里只登记
  *   规则数据，不编造坐标，也不放进生产 `MISSION_REGISTRY`；
- * - 目前只有 `vpFromTp` 与 `vpRules` 进入 `GameState.missionRules` 参与引擎结算；
- *   mission action、每 TP 规则与 setup rule 先作为结构化官方数据登记，未接引擎的部分
- *   在 rules-notes §32 显式列缺口。
+ * - 可结算部分经 `missionRulesToRuntime` 进入 `GameState.missionRules`：VP、每 TP 规则、
+ *   setup rule 与 mission action（§33–§37）；未接引擎的项（SUPPORT 距离 +3"）仍在
+ *   rules-notes 显式列缺口。
  */
 
 export const HIVESTORM_GREAT_GUN_FIRES_ID = "hivestorm_the_great_gun_fires" as const;

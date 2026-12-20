@@ -1,4 +1,4 @@
-import { baseGap, visibilityRatio } from "../geometry";
+import { baseGap, distancePointToSegment, pointInPolygon, visibilityRatio } from "../geometry";
 import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
 import { stateHash } from "./canonical";
@@ -12,6 +12,7 @@ import type {
   Context,
   CpReason,
   GameState,
+  ObjectiveState,
   Operative,
   ReplayStep,
   TeamId,
@@ -177,6 +178,97 @@ export function enemiesInControlRange(state: GameState, op: Operative, controlRa
   return state.operatives.filter((o) => o.team !== op.team && inControlRange(state, op, o, controlRangeIn));
 }
 
+// ---------------------------------------------------------------------------
+// Objective marker 控制（Stage 32；[W-CR] 二手转录口径，待官方核心书页码核对）
+// ---------------------------------------------------------------------------
+
+/**
+ * Objective marker 直径：官方核心规则 Markers「Objective markers are 40mm in diameter」
+ * （Wahapedia 转录核对，[W-CR]，待官方 PDF 页码核对）。仅用于视线判定时模拟 marker 基座，
+ * 不写进 RuleParams/GameState（避免改变旧状态哈希）。
+ */
+export const OBJECTIVE_MARKER_DIAMETER_IN = 40 / 25.4;
+export const OBJECTIVE_MARKER_RADIUS_IN = OBJECTIVE_MARKER_DIAMETER_IN / 2;
+
+/** objective 区多边形中心（顶点平均；用作 marker 位置与视线的近似）。 */
+export function objectiveCenter(objective: Pick<ObjectiveState, "zone">): { x: number; y: number } {
+  const n = Math.max(1, objective.zone.length);
+  const sum = objective.zone.reduce(
+    (acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }),
+    { x: 0, y: 0 },
+  );
+  return { x: sum.x / n, y: sum.y / n };
+}
+
+function baseOverlapsObjectiveZone(op: Operative, zone: readonly { x: number; y: number }[]): boolean {
+  if (zone.length < 3) return false;
+  if (pointInPolygon(op.position, zone as { x: number; y: number }[])) return true;
+  for (let i = 0; i < zone.length; i++) {
+    const a = zone[i]!;
+    const b = zone[(i + 1) % zone.length]!;
+    if (distancePointToSegment(op.position, a, b) <= op.baseRadius + 1e-9) return true;
+  }
+  return false;
+}
+
+/**
+ * operative 是否 contest 该 objective。
+ * [W-CR] 口径：控制范围（visible + 1″）内的 operative contest objective marker；
+ * 工程近似（rules-notes §37）：`ObjectiveState.zone` 视为 marker 的 contest 区域，
+ * 基座与 zone 相交且 marker 中心对 operative 可见即 contest。
+ */
+export function operativeContestsObjective(
+  state: GameState,
+  op: Operative,
+  objective: ObjectiveState,
+  _params: RuleParams,
+): boolean {
+  if (!op.deployed || op.woundsCurrent <= 0) return false;
+  if (!baseOverlapsObjectiveZone(op, objective.zone)) return false;
+  const center = objectiveCenter(objective);
+  const markerBase = { position: center, baseRadius: OBJECTIVE_MARKER_RADIUS_IN };
+  return visibilityRatio(op.position, markerBase, blockingWalls(state)) > 0;
+}
+
+/**
+ * 重新判定所有 objective 的 controller：
+ * 己方 contesting operatives 的总 APL 严格大于敌方时控制；平手时无人控制（[W-CR]）。
+ * 只在动作之间/TP 结束时调用（「control cannot change during an action」）。
+ * 仅在 mission 且带 `missionRules` 的对局生效，保证旧任务/开放对战状态哈希不变（§37）。
+ */
+export function refreshObjectiveControl(state: GameState, params: RuleParams): boolean {
+  if (state.mode !== "mission" || !state.missionRules || state.objectives.length === 0) return false;
+  let changed = false;
+  for (const objective of state.objectives) {
+    const totals = new Map<TeamId, number>();
+    for (const team of state.teams) totals.set(team, 0);
+    for (const op of state.operatives) {
+      if (!state.teams.includes(op.team)) continue;
+      if (!operativeContestsObjective(state, op, objective, params)) continue;
+      totals.set(op.team, (totals.get(op.team) ?? 0) + effectiveApl(op));
+    }
+    let best = 0;
+    let bestTeam: TeamId | null = null;
+    let tied = false;
+    for (const team of state.teams) {
+      const total = totals.get(team) ?? 0;
+      if (total > best) {
+        best = total;
+        bestTeam = team;
+        tied = false;
+      } else if (total === best && total > 0) {
+        tied = true;
+      }
+    }
+    const controller = best > 0 && !tied ? bestTeam : null;
+    if (objective.controller !== controller) {
+      objective.controller = controller;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 /** 两人对局里的另一方。 */
 export function otherTeam(state: GameState, team: TeamId | null): TeamId | null {
   if (team === null) return null;
@@ -275,7 +367,7 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   }
 }
 
-/** 某方控制的 transmitting objective 数（Hivestorm VP 条件用；controller 归属见 §32 缺口）。 */
+/** 某方控制的 transmitting objective 数（Hivestorm VP 条件用；controller 由 refreshObjectiveControl 判定）。 */
 function transmittingControlledBy(state: GameState, team: TeamId): number {
   return state.objectives.filter((o) => o.transmitting === true && o.controller === team).length;
 }
@@ -287,7 +379,7 @@ function transmittingControlledBy(state: GameState, team: TeamId): number {
  *   "At the end of each turning point after the first"），按 `vpRules` 顺序逐条检查；
  *   满足即 `addVp` 入账（VP 只增不减，进 `vpLedger`）。
  * - 目前只结算 transmitting objective 的两条条件（[HG] p.2 VICTORY POINTS，§32）；
- *   objective 控制归属与 transmitting 标记的写入路径仍缺官方口径 / 未接动作。
+ *   controller 由 `refreshObjectiveControl` 写入，transmitting 由 `initiate_transmission` 动作写入（§37）。
  */
 export function settleTurningPointVp(state: GameState): void {
   if (state.mode === "open_play" || state.objectives.length === 0) return;
@@ -348,6 +440,18 @@ export function computeBattleResult(state: GameState): BattleResult {
  * VP 结算走 settleTurningPointVp 钩子；开放对战恒为 0–0。
  */
 export function endTurningPoint(state: GameState, params: RuleParams): void {
+  // Objective 控制：TP 结束时重判 controller，并把本 TP 计入控制方的 controlledTps（§37）。
+  // 仅 mission 且带 missionRules 的对局生效；旧任务/开放对战状态哈希不变。
+  if (state.mode === "mission" && state.missionRules) {
+    refreshObjectiveControl(state, params);
+    for (const objective of state.objectives) {
+      if (objective.controller === null) continue;
+      objective.controlledTps = {
+        ...objective.controlledTps,
+        [objective.controller]: (objective.controlledTps[objective.controller] ?? 0) + 1,
+      };
+    }
+  }
   settleTurningPointVp(state);
   if (state.tp >= params.turningPoints) {
     state.phase = "game_end";
@@ -467,12 +571,35 @@ const OPERATIVE_ACTIONS: readonly ActionKind[] = [
   "operate_hatch",
   "hatchway_fight",
   "breach",
+  "initiate_transmission",
   "unique",
 ];
 
 export function isOperativeAction(kind: ActionKind): boolean {
   return OPERATIVE_ACTIONS.includes(kind);
 }
+
+/**
+ * 可能改变 objective 争夺局面的动作（部署/移动/造成失能或 APL 修正/改变视线）。
+ * 只在这些动作完成后刷新 controller —— 满足 [W-CR]「control cannot change during an action」。
+ */
+const OBJECTIVE_CONTROL_ACTIONS: readonly ActionKind[] = [
+  "deploy",
+  "choose_initiative", // TP3 Ready step 伤害可能造成失能，改变 contest APL
+  "reposition",
+  "dash",
+  "fall_back",
+  "charge",
+  "finish_move",
+  "shoot",
+  "fight",
+  "hatchway_fight",
+  "on_guard_interrupt",
+  "breach",
+  "operate_hatch",
+  "end_activation", // 激活结束可能移除 Stun / APL 惩罚，改变 contest APL
+  "unique",
+];
 
 /**
  * 动作的实际成本：动作提供 effectiveCost 时按其结果解析，否则用静态 cost。
@@ -715,6 +842,9 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   }
 
   const next = payCost(result, action, state, cost);
+  if (OBJECTIVE_CONTROL_ACTIONS.includes(action.kind)) {
+    refreshObjectiveControl(next, ctx.params);
+  }
   if (isOperativeAction(action.kind) && actorBefore) {
     const actorAfter = findOperative(next, action.actorId);
     // 执行任何动作即离开 on guard（[TW] p.7；[UL] p.4 增补「moves or is set up」；

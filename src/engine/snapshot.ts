@@ -421,6 +421,28 @@ function validateMissionRuntimeRules(raw: unknown): void {
       }
     });
   }
+  if ("missionActions" in rules && rules.missionActions !== undefined) {
+    const actions = arrayAt(rules.missionActions, `${path}.missionActions`);
+    const seenActionIds = new Set<string>();
+    actions.forEach((rawAction, index) => {
+      const actionPath = `${path}.missionActions[${index}]`;
+      const action = recordAt(rawAction, actionPath);
+      const id = nonEmptyStringAt(action.id, `${actionPath}.id`);
+      if (seenActionIds.has(id)) throw new SnapshotError(`快照字段 ${actionPath} 的 id 重复：${id}`);
+      seenActionIds.add(id);
+      integerAt(action.ap, `${actionPath}.ap`, 0);
+      const forbidden = arrayAt(action.forbiddenTurningPoints, `${actionPath}.forbiddenTurningPoints`);
+      forbidden.forEach((rawTp, tpIndex) =>
+        integerAt(rawTp, `${actionPath}.forbiddenTurningPoints[${tpIndex}]`, 1),
+      );
+      booleanAt(action.forbiddenInEnemyControlRange, `${actionPath}.forbiddenInEnemyControlRange`);
+      oneOfAt(
+        action.effect,
+        ["objective_transmitting_until_next_tp"] as const,
+        `${actionPath}.effect`,
+      );
+    });
+  }
 }
 
 function validateTerrain(raw: unknown, path: string): void {

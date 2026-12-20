@@ -22,6 +22,7 @@ import {
   deploy,
   effectiveMoveIn,
   endActivation,
+  initiateTransmission,
   missionMoveDeltaIn,
   passGambit,
   reposition,
@@ -133,8 +134,9 @@ interface Tp2Play {
 
 /**
  * 用真实 Action 把一局带 Hivestorm 规则的任务打到 TP2 结束：
- * 到 TP2 开始时手动写入 objective controller/transmitting（该写入路径尚未接动作），
- * 再正常走完 TP2 的 Strategy 与 Firefight，触发 endTurningPoint → settleTurningPointVp。
+ * TP2 中由部署在 (12,2) 的 alpha 干员 Reposition 6″ + Dash 3″ 进入 ZONE_A，
+ * 触发 objective 控制刷新后真实的 `initiate_transmission` 动作让 o1 进入 transmitting，
+ * 再正常走完 TP2 的 Strategy 与 Firefight，触发 endTurningPoint → controlledTps → settleTurningPointVp。
  */
 function collectTp2Play(): Tp2Play {
   let state = newRulesState("hivestorm-integration");
@@ -150,6 +152,7 @@ function collectTp2Play(): Tp2Play {
     appendStep(fullReplay, result.step);
     if (recording) appendStep(recording, result.step);
   };
+  const transmitterId = alphaRoster().operatives[2]!.id; // 部署到 (12,2)
   const stepOnce = (): void => {
     if (state.phase !== "turning_point") throw new Error(`应处于 turning_point，实际 ${state.phase}`);
     if (state.subPhase === "strategy") {
@@ -166,6 +169,13 @@ function collectTp2Play(): Tp2Play {
       );
       if (!ready) throw new Error(`${team} 没有 ready 干员却仍在 Firefight`);
       if (!ready.activationStarted) run(setOrder(ready.id, "conceal"));
+      if (state.tp === 2 && ready.id === transmitterId) {
+        // (12,2) → (12,8) 恰好 6″（Reposition），再 Dash 3″ 到 (12,11) 进入 ZONE_A；
+        // 刷新后 alpha 控制 o1/o3，随后用 1AP 执行 INITIATE TRANSMISSION（APL 3）。
+        run(reposition(ready.id, { x: 12, y: 8 }, KT3_PARAMS));
+        run(dash(ready.id, { x: 12, y: 11 }, KT3_PARAMS));
+        run(initiateTransmission(ready.id, "o1", KT3_PARAMS));
+      }
       run(endActivation(ready.id));
     }
   };
@@ -182,7 +192,6 @@ function collectTp2Play(): Tp2Play {
   }
   while (state.phase === "turning_point" && state.tp === 1) stepOnce();
 
-  setObjective(state, "o1", "alpha", true);
   const initial = structuredClone(state);
   const prefixReplay = structuredClone(fullReplay) as ReplayLog;
   const tp2Replay = createReplay(seed, KT3_PARAMS.edition);
@@ -321,12 +330,23 @@ describe("任务运行时规则接线（Stage 28）", () => {
       dashStumble: [{ tp: 4, onRoll: 1, maxMoveIn: 1 }],
       randomMassifBallistusEdge: true,
       readyStepEffects: [{ tp: 3, heavyDamageDice: "D3+1", shockwaveToken: true }],
+      missionActions: [
+        {
+          id: "initiate_transmission",
+          ap: 1,
+          forbiddenTurningPoints: [1],
+          forbiddenInEnemyControlRange: true,
+          effect: "objective_transmitting_until_next_tp",
+        },
+      ],
     });
     // 运行时只保留结算字段，不把整份官方元数据塞进状态
     expect(withRules.missionRules).not.toHaveProperty("vpRules.0.source");
-    expect(withRules.missionRules).not.toHaveProperty("missionActions");
+    expect(withRules.missionRules).not.toHaveProperty("missionActions.0.source");
+    expect(withRules.missionRules).not.toHaveProperty("missionActions.0.name");
     expect(Object.keys(withRules.missionRules!).sort()).toEqual([
       "dashStumble",
+      "missionActions",
       "moveStatModifiers",
       "randomMassifBallistusEdge",
       "readyStepEffects",
@@ -458,7 +478,10 @@ describe("Hivestorm VP 结算：transmitting objective 两条条件（Stage 28�
     const play = collectTp2Play();
     expect(play.initial.tp).toBe(2);
     expect(["left", "right"]).toContain(play.initial.massifBallistusEdge);
-    expect(play.initial.objectives.find((o) => o.id === "o1")!.transmitting).toBe(true);
+    // TP2 开始尚未执行任何动作：o1 尚未 transmitting（由真实动作在 TP2 中写入）
+    expect(play.initial.objectives.find((o) => o.id === "o1")!.transmitting).not.toBe(true);
+    expect(play.initial.objectives.find((o) => o.id === "o1")!.controller).toBeNull();
+    expect(play.fullReplay.steps.some((s) => s.actionKind === "initiate_transmission")).toBe(true);
 
     const final = play.final;
     expect(final.tp).toBe(3);
@@ -468,7 +491,10 @@ describe("Hivestorm VP 结算：transmitting objective 两条条件（Stage 28�
       { tp: 2, team: "alpha", delta: 1, reason: "mission_objective" },
     ]);
     // 进入 TP3 时 transmitting 到期清除（"until the start of the next turning point"）
-    expect(final.objectives.find((o) => o.id === "o1")!.transmitting).toBe(false);
+    const o1Final = final.objectives.find((o) => o.id === "o1")!;
+    expect(o1Final.transmitting).toBe(false);
+    expect(o1Final.controller).toBe("alpha");
+    expect(o1Final.controlledTps).toEqual({ alpha: 1 });
     expect(final.missionRules).toEqual(play.initial.missionRules);
     expect(auditState(final).ok).toBe(true);
 
@@ -560,6 +586,50 @@ describe("Hivestorm VP 结算：transmitting objective 两条条件（Stage 28�
     badReadyEffect.stateHash = hashJson(badReadyEffect.state);
     expect(() => importSnapshot(JSON.stringify(badReadyEffect), KT3_PARAMS.edition)).toThrow(
       /readyStepEffects\[0\]\.heavyDamageDice/,
+    );
+
+    const badActionDup = JSON.parse(raw) as JsonEnvelope;
+    badActionDup.state.missionRules.missionActions.push(
+      structuredClone(badActionDup.state.missionRules.missionActions[0]),
+    );
+    badActionDup.stateHash = hashJson(badActionDup.state);
+    expect(() => importSnapshot(JSON.stringify(badActionDup), KT3_PARAMS.edition)).toThrow(
+      /missionActions\[1\].*id 重复/,
+    );
+
+    const badActionId = JSON.parse(raw) as JsonEnvelope;
+    badActionId.state.missionRules.missionActions[0].id = " ";
+    badActionId.stateHash = hashJson(badActionId.state);
+    expect(() => importSnapshot(JSON.stringify(badActionId), KT3_PARAMS.edition)).toThrow(
+      /missionActions\[0\]\.id/,
+    );
+
+    const badActionAp = JSON.parse(raw) as JsonEnvelope;
+    badActionAp.state.missionRules.missionActions[0].ap = -1;
+    badActionAp.stateHash = hashJson(badActionAp.state);
+    expect(() => importSnapshot(JSON.stringify(badActionAp), KT3_PARAMS.edition)).toThrow(
+      /missionActions\[0\]\.ap/,
+    );
+
+    const badActionForbiddenTp = JSON.parse(raw) as JsonEnvelope;
+    badActionForbiddenTp.state.missionRules.missionActions[0].forbiddenTurningPoints = [0];
+    badActionForbiddenTp.stateHash = hashJson(badActionForbiddenTp.state);
+    expect(() => importSnapshot(JSON.stringify(badActionForbiddenTp), KT3_PARAMS.edition)).toThrow(
+      /missionActions\[0\]\.forbiddenTurningPoints\[0\]/,
+    );
+
+    const badActionEnemyRange = JSON.parse(raw) as JsonEnvelope;
+    badActionEnemyRange.state.missionRules.missionActions[0].forbiddenInEnemyControlRange = "yes";
+    badActionEnemyRange.stateHash = hashJson(badActionEnemyRange.state);
+    expect(() => importSnapshot(JSON.stringify(badActionEnemyRange), KT3_PARAMS.edition)).toThrow(
+      /missionActions\[0\]\.forbiddenInEnemyControlRange/,
+    );
+
+    const badActionEffect = JSON.parse(raw) as JsonEnvelope;
+    badActionEffect.state.missionRules.missionActions[0].effect = "bogus";
+    badActionEffect.stateHash = hashJson(badActionEffect.state);
+    expect(() => importSnapshot(JSON.stringify(badActionEffect), KT3_PARAMS.edition)).toThrow(
+      /missionActions\[0\]\.effect/,
     );
   });
 });

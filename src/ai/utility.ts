@@ -892,6 +892,15 @@ export function scoreAction(obs: Observation, action: Action, weightsOverride?: 
       score.position += 0.3;
       break;
     }
+    case "initiate_transmission": {
+      if (!actor || !action.spec || action.spec.kind !== "initiate_transmission") break;
+      const objectiveId = action.spec.objectiveId;
+      const objective = obs.objectives.find((o) => o.id === objectiveId);
+      if (!objective || objective.transmitting) break;
+      score.objective += 1;
+      addAplEfficiency(score, action, actor);
+      break;
+    }
     case "spend_cp":
     case "strategic_gambit": {
       score.cp -= action.cost.cp ?? 0;
@@ -918,6 +927,7 @@ const KIND_PRIORITY: Record<ActionKind, number> = {
   guard: 55,
   operate_hatch: 50,
   breach: 50,
+  initiate_transmission: 72,
   activate: 45,
   choose_initiative: 44,
   end_activation: 20,
