@@ -1,18 +1,25 @@
 "use client";
 
 import { useMemo } from "react";
-import type { FormEvent } from "react";
+import type { ChangeEvent, FormEvent } from "react";
 import { ActionPanel } from "./ActionPanel";
 import { AiPanel } from "./AiPanel";
 import { BoardCanvas } from "./BoardCanvas";
 import { EventLog } from "./EventLog";
+import type { RosterExportFormat, RosterSide } from "./gameController";
 import { useGameStore } from "./gameStore";
 import { MeasurePanel } from "./MeasurePanel";
 import { MissionPanel } from "./MissionPanel";
 import { OperativePanel } from "./OperativePanel";
 import { ReportPanel } from "./ReportPanel";
 import { PhaseBar, ScoreBar } from "./StatusBars";
-import { buildGameView, buildTeamPickerVM, type ActivationQueueVM, type GameView } from "./viewModel";
+import {
+  buildGameView,
+  buildRosterPickerVM,
+  buildTeamPickerVM,
+  type ActivationQueueVM,
+  type GameView,
+} from "./viewModel";
 
 function ActivationQueue({ queue }: { queue: ActivationQueueVM }) {
   return (
@@ -84,6 +91,11 @@ export function GameShell() {
   const betaChapterTactics = useGameStore((s) => s.betaChapterTactics);
   const setGameTeams = useGameStore((s) => s.setGameTeams);
   const setChapterTactic = useGameStore((s) => s.setChapterTactic);
+  const alphaCustomRoster = useGameStore((s) => s.alphaCustomRoster);
+  const betaCustomRoster = useGameStore((s) => s.betaCustomRoster);
+  const importRosterFile = useGameStore((s) => s.importRosterFile);
+  const clearCustomRoster = useGameStore((s) => s.clearCustomRoster);
+  const exportRoster = useGameStore((s) => s.exportRoster);
   const teamPicker = useMemo(
     () =>
       buildTeamPickerVM(
@@ -94,6 +106,10 @@ export function GameShell() {
         betaChapterTactics,
       ),
     [session.state, alphaTeam, betaTeam, alphaChapterTactics, betaChapterTactics],
+  );
+  const rosterPicker = useMemo(
+    () => buildRosterPickerVM(session, alphaCustomRoster, betaCustomRoster),
+    [session, alphaCustomRoster, betaCustomRoster],
   );
 
   // 预览/测距是高频临时状态：基础视图只在引擎状态或选择变化时重算（合法动作枚举较重）。
@@ -124,6 +140,38 @@ export function GameShell() {
   const onNewGame = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     reset();
+  };
+
+  const onRosterFileChange = (side: RosterSide, e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void importRosterFile(side, file);
+    input.value = "";
+  };
+
+  const onExportRoster = (side: RosterSide, format: RosterExportFormat) => {
+    const file = exportRoster(side, format);
+    if (!file || typeof URL.createObjectURL !== "function") return;
+    let blob: Blob;
+    if (file.text !== null) {
+      blob = new Blob([file.text], { type: `${file.mime};charset=utf-8` });
+    } else {
+      const bytes = file.bytes ?? new Uint8Array();
+      const buffer = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      ) as ArrayBuffer;
+      blob = new Blob([buffer], { type: file.mime });
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -261,6 +309,63 @@ export function GameShell() {
             )}
             <p className="panel-hint" data-testid="team-picker-status">
               {teamPicker.statusText}
+            </p>
+            <div className="new-game-row roster-picker-row" data-testid="roster-picker">
+              {(["alpha", "beta"] as const).map((side) => {
+                const vm = side === "alpha" ? rosterPicker.alpha : rosterPicker.beta;
+                const label = side === "alpha" ? "Alpha" : "Beta";
+                const custom = side === "alpha" ? alphaCustomRoster : betaCustomRoster;
+                return (
+                  <div key={side} className="roster-side-row" data-testid={`${side}-roster-row`}>
+                    <label htmlFor={`${side}-roster-file`}>{label} 军表（.ros / .rosz）</label>
+                    <input
+                      id={`${side}-roster-file`}
+                      data-testid={`${side}-roster-file`}
+                      type="file"
+                      accept=".ros,.rosz,application/xml,application/zip"
+                      onChange={(e) => onRosterFileChange(side, e)}
+                    />
+                    {custom && (
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        data-testid={`${side}-roster-clear`}
+                        onClick={() => clearCustomRoster(side)}
+                      >
+                        清除
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      data-testid={`${side}-export-ros`}
+                      disabled={!vm.canExport}
+                      onClick={() => onExportRoster(side, "ros")}
+                    >
+                      导出 .ros
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      data-testid={`${side}-export-rosz`}
+                      disabled={!vm.canExport}
+                      onClick={() => onExportRoster(side, "rosz")}
+                    >
+                      导出 .rosz
+                    </button>
+                    {vm.pendingChange && (
+                      <span className="roster-pending" data-testid={`${side}-roster-pending`}>
+                        待用
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="panel-hint" data-testid="roster-picker-status">
+              Alpha：{rosterPicker.alpha.pendingText}（当前：{rosterPicker.alpha.sessionText ?? "未保存军表定义"}）；
+              Beta：{rosterPicker.beta.pendingText}（当前：{rosterPicker.beta.sessionText ?? "未保存军表定义"}）。
+              {rosterPicker.statusText}
             </p>
           </form>
         </div>

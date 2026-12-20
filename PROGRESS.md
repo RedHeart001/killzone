@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **61 个测试文件 / 638 项全部通过** |
+| `pnpm test` | **63 个测试文件 / 650 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -31,7 +31,7 @@
 
 ### 军表与数据驱动
 
-- Legionaries 官方数据卡与武器档案；`.ros` XML 导入导出、`.rosz` ZIP 导入导出（Stage 36 补齐导出；无第三方依赖，拒绝 ZIP64/加密/路径穿越等）。
+- Legionaries 官方数据卡与武器档案；`.ros` XML 导入导出、`.rosz` ZIP 导入导出（Stage 36 补齐导出；无第三方依赖，拒绝 ZIP64/加密/路径穿越等）；Stage 50 起 `rosz.ts` 改为浏览器可用（纯 TS inflate / stored-block DEFLATE / CRC32），界面新开一局区可上传 `.ros/.rosz` 作为下一局待用军表、导出当前会话军表（仍只支持 Legionaries 单 force，快照恢复会话不可导出）。
 - **第二支官方队伍 Angels of Death**（Stage 40，[AOD] p.1–14 官方在线规则 PDF）：9 张数据卡、22 条武器档案、15 个装备选项与编成组合、勘误 p.10（Move 5"、Bolt pistol 等）；注册到 `TEAM_REGISTRY`（`legionaries` + `angels_of_death`）；Stage 42 接入 **Astartes**（每次激活可做两次 Shoot/Fight、两次 Shoot 至少一次 bolt 武器、两次都用 bolt sniper rifle / heavy bolter 时第二次 +1AP、无视 order 可 Counteract）；Stage 48 补官方基座 32/40mm（数据卡 `baseMm`）；Stage 43 接入 **Chapter Tactics 承载 + 第一批 4 项**（AGGRESSIVE 近战 Rending、SHARPSHOOTER 未移动时 bolt 武器 Accurate 1 + Severe、SIEGE SPECIALIST 远程 Saturate、HARDY 防御骰 5+ critical）与界面战规选择（主/副各一，先选后「新开一局」生效）；Stage 44 接入 **Chapter Tactics 第二批**（DUELLER normal 1 挡 1 挡 critical、RESOLUTE 忽略 APL 改动且免疫 Shock、MOBILE Fall Back −1AP 与敌方 control range 内 Charge）；Stage 45 接入 **STEALTHY**（掩体骰保留为 critical success），**Chapter Tactics 8 项全部接入**；Stage 49 接入 Fight assist 内核与 SIEGE SPECIALIST 后半（敌方不能 assist），并接入 Legionary Butcher Devastating Onslaught 第一条；ploys / 专属能力等仍缺。
 - 通用 `TeamDefinition` / `TeamRegistry` 与数据驱动开局；现有两支官方队伍（Legionaries + Angels of Death）。
 - 通用 `MissionDefinition` 数据模型、校验、注册表与 `createMissionGame`；生产 `MISSION_REGISTRY` 当前为空（不编造坐标/假任务）。
@@ -94,6 +94,7 @@
 | 47 | Seek Light 细分 + Light 地形掩体（coverProfile 区分 Light/Heavy 来源） | `a1a7536` |
 | 48 | 官方基座 32/40mm 落地（数据卡 baseMm → baseRadius；冻结旧回放显式 1"） | `440789e` |
 | 49 | Fight assist 内核（`[W-CR]` + SIEGE SPECIALIST 后半 / Butcher 第一条；AI 同口径） | `c82bbd9` |
+| 50 | `.ros/.rosz` 军表界面导入导出（浏览器可用 ZIP、待用军表 → 新开一局生效、会话军表导出） | 待回填 |
 
 ### Stage 28–49 关键约定
 
@@ -139,6 +140,8 @@
 
 - Stage 49 Fight assist 内核（`src/engine/assist.ts` 新 / `chapterTactics.ts` / `weapons.ts` / `combat.ts` / `ai/observation.ts` / `ai/utility.ts` / `data/angelsOfDeath.ts`，§54）：规则来自 Wahapedia `[W-CR]` 二手转录（待官方核心书 PDF 页码核对）；`assist.ts` 提供 `AssistSubject` / `blocksEnemyAssist` / `countAssistingOperatives`（几何由调用方注入，引擎与 AI 共用）；`chapterTactics.ts` 增 `tacticBlocksEnemyAssist`（SIEGE SPECIALIST 后半）；Butcher Devastating Onslaught 第一条用既有 `keywords` 含 `BUTCHER` 派生（不新增状态字段，旧回放哈希不变）；`effectiveHitStat`/`rollAttackDice` 增可选 Hit 改善参数（与 Injured 线性叠加，Shoot 不参与）；`resolveFight` 双方各自统计助手（同队、已部署、存活、在对手参战者 control range 内且不在其他敌方 control range 内）并阻挡敌方 assist；AI `EnemyView` 增公开 `keywords`、`CombatantView` 增可选 `keywords`/`deployed`、`expectedFightDamage` 用 `inControlRangeAt` 同口径计入双方 assist；新增 `tests/m9Assist.test.ts`（9 项）；全量 61 文件 638 项；冻结旧回放仍 133 步、终局哈希不变。
 
+- Stage 50 `.ros/.rosz` 军表界面导入导出（`src/data/rosz.ts` / `src/ui/engineBridge.ts` / `gameController.ts` / `gameStore.ts` / `viewModel.ts` / `GameShell.tsx` / `globals.css`，§55）：`rosz.ts` 去掉 `node:zlib`/Buffer 强依赖（纯 TS raw inflate 支持 stored/fixed/dynamic Huffman、IEEE CRC32、方法 8 stored-block DEFLATE 写出、Node 下仍返回 Buffer 兼容值、浏览器返回 Uint8Array）；桥接层新增 `importRosterFile` / `exportRosterRosText` / `exportRosterRoszBytes` / `summarizeRoster` / `rosterSummaryText` 与 `UiGameSession.rosters?`（只存界面会话，不写 GameState/快照/回放）；`CreateUiGameOptions.alphaRoster/betaRoster` 可选自定义军表并校验队伍一致，默认开局哈希不变；控制器新增 `alphaCustomRoster/betaCustomRoster` 待用军表（只存 `UiState`）与 `importRosterForSide` / `rejectRosterFileRead` / `clearCustomRoster` / `exportSessionRoster`，导入只改待用与队伍选择不重开对局、点「新开一局」后干员与 `rosterToOperatives` 一致、失败写中文错误日志不改当前对局；`viewModel.buildRosterPickerVM` 派生摘要/可导出/待用指纹，`GameShell` 增加两侧文件上传、清除、导出 `.ros/.rosz` 与提示（下载只在点击事件触发）；新增 `tests/m9RosterFile.test.ts`（8 项）与 `tests/m9RosterUi.test.tsx`（4 项）；全量 63 文件 650 项；冻结旧回放仍 133 步、终局哈希不变。
+
 ## 4. 当前缺口与后续待办
 
 ### 任务/规则数据
@@ -157,7 +160,7 @@
 
 ### 其它
 
-- 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42）；**Chapter Tactics 8 项全部接入**（Stage 43：AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY + 界面主/副选择；Stage 44：DUELLER / RESOLUTE / MOBILE；Stage 45：STEALTHY），**`Seek Light` 细分与 Light 地形掩体已于 Stage 47（§52）补齐**；**Stage 49（§54）接入 Fight assist 内核（含 SIEGE SPECIALIST 后半「敌方不能 assist」与 Butcher 第一条，AI 同口径）**；ploys / Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎；Stage 46 起 AI 效用估值已计入 Chapter Tactics（§51，期望近似与引擎同口径）；**官方基座 32/40mm 已于 Stage 48（§53）落地**（`baseMm` → `baseRadius`；冻结旧回放显式 1" 保持历史哈希；旧 1" 快照仍可导入）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）；界面无 `.ros` 上传入口、无军表干员/装备编辑（队伍选择只有两支已注册队伍的默认军表）。
+- 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42）；**Chapter Tactics 8 项全部接入**（Stage 43：AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY + 界面主/副选择；Stage 44：DUELLER / RESOLUTE / MOBILE；Stage 45：STEALTHY），**`Seek Light` 细分与 Light 地形掩体已于 Stage 47（§52）补齐**；**Stage 49（§54）接入 Fight assist 内核（含 SIEGE SPECIALIST 后半「敌方不能 assist」与 Butcher 第一条，AI 同口径）**；ploys / Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎；Stage 46 起 AI 效用估值已计入 Chapter Tactics（§51，期望近似与引擎同口径）；**官方基座 32/40mm 已于 Stage 48（§53）落地**（`baseMm` → `baseRadius`；冻结旧回放显式 1" 保持历史哈希；旧 1" 快照仍可导入）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集；**Stage 50（§55）已补齐界面 `.ros/.rosz` 导入导出入口与浏览器可用 ZIP（纯 TS inflate / stored-block DEFLATE / CRC32）**，导入后作为下一局待用军表，点「新开一局」生效，导出读取 `session.rosters`（快照恢复会话禁用）；仍无军表干员/装备编辑（队伍选择仍为两支已注册队伍的默认军表或导入军表）；`.rosz` 导出用 stored blocks 无压缩率收益、不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`。
 - `unique` 生产能力注册表为空；ploys / 装备系统、数据卡专属能力（含 Butcher 免费 Charge 后半）尚未接入。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。

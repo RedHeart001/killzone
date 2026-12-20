@@ -26,7 +26,9 @@ import {
 } from "../data/defaultRosters";
 import { AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS } from "../data/angelsOfDeath";
 import { TEAM_CHAPTER_TACTICS, TEAM_REGISTRY } from "../data/teams";
-import { normalizeChapterTactics } from "../data/roster";
+import { normalizeChapterTactics, type Roster } from "../data/roster";
+import { exportRos, importRos } from "../data/ros";
+import { exportRosz, importRosz, isZipArchive } from "../data/rosz";
 import { accessPointWalls } from "../engine/access";
 import {
   charge,
@@ -128,6 +130,7 @@ export type {
 export type { BoardEdge, CoverGrade };
 export type { AiChoice, AiTurnState, DecisionSource };
 export type { BoardIntentParseResult, BoardIntentResult, TacticalSummary };
+export type { Roster };
 export {
   BOARD_EDGES,
   DEFAULT_GAME_SEED,
@@ -197,6 +200,94 @@ export function chapterTacticName(tacticId: string): string {
   return tacticId;
 }
 
+/** 军表摘要（Stage 50：界面只读展示，不参与状态哈希）。 */
+export interface RosterSummary {
+  name: string;
+  team: string;
+  teamLabel: string;
+  operativeCount: number;
+  /** `.ros` 声明的点数；null = 未声明（不推算点数）。 */
+  points: number | null;
+}
+
+export function summarizeRoster(roster: Roster<string>): RosterSummary {
+  return {
+    name: roster.name,
+    team: roster.team,
+    teamLabel: teamDisplayName(roster.team),
+    operativeCount: roster.operatives.length,
+    points: roster.points,
+  };
+}
+
+/** 军表摘要的界面文案（点数未声明时明确写「点数未声明」，不推算点数）。 */
+export function rosterSummaryText(summary: RosterSummary): string {
+  const points = summary.points === null ? "点数未声明" : `${summary.points} 分`;
+  return `${summary.name} · ${summary.teamLabel} · ${summary.operativeCount} 枚 · ${points}`;
+}
+
+export interface RosterImportSuccess {
+  ok: true;
+  /** 已通过校验与规范化（loadout 按数据卡顺序）的军表。 */
+  roster: Roster<string>;
+  summary: RosterSummary;
+  source: "ros" | "rosz";
+}
+
+export interface RosterImportFailure {
+  ok: false;
+  error: string;
+}
+
+export type RosterFileResult = RosterImportSuccess | RosterImportFailure;
+
+/**
+ * 按文件内容 / 扩展名解析 `.ros`（XML）或 `.rosz`（ZIP）军表字节（Stage 50，§55）。
+ * ZIP 头优先识别；否则 `.rosz` 后缀仍交给 `importRosz` 给出明确 ZIP 错误。
+ * 解析错误转成 `{ ok: false, error }`，不抛异常（由控制器写中文日志）。
+ */
+export function importRosterFile(fileName: string, bytes: Uint8Array): RosterFileResult {
+  try {
+    const treatAsZip = isZipArchive(bytes) || /\.rosz$/i.test(fileName);
+    const roster = treatAsZip
+      ? importRosz(bytes)
+      : importRos(new TextDecoder("utf-8").decode(bytes));
+    return {
+      ok: true,
+      roster,
+      summary: summarizeRoster(roster),
+      source: treatAsZip ? "rosz" : "ros",
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** 导出 `.ros` 文本（确定性 XML；校验失败抛 `RosterValidationError`）。目前只支持 Legionaries。 */
+export function exportRosterRosText(roster: Roster<string>): string {
+  if (roster.team !== "legionaries") {
+    throw new Error(
+      `导出 .ros 目前只支持 Legionaries 军表（当前：${teamDisplayName(roster.team)}）`,
+    );
+  }
+  return exportRos(roster as Roster);
+}
+
+/** 导出 `.rosz` ZIP 字节（确定性；校验失败抛 `RosterValidationError`）。目前只支持 Legionaries。 */
+export function exportRosterRoszBytes(roster: Roster<string>): Uint8Array {
+  if (roster.team !== "legionaries") {
+    throw new Error(
+      `导出 .rosz 目前只支持 Legionaries 军表（当前：${teamDisplayName(roster.team)}）`,
+    );
+  }
+  return new Uint8Array(exportRosz(roster as Roster));
+}
+
+export interface SessionRosters {
+  alpha: Roster<string>;
+  beta: Roster<string>;
+}
+
 export interface UiGameSession {
   state: GameState;
   replay: ReplayLog;
@@ -207,6 +298,11 @@ export interface UiGameSession {
    * 由 createUiGame 或导入快照时（可复现时）填充；缺省时退化为只读终局快照口径。
    */
   initial?: GameState;
+  /**
+   * 建立本会话时使用的双方军表（Stage 50，§55）：只存界面会话，不写入 GameState/快照/回放；
+   * 用于「导出当前军表」。由快照恢复时会话没有该字段（无法反推军表定义）。
+   */
+  rosters?: SessionRosters;
 }
 
 /** Alpha / Beta 两侧队伍 id（Stage 41 队伍选择；只存界面状态，不写入 GameState/快照/回放）。 */
@@ -259,6 +355,10 @@ export interface CreateUiGameOptions {
   alphaChapterTactics?: readonly string[];
   /** Beta 侧 Chapter Tactics（Stage 43；仅对 Angels of Death 生效，缺省 = 未选）。 */
   betaChapterTactics?: readonly string[];
+  /** Alpha 侧自定义军表（Stage 50：`.ros/.rosz` 导入；缺省 = 对应队伍默认军表）。 */
+  alphaRoster?: Roster<string>;
+  /** Beta 侧自定义军表（Stage 50：`.ros/.rosz` 导入；缺省 = 对应队伍默认军表）。 */
+  betaRoster?: Roster<string>;
 }
 
 /** 建立一局无任务开放对战（默认双方 Legionaries 军表）与空回放日志。 */
@@ -280,14 +380,26 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
     options.alphaChapterTactics === undefined ? [] : normalizeChapterTactics(options.alphaChapterTactics);
   const betaTactics =
     options.betaChapterTactics === undefined ? [] : normalizeChapterTactics(options.betaChapterTactics);
+  const alphaRoster = options.alphaRoster ?? defaultRosterForTeam(alphaTeam, "alpha", alphaTactics);
+  const betaRoster = options.betaRoster ?? defaultRosterForTeam(betaTeam, "beta", betaTactics);
+  if (alphaRoster.team !== alphaTeam) {
+    throw new Error(
+      `Alpha 自定义军表属于 ${teamDisplayName(alphaRoster.team)}，与所选队伍 ${teamDisplayName(alphaTeam)} 不一致`,
+    );
+  }
+  if (betaRoster.team !== betaTeam) {
+    throw new Error(
+      `Beta 自定义军表属于 ${teamDisplayName(betaRoster.team)}，与所选队伍 ${teamDisplayName(betaTeam)} 不一致`,
+    );
+  }
   const state = createOpenPlayGame({
     seed,
-    alpha: defaultRosterForTeam(alphaTeam, "alpha", alphaTactics),
-    beta: defaultRosterForTeam(betaTeam, "beta", betaTactics),
+    alpha: alphaRoster,
+    beta: betaRoster,
     params,
   });
   const replay = createReplay(seed, params.edition);
-  return { state, replay, params, seed, initial: state };
+  return { state, replay, params, seed, initial: state, rosters: { alpha: alphaRoster, beta: betaRoster } };
 }
 
 /** 当前状态下引擎过滤后的合法动作（人类与 AI 共用同一套引擎闸门，AI 候选枚举器只做候选）。 */
@@ -965,6 +1077,7 @@ export function forkSessionAt(
       params: session.params,
       seed: session.seed,
       initial: session.initial,
+      ...(session.rosters ? { rosters: session.rosters } : {}),
     };
   } catch {
     return null;

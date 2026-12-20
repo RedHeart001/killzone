@@ -11,9 +11,12 @@ import {
   createUiGame,
   edgeForPoint,
   exportSessionSnapshot,
+  exportRosterRosText,
+  exportRosterRoszBytes,
   extendAiTurn,
   forkSessionAt,
   implementedChapterTacticIds,
+  importRosterFile,
   inCounteractWindow,
   inferChapterTacticsFromState,
   inferTeamsFromState,
@@ -33,6 +36,8 @@ import {
   replayLength,
   reportForSession,
   restoreSessionSnapshot,
+  rosterSummaryText,
+  summarizeRoster,
   teamDisplayName,
   type Action,
   type ActionSpec,
@@ -46,6 +51,8 @@ import {
   type MovePreviewKind,
   type Point,
   type ReplayFrame,
+  type Roster,
+  type RosterSummary,
   type RuleParams,
   type SessionReportResult,
   type TacticalSummary,
@@ -119,6 +126,13 @@ export interface UiState {
    */
   alphaChapterTactics: ChapterTacticSelection;
   betaChapterTactics: ChapterTacticSelection;
+  /**
+   * 选定给下一局使用的自定义军表（Stage 50，§55）：`.ros/.rosz` 导入成功后保存，只存界面状态，
+   * 不写入 GameState/快照/回放；点「新开一局」时由 `resetGame` 传入 `createUiGame` 生效。
+   * null = 使用对应队伍默认军表。
+   */
+  alphaCustomRoster: Roster<string> | null;
+  betaCustomRoster: Roster<string> | null;
 }
 
 /** Chapter Tactic 主/副槽位选择（"" = 未选；只存界面状态）。 */
@@ -198,6 +212,10 @@ export interface InitialUiOptions {
   alphaChapterTactics?: readonly string[];
   /** Beta 侧 Chapter Tactics（Stage 43；仅 Angels of Death 生效，缺省 = 未选）。 */
   betaChapterTactics?: readonly string[];
+  /** Alpha 侧自定义军表（Stage 50；缺省 = 默认军表）。 */
+  alphaRoster?: Roster<string>;
+  /** Beta 侧自定义军表（Stage 50；缺省 = 默认军表）。 */
+  betaRoster?: Roster<string>;
 }
 
 export function createInitialUiState(
@@ -209,12 +227,16 @@ export function createInitialUiState(
   const betaTeam = teams?.betaTeam ?? DEFAULT_TEAM_ID;
   const alphaChapterTactics = tacticSelectionFromList(teams?.alphaChapterTactics);
   const betaChapterTactics = tacticSelectionFromList(teams?.betaChapterTactics);
+  const alphaCustomRoster = teams?.alphaRoster ?? null;
+  const betaCustomRoster = teams?.betaRoster ?? null;
   const session = createUiGame({
     seed: trimmed,
     alphaTeam,
     betaTeam,
     alphaChapterTactics: tacticListFromSelection(alphaChapterTactics),
     betaChapterTactics: tacticListFromSelection(betaChapterTactics),
+    ...(alphaCustomRoster ? { alphaRoster: alphaCustomRoster } : {}),
+    ...(betaCustomRoster ? { betaRoster: betaCustomRoster } : {}),
   });
   return uiStateForSession(
     session,
@@ -222,6 +244,8 @@ export function createInitialUiState(
     { alphaTeam, betaTeam },
     alphaChapterTactics,
     betaChapterTactics,
+    alphaCustomRoster,
+    betaCustomRoster,
   );
 }
 
@@ -231,6 +255,8 @@ function uiStateForSession(
   teams: TeamPair = { alphaTeam: DEFAULT_TEAM_ID, betaTeam: DEFAULT_TEAM_ID },
   alphaChapterTactics: ChapterTacticSelection = { ...EMPTY_TACTIC_SELECTION },
   betaChapterTactics: ChapterTacticSelection = { ...EMPTY_TACTIC_SELECTION },
+  alphaCustomRoster: Roster<string> | null = null,
+  betaCustomRoster: Roster<string> | null = null,
 ): UiState {
   const matchText = matchTeamsLabel(teams.alphaTeam, teams.betaTeam);
   return {
@@ -263,6 +289,8 @@ function uiStateForSession(
     betaTeam: teams.betaTeam,
     alphaChapterTactics: { ...alphaChapterTactics },
     betaChapterTactics: { ...betaChapterTactics },
+    alphaCustomRoster,
+    betaCustomRoster,
   };
 }
 
@@ -1283,6 +1311,14 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       betaTeam,
       alphaChapterTactics: tacticSelectionFromList(alphaChapterTactics),
       betaChapterTactics: tacticSelectionFromList(betaChapterTactics),
+      alphaCustomRoster:
+        state.alphaCustomRoster && state.alphaCustomRoster.team === alphaTeam
+          ? state.alphaCustomRoster
+          : null,
+      betaCustomRoster:
+        state.betaCustomRoster && state.betaCustomRoster.team === betaTeam
+          ? state.betaCustomRoster
+          : null,
       // 新会话的公开历史从空开始；权重从新快照的 replay.llmWeights 恢复（N2）。
       ai: newAiTurn(session),
       aiLlmPendingTp: null,
@@ -1322,12 +1358,14 @@ export function resetGame(state: UiState, seed?: string): UiState {
     };
   }
   try {
-    // 保留当前选定的对阵队伍与 Chapter Tactics（Stage 41/43）：先选好，点「新开一局」生效。
+    // 保留当前选定的对阵队伍、Chapter Tactics 与自定义军表（Stage 41/43/50）：先选好，点「新开一局」生效。
     return createInitialUiState(trimmed, {
       alphaTeam: state.alphaTeam,
       betaTeam: state.betaTeam,
       alphaChapterTactics: tacticListFromSelection(state.alphaChapterTactics),
       betaChapterTactics: tacticListFromSelection(state.betaChapterTactics),
+      ...(state.alphaCustomRoster ? { alphaRoster: state.alphaCustomRoster } : {}),
+      ...(state.betaCustomRoster ? { betaRoster: state.betaCustomRoster } : {}),
     });
   } catch (error) {
     return {
@@ -1357,13 +1395,23 @@ export function setGameTeams(state: UiState, alphaTeam: string, betaTeam: string
   if (state.alphaTeam === alphaTeam && state.betaTeam === betaTeam) return state;
   const alphaLabel = teamDisplayName(alphaTeam);
   const betaLabel = teamDisplayName(betaTeam);
-  const detail = `Alpha：${alphaLabel} · Beta：${betaLabel}；点「新开一局」后生效（当前对局不受影响）`;
+  const alphaCustomRoster =
+    state.alphaCustomRoster && state.alphaCustomRoster.team === alphaTeam ? state.alphaCustomRoster : null;
+  const betaCustomRoster =
+    state.betaCustomRoster && state.betaCustomRoster.team === betaTeam ? state.betaCustomRoster : null;
+  const cleared: string[] = [];
+  if (state.alphaCustomRoster && !alphaCustomRoster) cleared.push("Alpha");
+  if (state.betaCustomRoster && !betaCustomRoster) cleared.push("Beta");
+  const clearedText = cleared.length > 0 ? `；已清除不匹配的自定义军表（${cleared.join(" / ")}）` : "";
+  const detail = `Alpha：${alphaLabel} · Beta：${betaLabel}；点「新开一局」后生效（当前对局不受影响）${clearedText}`;
   const patch = appendLog(state, "info", "切换对阵队伍", detail);
   return {
     ...state,
     ...patch,
     alphaTeam,
     betaTeam,
+    alphaCustomRoster,
+    betaCustomRoster,
     error: null,
     notice: detail,
   };
@@ -1409,6 +1457,159 @@ export function setGameChapterTactics(
   return side === "alpha"
     ? { ...state, ...patch, alphaChapterTactics: next, error: null, notice: detail }
     : { ...state, ...patch, betaChapterTactics: next, error: null, notice: detail };
+}
+
+export type RosterSide = "alpha" | "beta";
+export type RosterExportFormat = "ros" | "rosz";
+
+export interface RosterExportFile {
+  side: RosterSide;
+  format: RosterExportFormat;
+  fileName: string;
+  mime: string;
+  /** `.ros` 文本内容（format = "ros" 时非 null）。 */
+  text: string | null;
+  /** `.rosz` ZIP 字节（format = "rosz" 时非 null）。 */
+  bytes: Uint8Array | null;
+}
+
+export interface RosterExportResult {
+  state: UiState;
+  /** 成功时可下载文件描述（由组件触发浏览器下载）；失败为 null。 */
+  file: RosterExportFile | null;
+}
+
+function rosterSideLabel(side: RosterSide): string {
+  return side === "alpha" ? "Alpha" : "Beta";
+}
+
+function rosterFileName(rosterName: string, side: RosterSide, extension: string): string {
+  const cleaned = rosterName
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .replace(/\s+/g, " ")
+    .slice(0, 60)
+    .trim();
+  return `${cleaned || `roster-${side}`}.${extension}`;
+}
+
+/**
+ * 导入一方军表（Stage 50，§55）：解析 `.ros`/`.rosz` → 保存为待用自定义军表，并把该侧队伍选择
+ * 切换到军表所属队伍；只改界面状态，不立刻重开对局（点「新开一局」才生效）。
+ * 失败只记中文错误日志与 error，不改当前对局与已有选择。
+ */
+export function importRosterForSide(
+  state: UiState,
+  side: RosterSide,
+  fileName: string,
+  bytes: Uint8Array,
+): UiState {
+  const result = importRosterFile(fileName, bytes);
+  const label = rosterSideLabel(side);
+  if (!result.ok) {
+    return rejectWithLog(state, "导入军表被拒绝", `${label} 军表 ${fileName}：${result.error}`);
+  }
+  const detail = `${fileName} → ${label}（${rosterSummaryText(result.summary)}，${result.source === "rosz" ? ".rosz" : ".ros"}）；点「新开一局」后生效（当前对局不受影响）`;
+  const patch = appendLog(state, "info", "导入军表", detail);
+  return {
+    ...state,
+    ...patch,
+    alphaTeam: side === "alpha" ? result.roster.team : state.alphaTeam,
+    betaTeam: side === "beta" ? result.roster.team : state.betaTeam,
+    alphaCustomRoster: side === "alpha" ? result.roster : state.alphaCustomRoster,
+    betaCustomRoster: side === "beta" ? result.roster : state.betaCustomRoster,
+    error: null,
+    notice: detail,
+  };
+}
+
+/** 记录文件读取失败（Stage 50）：由 store 在 `File.arrayBuffer()` 抛错时调用。 */
+export function rejectRosterFileRead(
+  state: UiState,
+  side: RosterSide,
+  fileName: string,
+  detail: string,
+): UiState {
+  return rejectWithLog(
+    state,
+    "导入军表被拒绝",
+    `${rosterSideLabel(side)} 军表 ${fileName} 读取失败：${detail}`,
+  );
+}
+
+/** 清除一方待用自定义军表（恢复默认军表；只改界面状态，不影响当前对局）。 */
+export function clearCustomRoster(state: UiState, side: RosterSide): UiState {
+  const current = side === "alpha" ? state.alphaCustomRoster : state.betaCustomRoster;
+  if (current === null) return state;
+  const label = rosterSideLabel(side);
+  const detail = `${label} 自定义军表已清除（${current.name}）；点「新开一局」后使用默认军表（当前对局不受影响）`;
+  const patch = appendLog(state, "info", "清除自定义军表", detail);
+  return side === "alpha"
+    ? { ...state, ...patch, alphaCustomRoster: null, error: null, notice: detail }
+    : { ...state, ...patch, betaCustomRoster: null, error: null, notice: detail };
+}
+
+/**
+ * 导出当前会话某一方的军表（Stage 50，§55）：读取 `session.rosters`（创建会话时的军表定义），
+ * 生成确定性 `.ros` 文本或 `.rosz` ZIP 字节。快照恢复的会话没有军表定义 → 拒绝并记日志。
+ * 纯函数：只返回文件描述，由组件在用户点击事件里触发浏览器下载（不自动写盘）。
+ */
+export function exportSessionRoster(
+  state: UiState,
+  side: RosterSide,
+  format: RosterExportFormat,
+): RosterExportResult {
+  const label = rosterSideLabel(side);
+  const roster = state.session.rosters?.[side];
+  if (!roster) {
+    return {
+      state: rejectWithLog(
+        state,
+        "导出军表被拒绝",
+        `${label}：当前会话没有保存军表定义（从快照恢复的会话无法反推军表；请新开一局后再导出）`,
+      ),
+      file: null,
+    };
+  }
+  try {
+    if (format === "ros") {
+      const text = exportRosterRosText(roster);
+      const fileName = rosterFileName(roster.name, side, "ros");
+      const detail = `${label} ${fileName}（${text.length} 字符，.ros）`;
+      const patch = appendLog(state, "info", "导出军表", detail);
+      return {
+        state: {
+          ...state,
+          ...patch,
+          error: null,
+          notice: `已准备 ${label} 军表 ${fileName}（.ros）`,
+        },
+        file: { side, format, fileName, mime: "application/xml", text, bytes: null },
+      };
+    }
+    const bytes = exportRosterRoszBytes(roster);
+    const fileName = rosterFileName(roster.name, side, "rosz");
+    const detail = `${label} ${fileName}（${bytes.length} 字节，.rosz）`;
+    const patch = appendLog(state, "info", "导出军表", detail);
+    return {
+      state: {
+        ...state,
+        ...patch,
+        error: null,
+        notice: `已准备 ${label} 军表 ${fileName}（.rosz）`,
+      },
+      file: { side, format, fileName, mime: "application/zip", text: null, bytes },
+    };
+  } catch (error) {
+    return {
+      state: rejectWithLog(
+        state,
+        "导出军表被拒绝",
+        `${label}：${error instanceof Error ? error.message : String(error)}`,
+      ),
+      file: null,
+    };
+  }
 }
 
 export function setSeedDraft(state: UiState, value: string): UiState {

@@ -8,6 +8,7 @@ import {
   aiStep,
   beginLlmIntent,
   boardClick,
+  clearCustomRoster,
   clearDeployPreview,
   clearMeasure,
   clearMovePreview,
@@ -15,8 +16,10 @@ import {
   commitMovePreview,
   createInitialUiState,
   dispatchAction,
+  exportSessionRoster,
   exportSnapshotText,
   finishLlmIntent,
+  importRosterForSide,
   importSnapshotText,
   measureAt,
   prepareLlmIntentRequest,
@@ -24,6 +27,7 @@ import {
   previewMoveAt,
   refreshReport,
   rejectLlmIntentRequest,
+  rejectRosterFileRead,
   replayStepBy,
   resetGame,
   resumeFromReplay,
@@ -41,6 +45,9 @@ import {
   toggleReportPanel,
   type BoardIntentFetch,
   type MeasureOptions,
+  type RosterExportFile,
+  type RosterExportFormat,
+  type RosterSide,
   type UiState,
 } from "./gameController";
 import type { BoardTool } from "./viewModel";
@@ -53,6 +60,18 @@ function getBoardIntentFetch(): BoardIntentFetch {
     };
   }
   return candidate.bind(globalThis) as unknown as BoardIntentFetch;
+}
+
+async function readUploadedFileBytes(file: File): Promise<Uint8Array> {
+  if (typeof file.arrayBuffer === "function") {
+    return new Uint8Array(await file.arrayBuffer());
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error ?? new Error("FileReader 读取失败"));
+    reader.readAsArrayBuffer(file);
+  });
 }
 
 /** 每次发起/取消 LLM 意图等待递增：旧请求回来时若代数已变，丢弃结果不改当前状态。 */
@@ -158,6 +177,12 @@ export interface GameActions {
   importSnapshotText: (raw: string) => void;
   /** AI 接管单一阵营（"off" 关闭 / Alpha / Beta；只限制 AI 何时行动，不触碰对局状态）。 */
   setAiControl: (control: AiControl) => void;
+  /** 导入一方军表（Stage 50，§55）：读文件字节 → 解析并保存为下一局待用军表（失败记日志不改当前对局）。 */
+  importRosterFile: (side: RosterSide, file: File) => Promise<void>;
+  /** 清除一方待用自定义军表（恢复该侧默认军表；只改界面状态）。 */
+  clearCustomRoster: (side: RosterSide) => void;
+  /** 导出当前会话某一方军表（Stage 50）：返回文件描述供组件触发下载；无定义/校验失败返回 null。 */
+  exportRoster: (side: RosterSide, format: RosterExportFormat) => RosterExportFile | null;
   /** 切换对阵队伍（Stage 41，§46）：只改界面选择，点「新开一局」后生效。 */
   setGameTeams: (alphaTeam: string, betaTeam: string) => void;
   /** 切换 Chapter Tactic（Stage 43，§48）：只改界面选择，点「新开一局」后生效。 */
@@ -218,6 +243,22 @@ export const useGameStore = create<GameStore>()((set) => ({
     }),
   setChapterTactic: (side, slot, tacticId) =>
     set((s) => setGameChapterTactics(s, side, slot, tacticId)),
+  importRosterFile: async (side, file) => {
+    try {
+      const bytes = await readUploadedFileBytes(file);
+      set((s) => importRosterForSide(s, side, file.name, bytes));
+    } catch (error) {
+      set((s) =>
+        rejectRosterFileRead(s, side, file.name, error instanceof Error ? error.message : String(error)),
+      );
+    }
+  },
+  clearCustomRoster: (side) => set((s) => clearCustomRoster(s, side)),
+  exportRoster: (side, format) => {
+    const result = exportSessionRoster(useGameStore.getState(), side, format);
+    set(result.state);
+    return result.file;
+  },
   aiStep: () => set((s) => aiStep(s)),
   aiAutoPlay: () => set((s) => aiAutoPlay(s)),
   // 重置/导入会替换会话：取消等待中的 LLM 请求并丢弃其迟到结果（Stage 37）。

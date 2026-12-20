@@ -1760,7 +1760,7 @@
 
 - `.rosz` 仍只支持 Legionaries 单 force 子集与单 `.ros` 条目；不支持 `.gst`/多 force/多队伍导出（第二支官方队伍数据仍缺，§12）。
 - 导出不写目录条目、不写 extra 字段、不写 UTF-8 文件名 flag（非 ASCII 军表名仍在 XML 内容里，文件名固定 ASCII 默认名）；ZIP64/分卷/加密仍不支持（与导入口径一致）。
-- 界面仍未提供 `.ros` / `.rosz` 上传或下载入口（军表导入导出只在数据层与测试中可用）；导入不校验 CRC32、不解析 `.gst` 建表文件（§26.4 不变）。
+- 界面仍未提供 `.ros` / `.rosz` 上传或下载入口（军表导入导出只在数据层与测试中可用）；导入不校验 CRC32、不解析 `.gst` 建表文件（§26.4 不变）。——**界面 `.ros` / `.rosz` 导入导出入口已于 Stage 50（§55）补齐（仍只支持 Legionaries 单 force）；导入不校验 CRC32、不解析 `.gst` 建表文件不变。**
 - 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
 
 ## 42. M9 打磨切片：LLM 意图请求取消接入 `AbortSignal`（Stage 37，已实现）
@@ -2015,7 +2015,7 @@
 
 ### 46.6 缺口与未做项（截至 Stage 41）
 
-- 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。
+- 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。——**界面 `.ros` / `.rosz` 导入导出入口已于 Stage 50（§55）补齐，可把导入军表用于下一局；仍无军表编辑/选择干员/装备，导入仍只认 Legionaries。**
 - 队伍选择不写入 `GameState`/快照/回放：导入快照按干员 `keywords` 推断回填（若快照含自定义/合成队伍则回落 `legionaries`，`initial` 重建可能失败但不阻塞恢复）。
 - AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入；STEALTHY 已于 Stage 45（§50）接入（8 项全部接入）**；仅剩 ploys / 专属能力（SIEGE SPECIALIST 的 assist 半边已于 Stage 49 §54 接入）。**Seek Light 细分已于 Stage 47（§52）接入；官方基座 32/40mm 已于 Stage 48（§53）落地**。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY` 仍缺（§12/§32.5 不变）；TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
@@ -2358,3 +2358,45 @@
 - 核心规则原文来自 `[W-CR]` 二手转录，待官方核心书 PDF 页码核对；规则未设 Hit 改善上限，引擎按线性叠加实现（与既有「未设上限按原文」口径一致）。
 - Butcher 判定用既有 `keywords` 含 `BUTCHER` 代表「该干员是 Legionary Butcher」，避免新增状态字段破坏旧回放初始状态哈希；若未来 `Operative` 正式登记 `abilities`，可平滑改为按能力 id 判定。
 - 其余缺口同 §53.3：ploys / Faction Equipment / 数据卡专属能力、Butcher 免费 Charge、任务数据、TP1 SUPPORT 距离 +3″ 等。
+
+## 55. M9 打磨切片：`.ros` / `.rosz` 军表界面导入导出（Stage 50，已实现）
+
+依据：v4 §5 表 5-1「军表互通 BattleScribe `.ros` / `.rosz`（XML）导入导出」与 §46/§45 的缺口记录（界面无 `.ros` 上传入口、界面只能选择默认军表）。本阶段**不新增任何规则取值**、不改引擎结算与 `GameState` 形状；军表内容全部来自导入文件，界面上展示的军表名称/队伍/干员数/点数由引擎状态或会话记录经 `viewModel` 派生，不硬编码任何数值。
+
+### 55.1 实现（`src/data/rosz.ts` / `src/ui/engineBridge.ts` / `gameController.ts` / `gameStore.ts` / `viewModel.ts` / `GameShell.tsx` / `globals.css`）
+
+- **`rosz.ts` 改为浏览器可用（去掉 `node:zlib` 依赖）**：
+  - 导入：纯 TypeScript 实现 raw DEFLATE 解码（支持 STORED / fixed Huffman / dynamic Huffman 块，含长度与输出上限 16 MiB 防御 zip bomb）、IEEE CRC32 校验表（仅用于写出；导入仍不校验 CRC32）与中央目录/local header 解析；
+  - 导出：`deflate: true`（缺省）写出合法的 DEFLATE 方式 8（stored blocks，按 65535 字节切片），不压缩但确定性、可被标准 ZIP 工具读取；`deflate: false` 仍为 STORED；固定条目名 `killteam.ros` 与 1980-01-01 DOS 时间戳、CRC32 与长度，同输入逐字节一致；
+  - Node 下检测到 `Buffer` 时仍返回 Buffer 兼容值、浏览器下返回 `Uint8Array`；拒绝 ZIP64、加密、分卷、目录条目、`..`/绝对路径、空归档、重复条目名、超限条目/条目数/4 GiB 的限制与既有测试口径不变；
+  - 仍只支持 Legionaries 单 force 子集（解出的 XML 交给 `importRos`；无 `.ros`/多个 `.ros` 明确拒绝）。
+- **桥接层（`engineBridge.ts`）**：
+  - 新增 `summarizeRoster` / `rosterSummaryText`（点数只显示 `.ros` 声明值，未声明写「点数未声明」，不推算点数）；
+  - `importRosterFile(fileName, bytes)`：按 ZIP 头（`PK\x03\x04`）优先识别 `.rosz`，否则扩展名 `.rosz` 也交给 ZIP 解析（给出明确 ZIP 错误）；`.ros` 按 UTF-8 XML 交给 `importRos`；返回 `{ ok: true, roster, summary, source }` 或 `{ ok: false, error }`，不抛异常；
+  - `exportRosterRosText` / `exportRosterRoszBytes`：只允许 Legionaries（其他队伍明确拒绝并写中文错误）；非法军表由 `exportRos` 抛 `RosterValidationError`；
+  - `CreateUiGameOptions.alphaRoster` / `betaRoster` 可选自定义军表（校验所属队伍与所选队伍一致）；缺省仍用 `defaultRosterForTeam`，默认开局与状态哈希逐位不变；
+  - `UiGameSession.rosters?: { alpha, beta }` 只在界面会话保存建立本会话时的军表定义，**不写入 `GameState` / 快照 / 回放**；从快照恢复的会话没有该字段（无法反推军表定义）。
+- **控制器 / store（`gameController.ts` / `gameStore.ts`）**：
+  - `UiState.alphaCustomRoster` / `betaCustomRoster`（默认 null）保存「下一局待用」自定义军表，只存界面状态，不写对局/快照/回放；
+  - `createInitialUiState(seed, { alphaRoster?, betaRoster? })` 接受自定义军表；`resetGame` 把待用军表带入新会话；`setGameTeams` 在切换队伍后清除不匹配的待用军表并在日志/notice 说明；
+  - `importRosterForSide(state, side, fileName, bytes)`：导入成功只保存该侧待用军表并把该侧队伍选择切到军表所属队伍，**不立刻重开当前对局**（点「新开一局」才生效）；失败只写中文错误日志与 `error`，不改当前会话、已选队伍与已有待用军表；`rejectRosterFileRead` 记录浏览器读文件失败；`clearCustomRoster` 恢复默认军表选择；
+  - `exportSessionRoster(state, side, format)`：只读取 `session.rosters`，纯函数返回 `RosterExportFile`（`.ros` 文本或 `.rosz` 字节、清理非法字符后的文件名），由组件在点击事件内触发浏览器下载（不自动写盘）；无军表定义（快照恢复会话）或非 Legionaries 明确拒绝；
+  - `gameStore.importRosterFile(side, file)` 异步读字节（`file.arrayBuffer()`，不可用时回退 `FileReader`）后调用控制器；导入不取消/不触碰当前对局会话。
+- **视图与界面（`viewModel.ts` / `GameShell.tsx`）**：
+  - `buildRosterPickerVM(session, alphaCustomRoster, betaCustomRoster)` 派生两侧待用军表摘要、当前会话军表摘要、是否可导出与「待用」提示（按军表字段指纹判断待用军表是否与当前会话不同）；只经 `engineBridge` 读取摘要，不硬编码军表规则数值；
+  - `GameShell` 新开一局区新增两侧 `.ros / .rosz` 文件选择、清除待用军表、导出 `.ros` / 导出 `.rosz` 按钮（无会话军表定义时禁用）与状态提示；不新增组件文件，M6 `.tsx` 导入白名单与 Action 单入口约束不变。
+- **兼容性**：`GameState` / 快照 schema / 回放步骤形状 / 动作结算均未改动；`src/ui` 其他文件仍不直接 import 数据层；服务端 API 路由数仍为 12；无定时器、零 `NEXT_PUBLIC_`。
+
+### 55.2 测试（`tests/m9RosterFile.test.ts` 8 项 + `tests/m9RosterUi.test.tsx` 4 项；全量 63 文件 650 项）
+
+- 桥接层：`.ros` XML 与 `.rosz` ZIP 解析、ZIP 头优先于扩展名、摘要与「点数未声明」文案；坏 XML / 非 ZIP 的 `.rosz` / 多 force / 非 Legionaries（AOD 干员）均返回 `ok: false` 中文错误；`.ros`/`.rosz` 导出确定性、非 Legionaries 拒绝、非法军表抛 `RosterValidationError`。
+- 控制器：导入只改界面待用状态与队伍选择，不改当前会话引用与状态哈希，失败保持原选择；导入后 `resetGame` 新开局的干员与 `rosterToOperatives(custom, ...)` 完全一致、同种子可复现、默认开局哈希不变；清除/切换队伍清掉不匹配军表；导出文件名清理非法字符、`.ros`/`.rosz` 字节与数据层一致、导出 `.ros` 可再导入、快照恢复会话缺军表定义拒绝、AOD 导出拒绝。
+- jsdom 界面：上传 `.ros` → 待用提示与状态文案、当前会话不变 → 点「新开一局」后干员一致且导出按钮可用；上传 `.rosz` → 清除 → 新开回到默认编成；坏 XML / 多 force / 非 Legionaries 拒绝并显示错误横幅、不改当前会话与待用军表；导出按钮写中文日志并触发下载（mock `URL.createObjectURL` / anchor click），无 `rosters` 的快照恢复会话导出按钮禁用。
+- 既有 `tests/ros.test.ts` / `tests/rosz.test.ts` 全部保持不变并通过（含 node:zlib 真压缩 DEFLATE 导入、STORED/DEFLATE 往返、确定性 ZIP 结构字段、CRC32、路径穿越与上限拒绝）；冻结旧回放回归仍为 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`；`pnpm typecheck`、`pnpm test`（63 文件 650 项）、`pnpm build` 通过。
+
+### 55.3 口径与仍缺（截至 Stage 50）
+
+- `.rosz` 的 DEFLATE 写出使用 stored blocks：合法、确定性、无第三方依赖，但**没有压缩率收益**；纯 TS inflate 能读取其他工具生成的 fixed/dynamic Huffman 压缩归档（测试已覆盖）。
+- `.ros` / `.rosz` 导入仍只支持 Legionaries 单 force 子集，Angels of Death 军表导入/导出仍明确拒绝；无军表编辑器、无选择/移除干员或装备的界面；`.rosz` 导入仍不校验 CRC32、不解析 `.gst`，导出不写目录条目/extra/UTF-8 文件名 flag（§26.4/§41.3 不变）。
+- 自定义军表只在建立当前会话时记录在 `session.rosters`（不写入快照/回放）；从快照恢复的会话无法反推军表定义，导出按钮禁用；自定义军表对局从快照恢复时若默认军表无法重建初始状态，战报/回看按既有口径退化为终局口径。
+- 新开一局的状态哈希因自定义军表内容而不同（这是预期：干员与装备来自导入文件）；未提供自定义军表的默认开局哈希与旧版本保持一致，冻结旧回放哈希不变。

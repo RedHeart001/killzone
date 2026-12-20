@@ -16,6 +16,8 @@ import {
   matchTeamsLabel,
   operativeApl,
   pendingTeam,
+  rosterSummaryText,
+  summarizeRoster,
   teamDisplayName,
   type Action,
   type ActionKind,
@@ -38,6 +40,8 @@ import {
   type ObjectiveState,
   type Operative,
   type Point,
+  type Roster,
+  type RosterSummary,
   type RuleParams,
   type TeamId,
   type UiGameSession,
@@ -229,6 +233,82 @@ export function buildTeamPickerVM(
       statusText: chapterTacticsStatus,
     },
   };
+}
+
+export interface RosterSideVM {
+  /** 待用自定义军表摘要（null = 使用该侧默认军表）。 */
+  customSummary: RosterSummary | null;
+  /** 待用军表文案（自定义摘要或「默认军表」）。 */
+  pendingText: string;
+  /** 自定义军表与当前对局队伍不一致（提示点「新开一局」生效）。 */
+  pendingChange: boolean;
+  /** 当前会话保存了该侧军表定义（快照恢复的会话没有，不能导出）。 */
+  canExport: boolean;
+  /** 当前会话军表摘要文案（可导出时为文件依据；否则 null）。 */
+  sessionText: string | null;
+}
+
+export interface RosterPickerVM {
+  alpha: RosterSideVM;
+  beta: RosterSideVM;
+  statusText: string;
+}
+
+function rosterFingerprint(roster: Roster<string>): string {
+  return JSON.stringify({
+    team: roster.team,
+    name: roster.name,
+    points: roster.points,
+    chapterTactics: roster.chapterTactics ?? null,
+    operatives: roster.operatives.map((op) => ({
+      id: op.id,
+      role: op.role,
+      loadout: op.loadout,
+      mark: op.mark ?? null,
+    })),
+  });
+}
+
+function buildRosterSideVM(
+  side: "alpha" | "beta",
+  custom: Roster<string> | null,
+  session: UiGameSession,
+): RosterSideVM {
+  const summary = custom ? summarizeRoster(custom) : null;
+  const sessionRoster = session.rosters?.[side] ?? null;
+  const pendingText = summary ? rosterSummaryText(summary) : "默认军表";
+  const pendingChange =
+    custom !== null &&
+    (sessionRoster === null || rosterFingerprint(custom) !== rosterFingerprint(sessionRoster));
+  return {
+    customSummary: summary,
+    pendingText,
+    pendingChange,
+    canExport: sessionRoster !== null,
+    sessionText: sessionRoster ? rosterSummaryText(summarizeRoster(sessionRoster)) : null,
+  };
+}
+
+/**
+ * 军表导入 / 导出区的展示视图（Stage 50，§55）：
+ * 只从会话军表定义（`session.rosters`，不写入 GameState/快照）与界面待用军表派生；
+ * 不硬编码任何军表内容，点数只展示 `.ros` 声明值（未声明写「点数未声明」）。
+ */
+export function buildRosterPickerVM(
+  session: UiGameSession,
+  alphaCustomRoster: Roster<string> | null,
+  betaCustomRoster: Roster<string> | null,
+): RosterPickerVM {
+  const alpha = buildRosterSideVM("alpha", alphaCustomRoster, session);
+  const beta = buildRosterSideVM("beta", betaCustomRoster, session);
+  const pending = [alpha.pendingChange ? "Alpha" : null, beta.pendingChange ? "Beta" : null].filter(
+    (v): v is string => v !== null,
+  );
+  const statusText =
+    pending.length > 0
+      ? `待用军表已选（${pending.join(" / ")}）：点「新开一局」后生效；导入/导出只支持 Legionaries 军表。`
+      : "可导入 .ros / .rosz 军表作为下一局双方阵容（点「新开一局」生效）；导出当前会话军表为 .ros / .rosz。";
+  return { alpha, beta, statusText };
 }
 
 export interface AiLlmInputs {
