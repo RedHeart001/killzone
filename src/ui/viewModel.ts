@@ -9,12 +9,14 @@ import {
   effectiveMoveFor,
   inCounteractWindow,
   legalActionsFor,
+  llmIntentWindow,
   operativeApl,
   pendingTeam,
   type Action,
   type ActionKind,
   type ActionSpec,
   type AiControl,
+  type AiLlmRecord,
   type BoardEdge,
   type CoverGrade,
   type CoverInfo,
@@ -108,6 +110,112 @@ export function buildAiTakeoverVM(state: GameState, control: AiControl): AiTakeo
       { value: "off", label: "关闭" },
       ...state.teams.map((team) => ({ value: team, label: teamLabel(team) })),
     ],
+  };
+}
+
+export interface AiLlmInputs {
+  enabled: boolean;
+  pendingTp: number | null;
+  last: AiLlmRecord | null;
+  recordedTps: readonly number[];
+}
+
+export interface AiLlmVM {
+  enabled: boolean;
+  pending: boolean;
+  pendingTp: number | null;
+  inWindow: boolean;
+  currentTp: number;
+  currentTpRecorded: boolean;
+  canRequest: boolean;
+  statusText: string;
+  lastText: string | null;
+  weightsText: string;
+}
+
+function llmReasonLabel(reason: string | null): string {
+  switch (reason) {
+    case "unavailable":
+      return "无可用 LLM 提供商";
+    case "timeout":
+      return "调用超时";
+    case "provider_error":
+      return "提供商/网络错误";
+    case "empty":
+      return "LLM 返回空串";
+    case "invalid_json":
+      return "LLM 输出不是合法 JSON";
+    case "invalid_schema":
+      return "LLM 输出不符合 schema";
+    default:
+      return reason ?? "未知原因";
+  }
+}
+
+/**
+ * LLM 战术意图接管面板的展示视图（Stage 35，§40）：只从引擎状态与控制器字段派生，
+ * 不硬编码规则数值；`canRequest` 与 `prepareLlmIntentRequest` 同窗口（TP 开场且未记录）。
+ */
+export function buildAiLlmVM(state: GameState, inputs: AiLlmInputs): AiLlmVM {
+  const inWindow = llmIntentWindow(state);
+  const currentTp = state.tp;
+  const currentTpRecorded = inputs.recordedTps.includes(currentTp);
+  const pending = inputs.pendingTp !== null;
+  const finished = state.phase === "game_end";
+  const canRequest =
+    inputs.enabled && !pending && !finished && inWindow && !currentTpRecorded;
+  let statusText: string;
+  if (finished) {
+    statusText = inputs.enabled
+      ? "LLM 意图接管已开启 · 对局已结束。"
+      : "LLM 意图接管未开启；对局已结束。";
+  } else if (!inputs.enabled) {
+    statusText = "LLM 意图接管未开启：AI 推演使用内置默认权重（不发网络请求）。";
+  } else if (inputs.pendingTp !== null) {
+    statusText = `正在请求服务端 LLM 战术意图（TP ${inputs.pendingTp}）…`;
+  } else if (inputs.last !== null) {
+    const last = inputs.last;
+    const prefix = last.tp === currentTp ? `TP ${last.tp}` : `最近一次（TP ${last.tp}）`;
+    if (last.ok && last.intent !== null) {
+      statusText = `${prefix} · ${teamLabel(last.perspective)}：LLM 意图「${last.intent}」已生效（来源：${last.provider ?? "未知"}）。`;
+    } else {
+      const source = last.llmUsed ? "已调用服务端配置" : "无可用提供商，未发网络请求";
+      statusText = `${prefix} · ${teamLabel(last.perspective)}：回退默认权重（${llmReasonLabel(last.reason)}；${source}）。`;
+    }
+  } else if (inWindow && !currentTpRecorded) {
+    statusText =
+      "LLM 意图接管已开启：点击「请求 LLM 意图」或直接推演，按已保存配置为当前 TP 取一次意图；无配置或失败时按 N1 退回默认权重。";
+  } else if (currentTpRecorded) {
+    statusText = `TP ${currentTp} 已记录 LLM 意图权重；AI 推演按该权重执行。`;
+  } else {
+    statusText =
+      "LLM 意图接管已开启：每个 TP 开场（Strategy 掷骰前）自动按已保存配置请求一次意图；当前回合沿用已记录/默认权重。";
+  }
+  let lastText: string | null = null;
+  if (inputs.last !== null) {
+    const last = inputs.last;
+    if (last.ok && last.intent !== null) {
+      lastText = `最近意图（TP ${last.tp} · ${teamLabel(last.perspective)}）：${last.intent} · 来源 ${last.provider ?? "未知"} · 尝试 ${last.attempts} 次 · fallback=false`;
+    } else {
+      lastText = `最近意图（TP ${last.tp} · ${teamLabel(last.perspective)}）：回退默认权重 · 原因 ${llmReasonLabel(last.reason)}${last.error ? `（${last.error}）` : ""} · fallback=true`;
+    }
+  }
+  const sortedTps = [...new Set(inputs.recordedTps)].sort((a, b) => a - b);
+  const weightsText =
+    sortedTps.length === 0
+      ? "尚无记录的 LLM 权重"
+      : `已记录 LLM 权重：TP ${sortedTps.join(", ")}（ReplayLog.llmWeights）`;
+  return {
+    enabled: inputs.enabled,
+    pending,
+    pendingTp: inputs.pendingTp,
+    inWindow,
+    currentTp,
+    currentTpRecorded,
+    canRequest,
+    statusText,
+    lastText,
+    weightsText,
   };
 }
 

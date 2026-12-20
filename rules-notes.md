@@ -1665,3 +1665,69 @@
 - 接管设置只存在 `UiState`，不随快照/回放保存或恢复（重开/重置归 `"off"`，导入快照仅保留调用方当前合法设置）；没有暂停/继续、单步回退到某步继续或「让 AI 接管到某事件」等更细粒度控制。
 - 未拦截玩家手动操作被接管阵营（只约束 AI 推演）；`start_deployment` / `roll_initiative` 系统流程始终允许 AI 推进；自动推演与 §31 一样是同步循环（长局阻塞主线程，有 `AI_AUTO_MAX_STEPS` 上限兜底）。
 - 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5 所列缺口不变；3D 棋盘未做。
+
+## 40. M9 打磨切片：LLM 战术意图接管当前棋盘会话（Stage 35，已实现）
+
+依据：§39.5 的「带 LLM 接管当前棋盘会话尚未实现」缺口（v4 §4.5 / 表 6-1 M5）。本阶段**不新增官方规则取值、不新增引擎 `GameState` 字段、不改 Action 合法性与规则裁决**：LLM 只在每个 TP 开场（`turning_point / strategy / roll`，与 §17 整局驱动同窗口）给出意图文本与效用权重覆盖（沿用 §17 的 `LLM_WEIGHT_MIN=0`..`LLM_WEIGHT_MAX=5` 与 `DEFAULT_WEIGHTS`），AI 仍只从引擎合法动作里选择并经 Action 单入口提交；无 LLM / 无配置 / 超时 / 错误 / 非法响应一律按 N1 退回默认权重。失效/错误日志、摘要脱敏与权重落账均为工程与安全口径，不涉及官方规则页码。
+
+### 40.1 脱敏摘要与服务端校验（`src/ai/intent.ts`）
+
+- `TacticalSummary`（§17 已有）字段固定 10 项：`phase`（恒 `"turning_point"`）、`tp`、`turnsRemaining`、`perspective`、`teams`、`vp`、`cp`、`myOperatives[ {id,position,woundsCurrent,woundsMax} ]`、`enemyOperatives[...]`、`objectives[ {id,kind,center,controller,controlledTps} ]`；不含 seed、rng、骰点、敌方 order/隐藏台账、规则原文。
+- 新增 **`parseTacticalSummary(raw)`**：
+  1. 必须为纯对象且 `JSON.stringify` ≤ 20000 字符；先跑 `assertTacticalSummarySafe`，任意层级出现隐藏键（`order/seed/rng/drawn/rngDraws/dice/rolls/rollResults/activationStarted/aplSpent/actionsUsed/weaponsUsed/weaponUses`）即拒绝；
+  2. 顶级/干员/objective/点对象必须**恰好**是约定键集合（未知字段也拒绝）；
+  3. 限值：`tp`/`turnsRemaining` 0..99 整数；`teams` 1..8 项、非空 ≤64 字符、去重；`perspective` 必须属于 `teams`；`vp`/`cp` 恰好含全部阵营键、整数 0..1,000,000；`myOperatives`/`enemyOperatives` 各 ≤64 项，`woundsCurrent` 0..1000、`woundsMax` 1..1000 且 current≤max，位置坐标 −10000..10000；`objectives` ≤64 项，`kind` 仅 `primary|secondary`，`controller` 为 `null` 或本局阵营，`controlledTps` 键属本局阵营、整数 0..10000（可缺省）；
+  4. 通过后**重建纯对象**并再次 `assertTacticalSummarySafe`，返回 `{ok:true,value}` 或 `{ok:false,error}`。
+- 新增 **`BoardIntentResult`**（`ok,intent,weights,fallback,reason?,error?,attempts,llmUsed,provider,chain,skipped,tp,perspective,elapsedMs` 共 14 键）与 **`parseBoardIntentResult(raw)`**：只接受固定键；`weights` 只允许 `DEFAULT_WEIGHTS` 键与 0..5 有限数字；`intent` 非空 ≤500 字符且无控制字符；`ok=true` 必须带非空 `intent`、`fallback=false` 且不得带 `reason/error`；`ok=false` 必须 `intent=null`、`fallback=true`、`weights={}`；`llmUsed` 必须等于 `provider !== null`，`llmUsed=false` 时必须 `ok=false/fallback=true/attempts=0`；`attempts` 整数 0..10；`tp` 0..99 整数；`elapsedMs` 非负有限数；返回重建的纯对象。
+- **`requestTacticalIntentFromSummary(provider, summary, options)`**：服务端入口；先 `assertTacticalSummarySafe` 再 `buildIntentPrompt`，复用既有超时（默认 4000ms）、输出格式错误丢弃重试（默认最多 2 次；超时/提供商错误不重试）与严格输出解析；`requestTacticalIntent(provider, obs, options)` 改为转调本函数（先 `buildTacticalSummary(obs)`），原行为不变。
+
+### 40.2 服务端棋盘意图服务与路由（`src/server/llmBoard.ts`、`src/app/api/llm/board-intent/route.ts`）
+
+- **`requestBoardIntent({service, summary, purpose?, timeoutMs?, maxAttempts?})`**：
+  - 先用 `parseTacticalSummary` 校验/重建，失败抛 `LlmSettingsError("BAD_INPUT", "摘要校验失败：…")`（不联系任何提供商）；
+  - 用 `service.resolveAssignmentProvider(purpose ?? "firefight")` 读取**已保存的** LLM 配置（主模型 + 备选链；密钥仅在服务端解密，永不下发/回显）；
+  - `provider === null`（未配置/无密钥/解密失败）时**不发任何网络请求**，直接返回 `{ok:false,intent:null,weights:{},fallback:true,reason:"unavailable",error:"未配置可用的 LLM 提供商；按 N1 使用默认权重（未发网络请求）",attempts:0,llmUsed:false,provider:null,chain,skipped,tp:summary.tp,perspective:summary.perspective,elapsedMs:0}`；
+  - 有提供商时 `performance.now()` 计时并 try/catch 调 `requestTacticalIntentFromSummary`；意图层任何意外异常都降级为 `provider_error` + `fallback:true`（N1）；成功/回退统一附带 `llmUsed:true`、`provider: provider.name`（备选链时为链名）、`chain`、`skipped`、`tp`、`perspective`、`elapsedMs`。
+- **`POST /api/llm/board-intent`**（路由，`runtime="nodejs"`、`dynamic="force-dynamic"`）：`readLlmJsonBody`；缺 `summary` → 400；可选 `purpose`（去空白后 1..64 字符）、`timeoutMs`（有限数 0<ms≤60000）、`maxAttempts`（整数 1..5）非法 → 400；调用 `getDefaultLlmService()` + `requestBoardIntent`，返回 `llmJsonOk(result)` / `llmJsonError(error)`。无可用提供商仍是 **200** + `llmUsed:false/fallback:true`（不是错误）。路由不接触密文/解密、不直接 `fetch(`；测试用注入的 `fetchImpl`/stub `fetch`，不联网。
+
+### 40.3 客户端摘要、请求与权重落账（`engineBridge.ts`、`gameController.ts`、`gameStore.ts`）
+
+- `src/ui/engineBridge.ts`：
+  - `llmIntentWindow(state)`：仅在 `turning_point / strategy / roll` 为 true（与整局驱动 `prepareLlmIntent` 同窗口）；
+  - `boardTacticalSummary(session, turn?, control?)`：视角优先受控且合法的阵营，否则 `perspectiveTeam(state)`；经既有 `observe(state, perspective, legal, params, {history:{actions: turn.history}})` → `buildTacticalSummary` → `assertTacticalSummarySafe`，因此摘要与 Observation 同口径脱敏；
+  - `mergeLlmWeights(weights?)`：只保留 `DEFAULT_WEIGHTS` 键且 0..5 有限数字，再 `mergeWeights`（不污染默认表）；
+  - `parseBoardIntentResponse(raw)` 复用 `parseBoardIntentResult`；
+  - `recordLlmWeightsForSession(session, tp, weights)` / `recordLlmWeightsForTurn(turn, tp, weights)`：不可变复制，把**生效权重**写入 `ReplayLog.llmWeights[tp]` 与 `AiTurnState.tpWeights[tp]`，不改 `GameState`、回放步骤与公开历史；
+  - `AiLlmRecord`（`tp,perspective,ok,fallback,intent,reason,error,attempts,provider,llmUsed,weights`）只存 `UiState.aiLlmLast` 供展示/核对，不写入 `GameState`/快照/回放。
+- `src/ui/gameController.ts`：`UiState` 新增 `aiLlmEnabled:boolean`（初始/重置 false；导入快照保留开关，重置 `ai` 从快照 `replay.llmWeights` 恢复并清空 pending/last）、`aiLlmPendingTp:number|null`、`aiLlmLast:AiLlmRecord|null`。
+  - `prepareLlmIntentRequest(state)`（纯函数）拒绝码：`disabled | game_end | not_window | already_recorded | pending`；通过时构造 `AiLlmRequest { tp, perspective, summary, baseSeed, baseSteps }`；
+  - `rejectLlmIntentRequest` 写中文 error 日志「LLM 意图请求被拒绝」；
+  - `beginLlmIntent` 设 `aiLlmPendingTp`、清 error、写 info「请求 LLM 战术意图」（detail 说明仅发送脱敏摘要、服务端按已保存配置取意图）与 notice「正在请求…」；
+  - `sendLlmIntentRequest(request, fetchImpl)`：**仅** `POST /api/llm/board-intent`，JSON 体固定为 `{ summary: request.summary }`（无 seed/steps/order/骰点）；网络异常/HTTP 非 2xx → `provider_error`（带服务端 `error` 文本），非 JSON → `invalid_schema`；
+  - `finishLlmIntent(state, request, transport)`：若 `aiLlmPendingTp !== request.tp` 直接忽略（已被取消/重置/导入）；若种子/步数/TP/窗口变化 → 记 info「LLM 意图结果已过期」、清 pending，不写权重不提交动作；否则校验响应（`parseBoardIntentResponse` + `tp`/`perspective` 与请求一致）；**成功**用 `mergeLlmWeights` 得生效权重，记 info「LLM 战术意图生效」（detail 含意图、来源、`fallback=false` 与写入 `ReplayLog.llmWeights`）与 notice「LLM 意图（TP n）：…」；**失败/无配置/超时/不一致**按 N1 退回默认权重，记 info「LLM 战术意图回退默认权重」（含中文原因与「已按 N1 退回默认权重」）；两种结果都把生效权重（合并默认值）写入 `ReplayLog.llmWeights[tp]` 与 `ai.tpWeights[tp]`，更新 `aiLlmLast`、清 pending/error、清空战报面板 `snapshotText/snapshotNote`（旧快照文本已过期）；`error` 保持 null（LLM 失败不阻断对局，只记日志/notice）。
+  - `setAiLlmEnabled(state, enabled)`：同值返回原引用；切换只改 UI 开关并写 info「切换 LLM 意图接管」与中文 notice，清 pending/error；关闭不发起任何网络请求。
+  - `aiLlmStep(state, fetchImpl, onPending?, shouldContinue?)`：未开启时同步转调 `aiStep`（Stage 27/34 行为与文案逐字不变）；TP 开场且未记录权重时先 `beginLlmIntent → onPending → await fetch → finishLlmIntent`，再 `aiStep`（提交仍只经 `dispatchAction → applyAction → commit`）；`shouldContinue` 返回 false 时在等待后立即停止（不应用响应、不继续后续请求/步骤）。
+  - `aiLlmAutoPlay(state, fetchImpl, maxSteps=AI_AUTO_MAX_STEPS, onPending?, shouldContinue?)`：未开启时转调 `aiAutoPlay`；开启时每个 TP 开场且 `replay.llmWeights` 未记录该 TP 时请求一次（成功后本 TP 不再重复请求），其余沿用 Stage 34 关闭/单阵营接管规则（只在受控阵营或系统流程回合推进，停在人类回合/终局/步数上限，文案不变）；失败/无配置回退默认权重后继续推进。
+- `src/ui/gameStore.ts`：`getBoardIntentFetch()` 取全局 `fetch`（缺失时返回会抛错的实现）；新增 actions `setAiLlmEnabled`、`requestLlmIntent`、`aiLlmStep`、`aiLlmAutoPlay`（关闭时同步走原 `setAiLlmEnabled`/`aiStep`/`aiAutoPlay`，保持旧测试的同步语义）。并发防护：`llmRunEpoch` 在切换开关/发起请求时递增，迟到响应直接丢弃；`runWithLlmPending` 只在会话/回放/开关未被外部修改时发布等待态与最终结果，并保留等待期间用户改的 `aiControl`/`seedDraft`/复盘面板展开状态；等待期间 `aiLlmStep`/`aiLlmAutoPlay` 被拒绝并记中文错误，不并发发起第二个请求；取消/外部推进后 `shouldContinue` 使旧推演不再继续请求或提交。
+
+### 40.4 面板与展示（`viewModel.ts`、`AiPanel.tsx`）
+
+- `buildAiLlmVM(state, inputs)` 只从 `GameState` + 控制器开关/pending/last/已记录 TP 派生：`enabled`、`pending`、`pendingTp`、`inWindow`、`currentTp`、`currentTpRecorded`、`canRequest = enabled && !pending && !finished && inWindow && !currentTpRecorded`、中文 `statusText`（未开启 / 请求中 / 成功生效 / 回退默认权重与原因 / 已记录 / 已开启提示 / 对局结束）、`lastText`、`weightsText`（`ReplayLog.llmWeights` 已记录 TP 列表）。
+- `AiPanel.tsx` 新增：`ai-llm-toggle`（开关，不触发网络）、`ai-llm-intent-btn`（「请求 LLM 意图」/「请求中…」，`disabled={!canRequest}`）、`ai-llm-status`、`ai-llm-last`、`ai-llm-weights`；`ai-step-btn`/`ai-auto-btn` 在 LLM 接管开启时调用异步 actions，关闭时同步旧 actions；等待中禁用推演按钮；对局结束后禁用。保留 Stage 34 的 `ai-control-select`/`ai-control-status` 与关闭模式旧文案；`ai-hint` 在开启时补充 N2/LLM 权重说明并继续包含「Action 单入口」。
+
+### 40.5 测试与验收对照（`tests/m9LlmBoard.test.ts` 26 项 + `tests/m9LlmBoardUi.test.tsx` 8 项；全量 48 文件 535 项）
+
+- 摘要/响应校验：合法摘要重建为纯对象；`seed/order/dice` 任意层级隐藏键、未知字段、`phase`/范围/重复阵营/非本局 perspective/缺失或负数 VP/CP/越界 wounds/越界坐标/非本局 controller/超大 JSON 均拒绝；响应校验覆盖成功/回退/无提供商、未知字段、ok/fallback/weights 自相矛盾、`ok=true` 带 reason/error、权重越界/未知键、provider/llmUsed 不一致等；`requestTacticalIntentFromSummary` 只发脱敏摘要（无 seed/order）。
+- 服务端：无可用提供商不调用 `fetchImpl`（`llmUsed:false/fallback:true/reason:"unavailable"/attempts:0`）；已保存 provider + `llm_assignment` 走主模型/备选链并只发摘要；自定义 `purpose` 未配置时回退不联网；隐藏字段摘要抛 `BAD_INPUT` 不调提供商；输出非法 JSON 重试一次后 fallback（attempts=2）；超时不重试（attempts=1）；`POST /api/llm/board-intent` 覆盖 400（坏 JSON/缺 summary/隐藏字段/未知字段/坏 purpose/timeoutMs/maxAttempts）与 200（无配置回退不发网络；保存配置后成功、响应不含密钥/密文）。
+- 引擎桥/控制器：`boardTacticalSummary` 只含公开字段、不含种子/order/dice/rng、视角随接管阵营；`mergeLlmWeights` 白名单与不污染默认表；`recordLlmWeightsForSession/ForTurn` 不可变且不改状态/步骤；`prepareLlmIntentRequest` 拒绝码；`sendLlmIntentRequest` 只 POST `{summary}`、HTTP/网络/非 JSON 失败分类；`finishLlmIntent` 成功写 `ReplayLog.llmWeights[tp]` 与 `ai.tpWeights[tp]`、不改状态哈希/步骤、导出导入快照保留权重且导入后不重复请求；回退写默认权重并记中文日志/notice；过期响应（等待期间经 `dispatchAction` 推进）不写权重、记「LLM 意图结果已过期」。
+- AI 推演与 N1/N2：`aiLlmStep` 在 TP 开场请求一次后经 Action 单入口推一步，`replayGame(initial, replay)` 终局哈希与实战一致；无提供商/网络抛错/非 TP 开场/关闭开关各路径符合 N1 且关闭模式不发网络；`aiLlmAutoPlay` 4 个 TP 各请求一次、权重全部写入并打到 `game_end`，同种子 + 同确定性响应两次推演动作序列/权重/终局哈希完全一致（N2）；无提供商回退默认权重时与关闭 LLM 的自动推演动作序列与终局哈希一致；单阵营接管下只在受控 TP 取意图并停在人类回合；等待中拒绝并发推演。
+- jsdom：开关默认关闭且切换不发网络；TP 开场显式请求只 POST `{summary}`（含顶层/摘要键断言，无 seed/order），成功后展示意图、来源、权重与日志，再推一步不重复请求；等待态禁用推演按钮并显示「请求中…」；无提供商回退默认权重并展示原因；等待中切换 AI 接管阵营不被旧响应覆盖；自动推演跨 4 个 TP 的等待态逐 TP 更新到终局；自动推演等待中关闭开关后迟到响应不推进对局/不写权重/不再发起后续请求；显式请求等待中关闭开关同样丢弃迟到响应。
+- 架构回归：`tests/m8Architecture.test.ts` 路由数断言更新为 12（M8 知识库 5 + M9 LLM 设置 5 + §30 AI 自演 1 + §40 棋盘意图 1）；M6 单入口（`commit(` 仅 `engineBridge.ts:1`、`applyAction(` 仅 `engineBridge` 定义与 `gameController.dispatchAction` 调用一次、`dispatchAction` 切片内计数 1）与既有 Stage 34/关闭模式测试全部保持通过。
+- 全量：`pnpm typecheck`、`pnpm test`（48 文件 535 项，其中 Stage 35 新增 34 项）、`pnpm build` 均通过；冻结旧回放回归（§20.2）仍为 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+
+### 40.6 缺口与未做项（截至 Stage 35）
+
+- LLM 意图只在每个 TP 开场 Strategy 掷骰前请求/生效；TP 中途不重新规划，不做对话式追问、流式输出或多轮协商；`purpose` 缺省固定 `firefight`（复用 §30 的任务指派），界面未暴露 `purpose/timeoutMs/maxAttempts` 选择。
+- 请求取消是「丢弃迟到结果 + 旧推演不再继续请求/提交」，未给 HTTP 请求接 `AbortSignal` 中止底层网络调用；自动推演在两次 TP 等待之间仍是同步长循环（本地推演快，长局阻塞主线程，仍受 `AI_AUTO_MAX_STEPS` 上限保护）。
+- `aiLlmEnabled` 与 `aiLlmLast` 只存 `UiState`：`resetGame` 归零关闭、导入快照保留开关但清空 pending/last（权重从快照 `replay.llmWeights` 恢复），不随快照/回放保存开关本身；真实在线提供商仅通过已保存配置与测试打桩验证，无联网集成测试（测试纪律要求不联网）。
+- 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。

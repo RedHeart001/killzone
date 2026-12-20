@@ -3,17 +3,23 @@ import {
   actionSpecOf,
   aiNextAction,
   applyAction,
+  boardTacticalSummary,
   createUiGame,
   edgeForPoint,
   exportSessionSnapshot,
   extendAiTurn,
   inCounteractWindow,
   legalActionsFor,
+  llmIntentWindow,
   measureLine,
+  mergeLlmWeights,
   newAiTurn,
+  parseBoardIntentResponse,
   pendingTeam,
   previewDeploy,
   previewMove,
+  recordLlmWeightsForSession,
+  recordLlmWeightsForTurn,
   replayFrameAt,
   replayLength,
   reportForSession,
@@ -21,6 +27,7 @@ import {
   type Action,
   type ActionSpec,
   type AiControl,
+  type AiLlmRecord,
   type AiTurnState,
   type DeployPreview,
   type GameState,
@@ -31,6 +38,8 @@ import {
   type ReplayFrame,
   type RuleParams,
   type SessionReportResult,
+  type TacticalSummary,
+  type TeamId,
   type UiGameSession,
 } from "./engineBridge";
 import {
@@ -80,6 +89,12 @@ export interface UiState {
   ai: AiTurnState;
   /** AI 接管设置（Stage 34，§39）："off" 或单个 TeamId；只限制 AI 何时可推演，不改引擎状态。 */
   aiControl: AiControl;
+  /** LLM 战术意图接管（Stage 35，§40）：开启后 AI 推演在 TP 开场经服务端取意图/权重；关闭时不发网络请求。 */
+  aiLlmEnabled: boolean;
+  /** 正在等待服务端 LLM 意图响应的 TP（null = 无进行中请求）。 */
+  aiLlmPendingTp: number | null;
+  /** 最近一次 LLM 意图结果（仅展示/核对；不写入 GameState/快照/回放）。 */
+  aiLlmLast: AiLlmRecord | null;
 }
 
 /**
@@ -163,6 +178,9 @@ function uiStateForSession(session: UiGameSession, seedDraft: string): UiState {
     report: initialReportPanel(),
     ai: newAiTurn(session),
     aiControl: "off",
+    aiLlmEnabled: false,
+    aiLlmPendingTp: null,
+    aiLlmLast: null,
   };
 }
 
@@ -535,6 +553,432 @@ function aiAutoPlayTakeover(state: UiState, maxSteps: number): UiState {
   return { ...current, ...patch, error: `AI 自动推演超过步数上限 ${maxSteps}`, notice: null };
 }
 
+// ---------------------------------------------------------------------------
+// LLM 战术意图接管当前棋盘会话（Stage 35，§40）
+// ---------------------------------------------------------------------------
+
+export const BOARD_INTENT_ENDPOINT = "/api/llm/board-intent";
+
+/** 测试/运行时可注入的 fetch 形状（只要求 POST JSON 并返回可解析 JSON 的响应）。 */
+export type BoardIntentFetch = (
+  input: string,
+  init: { method: "POST"; headers: Record<string, string>; body: string },
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+
+export type AiLlmRejectCode = "disabled" | "game_end" | "not_window" | "already_recorded" | "pending";
+
+export interface AiLlmRequest {
+  tp: number;
+  perspective: TeamId;
+  summary: TacticalSummary;
+  /** 请求发起时的会话种子与回放步数：响应回来时会话已推进/重置则丢弃。 */
+  baseSeed: string;
+  baseSteps: number;
+}
+
+export type AiLlmPrepareResult =
+  | { ok: true; request: AiLlmRequest }
+  | { ok: false; code: AiLlmRejectCode; detail: string };
+
+export type BoardIntentTransportResult =
+  | { ok: true; response: unknown }
+  | { ok: false; reason: "provider_error" | "invalid_schema"; error: string };
+
+function llmFallbackReasonLabel(reason: string | null): string {
+  switch (reason) {
+    case "unavailable":
+      return "无可用 LLM 提供商";
+    case "timeout":
+      return "调用超时";
+    case "provider_error":
+      return "提供商/网络错误";
+    case "empty":
+      return "LLM 返回空串";
+    case "invalid_json":
+      return "LLM 输出不是合法 JSON";
+    case "invalid_schema":
+      return "LLM 输出不符合 schema";
+    case null:
+      return "未知原因";
+    default:
+      return reason;
+  }
+}
+
+/**
+ * 准备一次 LLM 意图请求（纯函数）：只在 LLM 接管开启、当前处于 TP 开场
+ * （`turning_point / strategy / roll`，与整局驱动 `prepareLlmIntent` 同窗口）
+ * 且该 TP 尚未记录权重时构造脱敏摘要；摘要经 `engineBridge.boardTacticalSummary`
+ * 走 `observe → buildTacticalSummary → assertTacticalSummarySafe`，不含隐藏信息。
+ */
+export function prepareLlmIntentRequest(state: UiState): AiLlmPrepareResult {
+  if (!state.aiLlmEnabled) {
+    return {
+      ok: false,
+      code: "disabled",
+      detail: "LLM 意图接管未开启；不发起网络请求，AI 推演使用默认权重",
+    };
+  }
+  const game = state.session.state;
+  if (game.phase === "game_end") {
+    return { ok: false, code: "game_end", detail: "对局已经结束，无法请求 LLM 战术意图" };
+  }
+  if (!llmIntentWindow(game)) {
+    return {
+      ok: false,
+      code: "not_window",
+      detail: "仅在每个 TP 开场（Strategy 掷骰前）可请求 LLM 战术意图",
+    };
+  }
+  if (state.aiLlmPendingTp !== null) {
+    return {
+      ok: false,
+      code: "pending",
+      detail: `正在等待 TP ${state.aiLlmPendingTp} 的 LLM 意图响应，请稍候`,
+    };
+  }
+  const tp = game.tp;
+  if (
+    Object.hasOwn(state.session.replay.llmWeights, tp) ||
+    Object.hasOwn(state.ai.tpWeights, tp)
+  ) {
+    return {
+      ok: false,
+      code: "already_recorded",
+      detail: `TP ${tp} 已记录 LLM 意图权重（每个 TP 至多请求一次）`,
+    };
+  }
+  const summary = boardTacticalSummary(state.session, state.ai, state.aiControl);
+  return {
+    ok: true,
+    request: {
+      tp,
+      perspective: summary.perspective,
+      summary,
+      baseSeed: state.session.seed,
+      baseSteps: state.session.replay.steps.length,
+    },
+  };
+}
+
+export function rejectLlmIntentRequest(state: UiState, detail: string): UiState {
+  return rejectWithLog(state, "LLM 意图请求被拒绝", detail);
+}
+
+/** 标记进入等待状态（清空旧通知/错误、写中文日志；不改对局状态与回放步骤）。 */
+export function beginLlmIntent(state: UiState, request: AiLlmRequest): UiState {
+  if (state.aiLlmPendingTp !== null) return state;
+  const detail = `TP ${request.tp} · ${teamLabel(request.perspective)} · 仅发送脱敏战况摘要（不含种子/敌方 order/骰点），服务端按已保存配置取意图`;
+  const patch = appendLog(state, "info", "请求 LLM 战术意图", detail);
+  return {
+    ...state,
+    ...patch,
+    aiLlmPendingTp: request.tp,
+    error: null,
+    notice: `正在请求 LLM 战术意图（TP ${request.tp} · ${teamLabel(request.perspective)}）…`,
+  };
+}
+
+export async function sendLlmIntentRequest(
+  request: AiLlmRequest,
+  fetchImpl: BoardIntentFetch,
+): Promise<BoardIntentTransportResult> {
+  let res: { ok: boolean; status: number; json(): Promise<unknown> };
+  try {
+    res = await fetchImpl(BOARD_INTENT_ENDPOINT, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ summary: request.summary }),
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      reason: "provider_error",
+      error: `请求 ${BOARD_INTENT_ENDPOINT} 失败：${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  let payload: unknown;
+  let hasJson = false;
+  try {
+    payload = await res.json();
+    hasJson = true;
+  } catch {
+    hasJson = false;
+  }
+  if (!res.ok) {
+    let message = "";
+    if (hasJson && payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+      const raw = (payload as Record<string, unknown>).error;
+      if (typeof raw === "string") message = raw;
+    }
+    return {
+      ok: false,
+      reason: "provider_error",
+      error: `服务端返回 HTTP ${res.status}${message ? `：${message}` : ""}`,
+    };
+  }
+  if (!hasJson) {
+    return { ok: false, reason: "invalid_schema", error: "服务端返回了非 JSON 响应" };
+  }
+  return { ok: true, response: payload };
+}
+
+/**
+ * 应用 LLM 意图响应（纯函数，不改 GameState/回放步骤）：
+ * - 合法成功：合并 LLM 权重覆盖为生效权重；
+ * - 无提供商 / 超时 / 提供商错误 / 非法响应 / 过期：按 N1 退回默认权重；
+ * - 两种情况下都把生效权重不可变写入 `ReplayLog.llmWeights[tp]` 与 `ai.tpWeights[tp]`，
+ *   使同种子 + 同权重记录可复现（N2），并写中文日志（成功/回退均带 fallback 标记）。
+ */
+export function finishLlmIntent(
+  state: UiState,
+  request: AiLlmRequest,
+  transport: BoardIntentTransportResult,
+): UiState {
+  if (state.aiLlmPendingTp !== request.tp) return state;
+  const game = state.session.state;
+  if (
+    state.session.seed !== request.baseSeed ||
+    state.session.replay.steps.length !== request.baseSteps ||
+    game.phase !== "turning_point" ||
+    game.tp !== request.tp ||
+    !llmIntentWindow(game)
+  ) {
+    const patch = appendLog(
+      state,
+      "info",
+      "LLM 意图结果已过期",
+      "等待响应期间对局已推进或重置，本次结果未应用",
+    );
+    return {
+      ...state,
+      ...patch,
+      aiLlmPendingTp: null,
+      notice: null,
+      error: null,
+    };
+  }
+
+  let ok = false;
+  let intent: string | null = null;
+  let reason: string | null = null;
+  let error: string | null = null;
+  let attempts = 0;
+  let provider: string | null = null;
+  let llmUsed = false;
+  let rawWeights: Record<string, number> | undefined;
+
+  if (transport.ok) {
+    const parsed = parseBoardIntentResponse(transport.response);
+    if (!parsed.ok) {
+      reason = "invalid_schema";
+      error = `服务端意图响应不合法：${parsed.error}`;
+    } else if (
+      parsed.value.tp !== request.tp ||
+      parsed.value.perspective !== request.perspective
+    ) {
+      reason = "provider_error";
+      error = `服务端意图响应与请求不一致（tp=${parsed.value.tp}，perspective=${parsed.value.perspective}）`;
+    } else {
+      const value = parsed.value;
+      attempts = value.attempts;
+      provider = value.provider;
+      llmUsed = value.llmUsed;
+      if (value.ok && value.intent !== null) {
+        ok = true;
+        intent = value.intent;
+        rawWeights = value.weights;
+      } else {
+        reason = value.reason ?? "provider_error";
+        error = value.error ?? null;
+      }
+    }
+  } else {
+    reason = transport.reason;
+    error = transport.error;
+  }
+
+  const effective = mergeLlmWeights(rawWeights);
+  const record: AiLlmRecord = {
+    tp: request.tp,
+    perspective: request.perspective,
+    ok,
+    fallback: !ok,
+    intent: ok ? intent : null,
+    reason: ok ? null : reason,
+    error: ok ? null : error,
+    attempts,
+    provider,
+    llmUsed,
+    weights: effective,
+  };
+
+  const nextSession = recordLlmWeightsForSession(state.session, request.tp, effective);
+  const nextAi = recordLlmWeightsForTurn(state.ai, request.tp, effective);
+  const perspectiveLabel = teamLabel(request.perspective);
+  let logText: string;
+  let logDetail: string;
+  let notice: string;
+  if (ok) {
+    logText = "LLM 战术意图生效";
+    logDetail = `TP ${request.tp} · ${perspectiveLabel} · 意图「${intent}」· 来源：${provider ?? "未知"} · 生效权重已写入 ReplayLog.llmWeights · fallback=false`;
+    notice = `LLM 意图（TP ${request.tp}）：${intent}`;
+  } else {
+    const reasonLabel = llmFallbackReasonLabel(reason);
+    logText = "LLM 战术意图回退默认权重";
+    logDetail = `TP ${request.tp} · ${perspectiveLabel} · fallback=true · 原因：${reasonLabel}${error ? `（${error}）` : ""} · 已按 N1 退回默认权重并写入 ReplayLog.llmWeights`;
+    notice = `LLM 意图回退默认权重（TP ${request.tp}）：${reasonLabel}`;
+  }
+  const patch = appendLog(state, "info", logText, logDetail);
+  return {
+    ...state,
+    ...patch,
+    session: nextSession,
+    ai: nextAi,
+    aiLlmPendingTp: null,
+    aiLlmLast: record,
+    error: null,
+    notice,
+    report: { ...state.report, snapshotText: null, snapshotNote: null },
+  };
+}
+
+/** 切换 LLM 意图接管开关（不触碰对局状态；关闭时立即取消等待中的展示标记）。 */
+export function setAiLlmEnabled(state: UiState, enabled: boolean): UiState {
+  if (state.aiLlmEnabled === enabled) return state;
+  const detail = enabled
+    ? "LLM 战术意图接管已开启：在每个 TP 开场按已保存配置请求一次意图与权重；无配置或失败时按 N1 退回默认权重"
+    : "LLM 战术意图接管已关闭：AI 推演改用内置默认权重（不发网络请求）";
+  const patch = appendLog(state, "info", "切换 LLM 意图接管", detail);
+  return {
+    ...state,
+    ...patch,
+    aiLlmEnabled: enabled,
+    aiLlmPendingTp: null,
+    error: null,
+    notice: detail,
+  };
+}
+
+/**
+ * LLM 接管下推演一步（异步）：TP 开场且本 TP 未记录权重时先请求一次服务端意图
+ * （成功用 LLM 权重，失败/无配置按 N1 退回默认权重并记录），再走同步 `aiStep`
+ * ——提交仍只经 `dispatchAction → applyAction → commit` 单入口。
+ */
+export async function aiLlmStep(
+  state: UiState,
+  fetchImpl: BoardIntentFetch,
+  onPending?: (pending: UiState) => void,
+  shouldContinue?: () => boolean,
+): Promise<UiState> {
+  if (!state.aiLlmEnabled) return aiStep(state);
+  let current = state;
+  const prepared = prepareLlmIntentRequest(current);
+  if (prepared.ok) {
+    current = beginLlmIntent(current, prepared.request);
+    onPending?.(current);
+    const transport = await sendLlmIntentRequest(prepared.request, fetchImpl);
+    // 等待期间调用方已取消/推进了会话（store 会丢弃结果）：不再应用或提交动作。
+    if (shouldContinue && !shouldContinue()) return current;
+    current = finishLlmIntent(current, prepared.request, transport);
+  } else if (prepared.code === "pending") {
+    return rejectLlmIntentRequest(current, prepared.detail);
+  }
+  return aiStep(current);
+}
+
+/**
+ * LLM 接管下自动推演（异步）：每个 TP 开场等待一次服务端意图（可等待状态经
+ * `onPending` 回调发布），随后仍按 Stage 34 的关闭/单阵营接管规则推演到终局、
+ * 人类回合或步数上限；每一步仍经 `aiStep → dispatchAction` 单入口。
+ */
+export async function aiLlmAutoPlay(
+  state: UiState,
+  fetchImpl: BoardIntentFetch,
+  maxSteps: number = AI_AUTO_MAX_STEPS,
+  onPending?: (pending: UiState) => void,
+  shouldContinue?: () => boolean,
+): Promise<UiState> {
+  if (!state.aiLlmEnabled) return aiAutoPlay(state, maxSteps);
+  if (state.aiLlmPendingTp !== null) {
+    return rejectLlmIntentRequest(
+      state,
+      `正在等待 TP ${state.aiLlmPendingTp} 的 LLM 意图响应，请稍候`,
+    );
+  }
+  const takeover = state.aiControl !== "off";
+  const control = state.aiControl;
+  const controlLabel = teamLabel(control);
+  let current = state;
+  let steps = 0;
+  while (current.session.state.phase !== "game_end" && steps < maxSteps) {
+    if (shouldContinue && !shouldContinue()) return current;
+    if (takeover) {
+      const side = pendingTeam(current.session.state);
+      if (side !== null && side !== control) break;
+    }
+    const game = current.session.state;
+    if (llmIntentWindow(game) && !Object.hasOwn(current.session.replay.llmWeights, game.tp)) {
+      const prepared = prepareLlmIntentRequest(current);
+      if (prepared.ok) {
+        current = beginLlmIntent(current, prepared.request);
+        onPending?.(current);
+        const transport = await sendLlmIntentRequest(prepared.request, fetchImpl);
+        // 等待期间调用方已取消/推进了会话（store 会丢弃结果）：不再继续请求或提交后续步骤。
+        if (shouldContinue && !shouldContinue()) return current;
+        current = finishLlmIntent(current, prepared.request, transport);
+      } else if (prepared.code === "pending") {
+        return rejectLlmIntentRequest(current, prepared.detail);
+      }
+    }
+    const next = aiStep(current);
+    if (next.session === current.session) {
+      return { ...next, error: next.error ?? "AI 推演没有推进对局状态" };
+    }
+    current = next;
+    steps += 1;
+  }
+  if (current.session.state.phase === "game_end") {
+    const patch = appendLog(
+      current,
+      "info",
+      "AI 自动推演完成",
+      takeover
+        ? `共 ${steps} 步（AI 接管 ${controlLabel}） · 终局 ${current.session.state.phase} · TP ${current.session.state.tp}`
+        : `共 ${steps} 步 · 终局 ${current.session.state.phase} · TP ${current.session.state.tp}`,
+    );
+    return {
+      ...current,
+      ...patch,
+      error: null,
+      notice: `AI 自动推演完成：${steps} 步到终局（TP ${current.session.state.tp}）`,
+    };
+  }
+  if (takeover) {
+    const side = pendingTeam(current.session.state);
+    if (side !== null && side !== control) {
+      const detail =
+        steps === 0
+          ? `当前轮到 ${teamLabel(side)}（由玩家操作）；AI 只接管 ${controlLabel}，未推进`
+          : `已由 ${controlLabel} 推进 ${steps} 步，停在 ${teamLabel(side)} 回合（由玩家操作）`;
+      const patch = appendLog(current, "info", "AI 自动推演暂停", detail);
+      return {
+        ...current,
+        ...patch,
+        error: null,
+        notice: `AI 接管 ${controlLabel}：${detail}`,
+      };
+    }
+  }
+  const patch = appendLog(
+    current,
+    "error",
+    "AI 自动推演超步数上限",
+    `已推演 ${steps} 步仍未到 game_end（上限 ${maxSteps}）`,
+  );
+  return { ...current, ...patch, error: `AI 自动推演超过步数上限 ${maxSteps}`, notice: null };
+}
+
 /**
  * 跳到回放某个步数（0 = 初始状态，total = 末尾），只读查看该步之后的状态摘要。
  * 缺少 initial、序号越界或重放校验失败时不改对局状态，返回 error + 日志。
@@ -649,6 +1093,10 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       ...patch,
       session,
       aiControl,
+      // 新会话的公开历史从空开始；权重从新快照的 replay.llmWeights 恢复（N2）。
+      ai: newAiTurn(session),
+      aiLlmPendingTp: null,
+      aiLlmLast: null,
       selectedOperativeId: null,
       selectedTargetId: null,
       moveMode: null,

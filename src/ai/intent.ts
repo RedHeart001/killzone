@@ -122,6 +122,270 @@ export function buildTacticalSummary(obs: Observation): TacticalSummary {
   };
 }
 
+const SUMMARY_KEYS = [
+  "phase",
+  "tp",
+  "turnsRemaining",
+  "perspective",
+  "teams",
+  "vp",
+  "cp",
+  "myOperatives",
+  "enemyOperatives",
+  "objectives",
+] as const;
+
+const SUMMARY_OPERATIVE_KEYS = ["id", "position", "woundsCurrent", "woundsMax"] as const;
+const SUMMARY_OBJECTIVE_KEYS = [
+  "id",
+  "kind",
+  "center",
+  "controller",
+  "controlledTps",
+] as const;
+
+export type TacticalSummaryParseResult =
+  | { ok: true; value: TacticalSummary }
+  | { ok: false; error: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(record);
+  return actual.length === keys.length && keys.every((key) => Object.hasOwn(record, key));
+}
+
+function isSafeText(value: unknown, maxLength: number): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    value.length <= maxLength &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
+}
+
+function isFiniteInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
+function isSummaryPoint(value: unknown): value is Point {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, ["x", "y"]) &&
+    isFiniteInRange(value.x, -10000, 10000) &&
+    isFiniteInRange(value.y, -10000, 10000)
+  );
+}
+
+function parseSummaryOperatives(
+  raw: unknown,
+  path: string,
+): { ok: true; value: SummaryOperativeView[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw) || raw.length > 64) {
+    return { ok: false, error: `${path} 必须是不超过 64 项的数组` };
+  }
+  const out: SummaryOperativeView[] = [];
+  for (let index = 0; index < raw.length; index++) {
+    const item = raw[index];
+    const at = `${path}[${index}]`;
+    if (!isRecord(item) || !hasExactKeys(item, SUMMARY_OPERATIVE_KEYS)) {
+      return { ok: false, error: `${at} 字段集合不合法` };
+    }
+    const id = item.id;
+    const position = item.position;
+    const woundsCurrent = item.woundsCurrent;
+    const woundsMax = item.woundsMax;
+    if (!isSafeText(id, 64)) return { ok: false, error: `${at}.id 不合法` };
+    if (!isSummaryPoint(position)) return { ok: false, error: `${at}.position 不合法` };
+    if (
+      typeof woundsCurrent !== "number" ||
+      !Number.isInteger(woundsCurrent) ||
+      woundsCurrent < 0 ||
+      woundsCurrent > 1000
+    ) {
+      return { ok: false, error: `${at}.woundsCurrent 必须是 0..1000 的整数` };
+    }
+    if (
+      typeof woundsMax !== "number" ||
+      !Number.isInteger(woundsMax) ||
+      woundsMax < 1 ||
+      woundsMax > 1000
+    ) {
+      return { ok: false, error: `${at}.woundsMax 必须是 1..1000 的整数` };
+    }
+    if (woundsCurrent > woundsMax) {
+      return { ok: false, error: `${at}.woundsCurrent 不能大于 woundsMax` };
+    }
+    out.push({
+      id,
+      position: { x: position.x, y: position.y },
+      woundsCurrent,
+      woundsMax,
+    });
+  }
+  return { ok: true, value: out };
+}
+
+function parseSummaryTeamNumbers(
+  raw: unknown,
+  teams: string[],
+  path: string,
+  options: { requireAll: boolean; integer: boolean; max: number },
+): { ok: true; value: Record<string, number> } | { ok: false; error: string } {
+  if (!isRecord(raw)) return { ok: false, error: `${path} 必须是对象` };
+  const keys = Object.keys(raw);
+  if (keys.some((key) => !teams.includes(key))) {
+    return { ok: false, error: `${path} 含未知阵营键` };
+  }
+  if (options.requireAll && keys.length !== teams.length) {
+    return { ok: false, error: `${path} 必须恰好包含阵营键 ${teams.join(", ")}` };
+  }
+  const out: Record<string, number> = {};
+  for (const key of keys) {
+    const value = raw[key];
+    if (!isFiniteInRange(value, 0, options.max)) {
+      return { ok: false, error: `${path}.${key} 必须是 0..${options.max} 的有限数字` };
+    }
+    if (options.integer && !Number.isInteger(value)) {
+      return { ok: false, error: `${path}.${key} 必须是整数` };
+    }
+    out[key] = value;
+  }
+  return { ok: true, value: out };
+}
+
+function parseSummaryObjectives(
+  raw: unknown,
+  teams: string[],
+): { ok: true; value: SummaryObjectiveView[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw) || raw.length > 64) {
+    return { ok: false, error: "objectives 必须是不超过 64 项的数组" };
+  }
+  const out: SummaryObjectiveView[] = [];
+  for (let index = 0; index < raw.length; index++) {
+    const item = raw[index];
+    const at = `objectives[${index}]`;
+    if (!isRecord(item) || !hasExactKeys(item, SUMMARY_OBJECTIVE_KEYS)) {
+      return { ok: false, error: `${at} 字段集合不合法` };
+    }
+    const id = item.id;
+    const kind = item.kind;
+    const center = item.center;
+    const controller = item.controller;
+    if (!isSafeText(id, 64)) return { ok: false, error: `${at}.id 不合法` };
+    if (kind !== "primary" && kind !== "secondary") {
+      return { ok: false, error: `${at}.kind 必须是 primary / secondary` };
+    }
+    if (!isSummaryPoint(center)) return { ok: false, error: `${at}.center 不合法` };
+    if (controller !== null && (!isSafeText(controller, 64) || !teams.includes(controller))) {
+      return { ok: false, error: `${at}.controller 必须是 null 或本局阵营` };
+    }
+    const controlledTps = parseSummaryTeamNumbers(item.controlledTps, teams, `${at}.controlledTps`, {
+      requireAll: false,
+      integer: true,
+      max: 10000,
+    });
+    if (!controlledTps.ok) return controlledTps;
+    out.push({
+      id,
+      kind,
+      center: { x: center.x, y: center.y },
+      controller,
+      controlledTps: controlledTps.value,
+    });
+  }
+  return { ok: true, value: out };
+}
+
+/**
+ * 服务端校验客户端上送的脱敏摘要（Stage 35）：只接受固定字段集合与公开数据，
+ * 任意层级出现 seed/order/骰点等隐藏字段、未知字段或越界值都拒绝。
+ * 通过后返回**重建的纯对象**，不保留调用方对象上的原型/额外属性。
+ */
+export function parseTacticalSummary(raw: unknown): TacticalSummaryParseResult {
+  if (!isRecord(raw)) return { ok: false, error: "摘要必须是 JSON 对象" };
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(raw);
+  } catch {
+    return { ok: false, error: "摘要不可序列化" };
+  }
+  if (serialized.length > 20000) return { ok: false, error: "摘要过大（上限 20000 字符）" };
+  try {
+    assertTacticalSummarySafe(raw as unknown as TacticalSummary);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  if (!hasExactKeys(raw, SUMMARY_KEYS)) {
+    return { ok: false, error: "摘要字段集合不合法（只能包含约定的公开字段）" };
+  }
+  if (raw.phase !== "turning_point") {
+    return { ok: false, error: "摘要 phase 必须是 turning_point" };
+  }
+  const tp = raw.tp;
+  if (typeof tp !== "number" || !Number.isInteger(tp) || tp < 0 || tp > 99) {
+    return { ok: false, error: "摘要 tp 必须是 0..99 的整数" };
+  }
+  const turnsRemaining = raw.turnsRemaining;
+  if (
+    typeof turnsRemaining !== "number" ||
+    !Number.isInteger(turnsRemaining) ||
+    turnsRemaining < 0 ||
+    turnsRemaining > 99
+  ) {
+    return { ok: false, error: "摘要 turnsRemaining 必须是 0..99 的整数" };
+  }
+  const teamsRaw = raw.teams;
+  if (!Array.isArray(teamsRaw) || teamsRaw.length < 1 || teamsRaw.length > 8) {
+    return { ok: false, error: "摘要 teams 必须是 1..8 项的数组" };
+  }
+  const teams: string[] = [];
+  for (const team of teamsRaw) {
+    if (!isSafeText(team, 64)) return { ok: false, error: "摘要 teams 含非法阵营 id" };
+    if (teams.includes(team)) return { ok: false, error: `摘要 teams 含重复阵营 ${team}` };
+    teams.push(team);
+  }
+  const perspective = raw.perspective;
+  if (!isSafeText(perspective, 64) || !teams.includes(perspective)) {
+    return { ok: false, error: "摘要 perspective 必须是本局阵营" };
+  }
+  const vp = parseSummaryTeamNumbers(raw.vp, teams, "vp", {
+    requireAll: true,
+    integer: true,
+    max: 1_000_000,
+  });
+  if (!vp.ok) return vp;
+  const cp = parseSummaryTeamNumbers(raw.cp, teams, "cp", {
+    requireAll: true,
+    integer: true,
+    max: 1_000_000,
+  });
+  if (!cp.ok) return cp;
+  const myOperatives = parseSummaryOperatives(raw.myOperatives, "myOperatives");
+  if (!myOperatives.ok) return myOperatives;
+  const enemyOperatives = parseSummaryOperatives(raw.enemyOperatives, "enemyOperatives");
+  if (!enemyOperatives.ok) return enemyOperatives;
+  const objectives = parseSummaryObjectives(raw.objectives, teams);
+  if (!objectives.ok) return objectives;
+
+  const summary: TacticalSummary = {
+    phase: "turning_point",
+    tp,
+    turnsRemaining,
+    perspective,
+    teams,
+    vp: vp.value,
+    cp: cp.value,
+    myOperatives: myOperatives.value,
+    enemyOperatives: enemyOperatives.value,
+    objectives: objectives.value,
+  };
+  assertTacticalSummarySafe(summary);
+  return { ok: true, value: summary };
+}
+
 const SUMMARY_FORBIDDEN_KEYS = new Set([
   "order",
   "seed",
@@ -252,6 +516,209 @@ function isRetryableOutputFailure(reason: IntentOutputFailureReason): boolean {
 }
 
 /**
+ * 服务端对棋盘会话的意图响应（Stage 35）：客户端与服务端共用同一套结构校验。
+ * `ok=false` 表示按 N1 退回默认权重；`llmUsed=false` 表示没有可用提供商（未发网络请求）。
+ */
+export interface BoardIntentResult {
+  ok: boolean;
+  intent: string | null;
+  /** 成功时为原始（已校验）权重覆盖；失败时为空对象。 */
+  weights: Weights;
+  fallback: boolean;
+  reason?: IntentCallFailureReason;
+  error?: string;
+  attempts: number;
+  llmUsed: boolean;
+  provider: string | null;
+  chain: string[];
+  skipped: string[];
+  tp: number;
+  perspective: TeamId;
+  elapsedMs: number;
+}
+
+export type BoardIntentParseResult =
+  | { ok: true; value: BoardIntentResult }
+  | { ok: false; error: string };
+
+const BOARD_INTENT_REASONS: readonly IntentCallFailureReason[] = [
+  "unavailable",
+  "provider_error",
+  "timeout",
+  "empty",
+  "invalid_json",
+  "invalid_schema",
+];
+
+const BOARD_INTENT_KEYS = new Set([
+  "ok",
+  "intent",
+  "weights",
+  "fallback",
+  "reason",
+  "error",
+  "attempts",
+  "llmUsed",
+  "provider",
+  "chain",
+  "skipped",
+  "tp",
+  "perspective",
+  "elapsedMs",
+]);
+
+function parseBoardIntentNames(
+  raw: unknown,
+  path: string,
+): { ok: true; value: string[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw) || raw.length > 16) {
+    return { ok: false, error: `${path} 必须是不超过 16 项的数组` };
+  }
+  const out: string[] = [];
+  for (const item of raw) {
+    if (!isSafeText(item, 100)) return { ok: false, error: `${path} 含非法条目` };
+    out.push(item);
+  }
+  return { ok: true, value: out };
+}
+
+/**
+ * 校验 `POST /api/llm/board-intent` 的响应体（Stage 35）：
+ * 只接受固定字段与合法取值范围，拒绝未知字段（含 seed/order/骰点等隐藏字段名）、
+ * 自相矛盾的 ok/fallback/weights 组合；通过后返回重构的纯对象。
+ */
+export function parseBoardIntentResult(raw: unknown): BoardIntentParseResult {
+  if (!isRecord(raw)) return { ok: false, error: "意图响应必须是 JSON 对象" };
+  for (const key of Object.keys(raw)) {
+    if (!BOARD_INTENT_KEYS.has(key)) {
+      return { ok: false, error: `意图响应含未知字段 ${key}` };
+    }
+  }
+  const ok = raw.ok;
+  if (typeof ok !== "boolean") return { ok: false, error: "意图响应 ok 必须是布尔值" };
+  const fallback = raw.fallback;
+  if (typeof fallback !== "boolean") return { ok: false, error: "意图响应 fallback 必须是布尔值" };
+  const intentRaw = raw.intent;
+  let intent: string | null;
+  if (intentRaw === null) {
+    intent = null;
+  } else if (typeof intentRaw === "string") {
+    const trimmed = intentRaw.trim();
+    if (trimmed.length === 0) return { ok: false, error: "意图响应 intent 不能为空串" };
+    if (trimmed.length > LLM_INTENT_MAX_LENGTH) {
+      return { ok: false, error: `意图响应 intent 超过 ${LLM_INTENT_MAX_LENGTH} 字符` };
+    }
+    if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+      return { ok: false, error: "意图响应 intent 包含控制字符" };
+    }
+    intent = trimmed;
+  } else {
+    return { ok: false, error: "意图响应 intent 必须是字符串或 null" };
+  }
+  const rawWeights = raw.weights;
+  if (!isRecord(rawWeights)) return { ok: false, error: "意图响应 weights 必须是对象" };
+  const weights: Weights = {};
+  for (const [key, value] of Object.entries(rawWeights)) {
+    if (!Object.hasOwn(DEFAULT_WEIGHTS, key)) {
+      return { ok: false, error: `意图响应 weights 含未知键 ${key}` };
+    }
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return { ok: false, error: `意图响应权重 ${key} 必须是有限数字` };
+    }
+    if (value < LLM_WEIGHT_MIN || value > LLM_WEIGHT_MAX) {
+      return {
+        ok: false,
+        error: `意图响应权重 ${key}=${value} 超出允许范围 ${LLM_WEIGHT_MIN}..${LLM_WEIGHT_MAX}`,
+      };
+    }
+    weights[key] = value;
+  }
+  if (ok) {
+    if (intent === null) return { ok: false, error: "意图响应 ok=true 时必须带非空 intent" };
+    if (fallback) return { ok: false, error: "意图响应 ok=true 时 fallback 必须为 false" };
+    if (raw.reason !== undefined || raw.error !== undefined) {
+      return { ok: false, error: "意图响应 ok=true 时不得携带 reason/error" };
+    }
+  } else {
+    if (intent !== null) return { ok: false, error: "意图响应 ok=false 时 intent 必须为 null" };
+    if (!fallback) return { ok: false, error: "意图响应 ok=false 时 fallback 必须为 true" };
+    if (Object.keys(weights).length > 0) {
+      return { ok: false, error: "意图响应 ok=false 时 weights 必须为空对象" };
+    }
+  }
+  let reason: IntentCallFailureReason | undefined;
+  if (raw.reason !== undefined) {
+    if (
+      typeof raw.reason !== "string" ||
+      !BOARD_INTENT_REASONS.includes(raw.reason as IntentCallFailureReason)
+    ) {
+      return { ok: false, error: "意图响应 reason 不在允许类别内" };
+    }
+    reason = raw.reason as IntentCallFailureReason;
+  }
+  let errorText: string | undefined;
+  if (raw.error !== undefined) {
+    if (typeof raw.error !== "string" || raw.error.length > 2000) {
+      return { ok: false, error: "意图响应 error 必须是不超过 2000 字符的字符串" };
+    }
+    errorText = raw.error;
+  }
+  const attempts = raw.attempts;
+  if (typeof attempts !== "number" || !Number.isInteger(attempts) || attempts < 0 || attempts > 10) {
+    return { ok: false, error: "意图响应 attempts 必须是 0..10 的整数" };
+  }
+  const llmUsed = raw.llmUsed;
+  if (typeof llmUsed !== "boolean") return { ok: false, error: "意图响应 llmUsed 必须是布尔值" };
+  const providerRaw = raw.provider;
+  let provider: string | null;
+  if (providerRaw === null) provider = null;
+  else if (typeof providerRaw === "string" && providerRaw.trim().length > 0 && providerRaw.length <= 200 && !/[\u0000-\u001f\u007f]/.test(providerRaw)) {
+    provider = providerRaw;
+  } else {
+    return { ok: false, error: "意图响应 provider 必须是 null 或非空字符串" };
+  }
+  if (llmUsed !== (provider !== null)) {
+    return { ok: false, error: "意图响应 llmUsed 与 provider 不一致" };
+  }
+  if (!llmUsed && (ok || !fallback || attempts !== 0)) {
+    return { ok: false, error: "意图响应 llmUsed=false 时必须是无提供商回退（ok=false/fallback/attempts=0）" };
+  }
+  const chainParsed = parseBoardIntentNames(raw.chain, "chain");
+  if (!chainParsed.ok) return chainParsed;
+  const skippedParsed = parseBoardIntentNames(raw.skipped, "skipped");
+  if (!skippedParsed.ok) return skippedParsed;
+  const tp = raw.tp;
+  if (typeof tp !== "number" || !Number.isInteger(tp) || tp < 0 || tp > 99) {
+    return { ok: false, error: "意图响应 tp 必须是 0..99 的整数" };
+  }
+  const perspective = raw.perspective;
+  if (!isSafeText(perspective, 64)) {
+    return { ok: false, error: "意图响应 perspective 必须是非空阵营 id" };
+  }
+  const elapsedMs = raw.elapsedMs;
+  if (typeof elapsedMs !== "number" || !Number.isFinite(elapsedMs) || elapsedMs < 0) {
+    return { ok: false, error: "意图响应 elapsedMs 必须是非负有限数字" };
+  }
+  const value: BoardIntentResult = {
+    ok,
+    intent,
+    weights,
+    fallback,
+    ...(reason !== undefined ? { reason } : {}),
+    ...(errorText !== undefined ? { error: errorText } : {}),
+    attempts,
+    llmUsed,
+    provider,
+    chain: chainParsed.value,
+    skipped: skippedParsed.value,
+    tp,
+    perspective,
+    elapsedMs,
+  };
+  return { ok: true, value };
+}
+
+/**
  * 调用提供商并做 schema 校验。v4 §4.5 / R6：
  * - 输出格式错误（空串 / 非法 JSON / schema 不合法）丢弃并重试一次，仍失败则退回默认权重；
  * - 超时与提供商错误不重试，直接退回默认权重（避免把延迟翻倍）；
@@ -262,6 +729,20 @@ export async function requestTacticalIntent(
   obs: Observation,
   options: IntentRequestOptions = {},
 ): Promise<IntentRequestResult> {
+  return requestTacticalIntentFromSummary(provider, buildTacticalSummary(obs), options);
+}
+
+/**
+ * 与 `requestTacticalIntent` 同口径，但输入为**已构造并校验的脱敏摘要**
+ * （Stage 35：服务端收到客户端上送的摘要、经 `parseTacticalSummary` 重建后再调用）。
+ */
+export async function requestTacticalIntentFromSummary(
+  provider: LlmProvider,
+  summary: TacticalSummary,
+  options: IntentRequestOptions = {},
+): Promise<IntentRequestResult> {
+  assertTacticalSummarySafe(summary);
+  const { system, user } = buildIntentPrompt(summary);
   const timeoutMs =
     typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
       ? options.timeoutMs
@@ -273,8 +754,6 @@ export async function requestTacticalIntent(
       ? options.maxAttempts
       : LLM_MAX_OUTPUT_ATTEMPTS;
 
-  const summary = buildTacticalSummary(obs);
-  const { system, user } = buildIntentPrompt(summary);
   const requestBudget =
     typeof provider.requestBudget === "number" &&
     Number.isInteger(provider.requestBudget) &&

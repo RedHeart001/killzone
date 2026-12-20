@@ -1,8 +1,12 @@
 import { create } from "zustand";
 import type { Action, AiControl, MovePreviewKind, Point } from "./engineBridge";
 import {
+  AI_AUTO_MAX_STEPS,
   aiAutoPlay,
+  aiLlmAutoPlay as runAiLlmAutoPlay,
+  aiLlmStep as runAiLlmStep,
   aiStep,
+  beginLlmIntent,
   boardClick,
   clearDeployPreview,
   clearMeasure,
@@ -12,25 +16,98 @@ import {
   createInitialUiState,
   dispatchAction,
   exportSnapshotText,
+  finishLlmIntent,
   importSnapshotText,
   measureAt,
+  prepareLlmIntentRequest,
   previewDeployAt,
   previewMoveAt,
   refreshReport,
+  rejectLlmIntentRequest,
   replayStepBy,
   resetGame,
   seekReplay,
   selectOperative,
   selectTarget,
+  sendLlmIntentRequest,
   setActiveTool,
   setAiControl,
+  setAiLlmEnabled,
   setMoveMode,
   setSeedDraft,
   toggleReportPanel,
+  type BoardIntentFetch,
   type MeasureOptions,
   type UiState,
 } from "./gameController";
 import type { BoardTool } from "./viewModel";
+
+function getBoardIntentFetch(): BoardIntentFetch {
+  const candidate = (globalThis as { fetch?: unknown }).fetch;
+  if (typeof candidate !== "function") {
+    return async () => {
+      throw new Error("当前环境缺少 fetch，无法请求 LLM 意图");
+    };
+  }
+  return candidate.bind(globalThis) as unknown as BoardIntentFetch;
+}
+
+/** 每次发起/取消 LLM 意图等待递增：旧请求回来时若代数已变，丢弃结果不改当前状态。 */
+let llmRunEpoch = 0;
+
+/**
+ * 执行一次带等待态的异步控制器调用：
+ * - `onPending` 收到中间等待状态时，仅当 store 仍停留在同一会话且没有其他等待请求时才发布；
+ * - 最终结果只在没有外部推进/重置/切换开关、且代数未变时应用（等待期间用户改的接管设置、
+ *   种子草稿与复盘面板展开状态不被旧结果覆盖）；被丢弃时清掉本请求遗留的等待标记。
+ */
+async function runWithLlmPending(
+  start: UiState,
+  run: (
+    onPending: (pending: UiState) => void,
+    shouldContinue: () => boolean,
+  ) => Promise<UiState>,
+): Promise<void> {
+  const epoch = ++llmRunEpoch;
+  // store 里最后一次由本次推演发布的状态（起始态或等待态）；对局推进/重置/导入/关开关后不再匹配。
+  let lastPublished = useGameStore.getState();
+  const compatible = (state: UiState): boolean =>
+    state === lastPublished ||
+    (state.session === lastPublished.session &&
+      state.session.seed === lastPublished.session.seed &&
+      state.ai === lastPublished.ai &&
+      state.aiLlmEnabled);
+  const mergeLocal = (state: UiState, next: UiState): UiState => ({
+    ...next,
+    aiControl: state.aiControl,
+    seedDraft: state.seedDraft,
+    report: { ...next.report, open: state.report.open },
+  });
+  const onPending = (pending: UiState): void => {
+    if (llmRunEpoch !== epoch) return;
+    const current = useGameStore.getState();
+    // 只有 store 仍停在本次推演上次发布的等待态/起始态时才发布新的等待态，
+    // 避免把等待期间用户做的其他操作（接管切换、拒绝日志、对局推进等）覆盖掉。
+    if (current !== lastPublished) return;
+    useGameStore.setState(pending);
+    lastPublished = useGameStore.getState();
+  };
+  const shouldContinue = (): boolean =>
+    llmRunEpoch === epoch && compatible(useGameStore.getState());
+  const result = await run(onPending, shouldContinue);
+  if (llmRunEpoch !== epoch) return;
+  const current = useGameStore.getState();
+  if (!compatible(current)) {
+    if (current.aiLlmPendingTp !== null) {
+      useGameStore.setState({ aiLlmPendingTp: null });
+    }
+    return;
+  }
+  useGameStore.setState((state) => {
+    if (llmRunEpoch !== epoch || !compatible(state)) return state;
+    return mergeLocal(state, result);
+  });
+}
 
 export interface GameActions {
   dispatch: (action: Action) => void;
@@ -62,6 +139,14 @@ export interface GameActions {
   aiStep: () => void;
   /** AI 自动推演到终局（关闭接管）或到人类回合/终局（开启接管），或步数上限。 */
   aiAutoPlay: () => void;
+  /** 切换 LLM 战术意图接管（关闭时不发网络请求，行为与 Stage 34 完全一致）。 */
+  setAiLlmEnabled: (enabled: boolean) => void;
+  /** 为当前 TP 开场请求一次服务端 LLM 意图（仅显式点击；失败/无配置按 N1 退回默认权重）。 */
+  requestLlmIntent: () => Promise<void>;
+  /** LLM 接管下推演一步：TP 开场先取意图，再经 Action 单入口提交。 */
+  aiLlmStep: () => Promise<void>;
+  /** LLM 接管下自动推演：每个 TP 开场等待意图，再按关闭/单阵营接管规则推进。 */
+  aiLlmAutoPlay: () => Promise<void>;
 }
 
 export type GameStore = UiState & GameActions;
@@ -98,4 +183,55 @@ export const useGameStore = create<GameStore>()((set) => ({
   setAiControl: (control) => set((s) => setAiControl(s, control)),
   aiStep: () => set((s) => aiStep(s)),
   aiAutoPlay: () => set((s) => aiAutoPlay(s)),
+  setAiLlmEnabled: (enabled) =>
+    set((s) => {
+      if (s.aiLlmEnabled === enabled) return s;
+      llmRunEpoch += 1;
+      return setAiLlmEnabled(s, enabled);
+    }),
+  requestLlmIntent: async () => {
+    const start = useGameStore.getState();
+    const prepared = prepareLlmIntentRequest(start);
+    if (!prepared.ok) {
+      set((s) => rejectLlmIntentRequest(s, prepared.detail));
+      return;
+    }
+    const epoch = ++llmRunEpoch;
+    set((s) => beginLlmIntent(s, prepared.request));
+    const transport = await sendLlmIntentRequest(prepared.request, getBoardIntentFetch());
+    if (llmRunEpoch !== epoch) return;
+    set((s) => finishLlmIntent(s, prepared.request, transport));
+  },
+  aiLlmStep: async () => {
+    const start = useGameStore.getState();
+    if (!start.aiLlmEnabled) {
+      set((s) => aiStep(s));
+      return;
+    }
+    if (start.aiLlmPendingTp !== null) {
+      set((s) =>
+        rejectLlmIntentRequest(s, `正在等待 TP ${start.aiLlmPendingTp} 的 LLM 意图响应，请稍候`),
+      );
+      return;
+    }
+    await runWithLlmPending(start, (onPending, shouldContinue) =>
+      runAiLlmStep(start, getBoardIntentFetch(), onPending, shouldContinue),
+    );
+  },
+  aiLlmAutoPlay: async () => {
+    const start = useGameStore.getState();
+    if (!start.aiLlmEnabled) {
+      set((s) => aiAutoPlay(s));
+      return;
+    }
+    if (start.aiLlmPendingTp !== null) {
+      set((s) =>
+        rejectLlmIntentRequest(s, `正在等待 TP ${start.aiLlmPendingTp} 的 LLM 意图响应，请稍候`),
+      );
+      return;
+    }
+    await runWithLlmPending(start, (onPending, shouldContinue) =>
+      runAiLlmAutoPlay(start, getBoardIntentFetch(), AI_AUTO_MAX_STEPS, onPending, shouldContinue),
+    );
+  },
 }));

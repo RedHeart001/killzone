@@ -6,6 +6,18 @@ import {
   type AiTurnState,
   type DecisionSource,
 } from "../ai/driver";
+import {
+  LLM_WEIGHT_MAX,
+  LLM_WEIGHT_MIN,
+  assertTacticalSummarySafe,
+  buildTacticalSummary,
+  parseBoardIntentResult,
+  type BoardIntentParseResult,
+  type BoardIntentResult,
+  type TacticalSummary,
+} from "../ai/intent";
+import { observe, perspectiveTeam } from "../ai/observation";
+import { DEFAULT_WEIGHTS, mergeWeights } from "../ai/utility";
 import { createOpenPlayGame } from "../data/openPlay";
 import {
   DEFAULT_GAME_SEED,
@@ -43,7 +55,7 @@ import {
   SHOCKWAVE_TOKEN,
 } from "../engine/engine";
 import { KT3_PARAMS, type RuleParams } from "../engine/params";
-import { appendStep, createReplay, createReplaySession, replayGame } from "../engine/replay";
+import { appendStep, createReplay, createReplaySession, recordWeights, replayGame } from "../engine/replay";
 import { buildReport, type BattleReport } from "../engine/report";
 import { exportSnapshot, importSnapshot } from "../engine/snapshot";
 import { stateHash } from "../engine/canonical";
@@ -64,6 +76,7 @@ import type {
   ReplayLog,
   ReplayStep,
   TeamId,
+  Weights,
 } from "../engine/types";
 import {
   baseGap,
@@ -108,9 +121,11 @@ export type {
   ReplayStep,
   RuleParams,
   TeamId,
+  Weights,
 };
 export type { BoardEdge, CoverGrade };
 export type { AiChoice, AiTurnState, DecisionSource };
+export type { BoardIntentParseResult, BoardIntentResult, TacticalSummary };
 export {
   BOARD_EDGES,
   DEFAULT_GAME_SEED,
@@ -929,5 +944,115 @@ export function extendAiTurn(turn: AiTurnState, action: Action, tp: number): AiT
   return {
     tpWeights: turn.tpWeights,
     history: [...turn.history, { actorId: action.actorId, kind: action.kind, tp }],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 棋盘会话 LLM 战术意图（Stage 35，§40）
+// ---------------------------------------------------------------------------
+
+/**
+ * 棋盘会话的 LLM 意图记录（仅 UI 展示与核对用；不写入 GameState/快照/回放）。
+ * 生效权重已合并默认值并写入 `ReplayLog.llmWeights[tp]` 与 `AiTurnState.tpWeights[tp]`。
+ */
+export interface AiLlmRecord {
+  tp: number;
+  perspective: TeamId;
+  ok: boolean;
+  fallback: boolean;
+  intent: string | null;
+  reason: string | null;
+  error: string | null;
+  attempts: number;
+  provider: string | null;
+  llmUsed: boolean;
+  weights: Weights;
+}
+
+/** 与整局 AI 驱动 `prepareLlmIntent` 同口径：LLM 意图只在每个 TP 开场的 Strategy 掷骰前请求。 */
+export function llmIntentWindow(state: GameState): boolean {
+  return (
+    state.phase === "turning_point" &&
+    state.subPhase === "strategy" &&
+    state.strategyStep === "roll"
+  );
+}
+
+/**
+ * 从当前棋盘会话构造上送服务端的脱敏战况摘要：
+ * 经 `observe`（敌方无 order/隐藏台账/骰点，随机性只有不可逆承诺哈希）再 `buildTacticalSummary`
+ * 只保留公开字段，最后跑 `assertTacticalSummarySafe` 兜底。视角与 AI 决策同口径：
+ * 接管某阵营时取被接管阵营，否则取 `perspectiveTeam(state)`。
+ */
+export function boardTacticalSummary(
+  session: UiGameSession,
+  turn: AiTurnState = createAiTurnState(session.replay),
+  control: AiControl = "off",
+): TacticalSummary {
+  const state = session.state;
+  const perspective =
+    control !== "off" && state.teams.includes(control) ? control : perspectiveTeam(state);
+  const legal = legalActionsFor(state, session.params);
+  const obs = observe(state, perspective, legal, session.params, {
+    history: { actions: turn.history },
+  });
+  const summary = buildTacticalSummary(obs);
+  assertTacticalSummarySafe(summary);
+  return summary;
+}
+
+/** 合并 LLM 权重覆盖与默认权重（只接受默认表的键与 0..5 有限数字；无覆盖/非法时即默认权重）。 */
+export function mergeLlmWeights(weights?: Record<string, number>): Weights {
+  const normalized: Weights = {};
+  if (weights) {
+    for (const key of Object.keys(DEFAULT_WEIGHTS)) {
+      const value = weights[key];
+      if (
+        typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= LLM_WEIGHT_MIN &&
+        value <= LLM_WEIGHT_MAX
+      ) {
+        normalized[key] = value;
+      }
+    }
+  }
+  return mergeWeights(normalized);
+}
+
+/** 校验服务端 `POST /api/llm/board-intent` 响应（与 ai 层共用同一解析器）。 */
+export function parseBoardIntentResponse(raw: unknown): BoardIntentParseResult {
+  return parseBoardIntentResult(raw);
+}
+
+/**
+ * 把某个 TP 的生效权重记入回放日志（不可变复制，Zustand/React 能察觉更新）。
+ * 只写 `ReplayLog.llmWeights`，不改 GameState 与回放步骤；同一 TP 重复记录覆盖旧值。
+ */
+export function recordLlmWeightsForSession(
+  session: UiGameSession,
+  tp: number,
+  weights: Weights,
+): UiGameSession {
+  if (!Number.isInteger(tp) || tp < 0) {
+    throw new Error(`LLM 权重记录的 TP 序号非法：${String(tp)}`);
+  }
+  const nextReplay: ReplayLog = {
+    ...session.replay,
+    llmWeights: { ...session.replay.llmWeights },
+  };
+  recordWeights(nextReplay, tp, weights);
+  return { ...session, replay: nextReplay };
+}
+
+/** 把某个 TP 的生效权重同步到 AI 推演运行时（效用评分用），历史保持不变。 */
+export function recordLlmWeightsForTurn(
+  turn: AiTurnState,
+  tp: number,
+  weights: Weights,
+): AiTurnState {
+  return {
+    tpWeights: { ...turn.tpWeights, [tp]: { ...weights } },
+    history: turn.history,
   };
 }
