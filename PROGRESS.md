@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`2f376ed`（Stage 34）
+> 最新 HEAD：`39ab7d1`（Stage 35）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **46 个测试文件 / 501 项全部通过** |
+| `pnpm test` | **48 个测试文件 / 535 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -43,8 +43,9 @@
 - LLM 领域层：provider 配置校验、密钥密文/尾号/指纹台账、脱敏视图、连通性测试分类、备用链与回退。
 - 服务端 LLM 设置：SQLite `llm_provider/llm_secret/llm_assignment`、AES-256-GCM 本地密钥加密、`/api/llm/*` 路由、`/llm` 设置页。
 - AI 使用已保存配置：`readinessFor`、备用链装配、`POST /api/llm/ai-game` 服务端自演（无提供商时不发网络请求）。
-- 棋盘界面内 AI 推演面板：`AI 推演一步` / `AI 自动推演到终局`（无 LLM；每步仍走 `dispatchAction → applyAction → commit` 单入口）。
+- 棋盘界面内 AI 推演面板：`AI 推演一步` / `AI 自动推演到终局`（关闭 LLM 时不发网络、沿用无 LLM 推演；开启后见 Stage 35；每步仍走 `dispatchAction → applyAction → commit` 单入口）。
 - AI 单阵营接管（Stage 34）：AI 接管选择为关闭 / Alpha / Beta；开启时 AI 只允许/自动推进受控阵营的回合（系统流程动作可推进），停在人类回合或终局并给出中文提示；关闭时保持原 `AI 推演` 语义与回归。
+- LLM 战术意图接管当前棋盘会话（Stage 35）：每个 TP 开场（Strategy 掷骰前）经 `POST /api/llm/board-intent` 用服务端已保存配置请求意图/权重；只上送脱敏 `TacticalSummary` 并由服务端严格校验重建；无可用提供商/失败/超时/非法响应按 N1 退回默认权重；生效权重不可变写入 `ReplayLog.llmWeights[tp]` 与 `ai.tpWeights[tp]`（N2 可复现重放），提交仍只走 Action 单入口。
 
 ### 界面与知识库
 
@@ -52,7 +53,7 @@
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–34）
+## 3. M9 打磨阶段完成记录（Stage 16–35）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -76,8 +77,9 @@
 | 32 | objective 控制（APL contesting）与 `INITIATE TRANSMISSION` 任务动作 | `327e031` |
 | 33 | 任务规则/objective/VP/transmitting/Shockwave token/随机边的界面与战报展示 | `284f4f4` |
 | 34 | 棋盘 AI 仅接管单一阵营（关闭 / Alpha / Beta）与 AI 面板接管控件 | `2f376ed` |
+| 35 | 棋盘会话 LLM 战术意图接管（脱敏摘要、服务端校验/已保存配置、N1 回退与 `ReplayLog.llmWeights`） | `39ab7d1` |
 
-### Stage 28–34 关键约定
+### Stage 28–35 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -90,6 +92,8 @@
 - Stage 33 展示层全部由 `GameState` / `missionRules` 经 `viewModel.buildMissionView` 派生，`MissionPanel` 仅在该 VM 非空时渲染；`BattleReport.mission` 与 `ObjectiveControlRow.transmitting` 也仅在 `mode === "mission"` 且带 `missionRules` 时写入，开放对战、旧任务与冻结旧回放输出/哈希不变。
 - Stage 34 接管归属由 `engineBridge.pendingTeam(state)` 只读派生（与引擎闸门同口径）：setup/Strategy roll 系统流程为 `null`，deploy 未选边归 initiative、否则归 activeTeam，guardWindow 优先，pendingMove/activeOperativeId 取干员阵营，Strategy decide 归 initiativeDecider、gambits/Firefight 归 activeTeam；接管只约束 AI 推演，不放宽动作合法性，不改 `dispatchAction` 人类操作拦截与 Action 单入口。
 - Stage 34 `UiState.aiControl`（`"off" | TeamId`，初始与重置为 `"off"`，导入快照保留合法阵营否则回退 `"off"`）不写入 `GameState`/快照/回放，不影响状态哈希；`aiStep` 在非受控阵营回合 `rejectWithLog` 中文拒绝；`aiAutoPlay` 接管模式只推进系统流程与受控阵营，停在人类回合（`error: null` +「AI 自动推演暂停」info 日志与中文 notice）或终局，超步数仍明确报错；`AiPanel` 经 `viewModel.buildAiTakeoverVM` 派生接管下拉与状态提示（关闭模式旧文案与既有测试不变）。
+- Stage 35 规则口径不变（不新增官方规则取值、不改 Action 合法性与 `GameState` 字段）：LLM 只调整效用权重（0..5，沿用 `DEFAULT_WEIGHTS`），仅在每个 TP 开场 `turning_point/strategy/roll` 生效；`parseTacticalSummary` 严格重建脱敏摘要（任意层级禁 seed/order/骰点等隐藏键、未知字段、越界值，≤20000 字符），`parseBoardIntentResult` 校验 14 键响应（ok/fallback/weights 一致、权重 0..5、意图 ≤500 字符）；服务端 `requestBoardIntent` 用已保存 `llm_assignment`（缺省 `firefight`），无可用提供商不联网直接 `llmUsed:false/fallback:true/unavailable`；`POST /api/llm/board-intent` 参数非法/隐藏字段 400，无配置仍 200 回退。
+- Stage 35 客户端只 POST `{ summary }`（`engineBridge.boardTacticalSummary` 经 `observe → buildTacticalSummary → assertTacticalSummarySafe`，视角随接管阵营）；成功/回退两种结果都把合并默认值后的生效权重不可变写入 `ReplayLog.llmWeights[tp]` 与 `ai.tpWeights[tp]`（不改状态/步骤，导出导入快照保留权重并可 N2 重放），并记中文 info 日志（「LLM 战术意图生效」/「LLM 战术意图回退默认权重」）与 notice；等待期间过期结果丢弃（「LLM 意图结果已过期」），`aiLlmEnabled/aiLlmPendingTp/aiLlmLast` 仅存 `UiState`（重置归零、导入保留开关清 pending/last、不写回放/快照）；store 以 `llmRunEpoch` 与 `runWithLlmPending` 防止迟到响应/取消后的旧推演覆盖或继续请求，保留等待期间用户改的接管设置；关闭 LLM 时同步走 Stage 34 原路径不发网络；M8 API 路由数为 12。
 
 ## 4. 当前缺口与后续待办
 
@@ -111,7 +115,8 @@
 
 - 仍无第二支官方队伍数据；`.ros` 导入导出仍只支持 Legionaries 单 force 子集；`.rosz` 无导出。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
-- LLM 仅服务端自演，尚未接管当前棋盘会话；棋盘 AI 接管目前只用内置无 LLM 决策（行为树 + 效用评分），接管设置不随快照/回放持久化，无暂停/单步回退继续，未拦截玩家手动操作被接管阵营，自动推演仍为同步循环。
+- LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；取消为丢弃迟到结果并停止旧推演后续请求/提交，未接入 `AbortSignal` 中止底层 HTTP；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
+- 无暂停/单步回退继续；未拦截玩家手动操作被接管阵营；自动推演在两次 TP 等待之间仍为同步循环（受 `AI_AUTO_MAX_STEPS` 上限保护）。
 - 3D 棋盘（可选）未做。
 
 ## 5. 常用验证命令
