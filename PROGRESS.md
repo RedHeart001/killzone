@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`eb4315b`（Stage 39）
+> 最新 HEAD：`d0113bc`（Stage 40）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -84,7 +84,7 @@
 | 37 | LLM 意图请求取消接入 `AbortSignal`（关闭开关/重置/导入/新请求即中止底层 HTTP） | `df7b32f` |
 | 38 | 服务端 LLM 意图调用接入 `AbortSignal`（路由 `request.signal` 端到端到提供商，取消返回 `cancelled`） | `1bd4fe0` |
 | 39 | 从回放第 N 步分叉继续对局（截断回放前缀、重建 AI 历史/权重、复盘面板按钮） | `eb4315b` |
-| 40 | 第二支官方队伍 Angels of Death（[AOD] p.1–14 数据卡/武器/编成 + 注册表 + 跨队开放对战回归） | 待回填 |
+| 40 | 第二支官方队伍 Angels of Death（[AOD] p.1–14 数据卡/武器/编成 + 注册表 + 跨队开放对战回归） | `d0113bc` |
 
 ### Stage 28–40 关键约定
 
