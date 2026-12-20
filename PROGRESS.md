@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`284f4f4`（Stage 33）
+> 最新 HEAD：`2f376ed`（Stage 34）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **45 个测试文件 / 493 项全部通过** |
+| `pnpm test` | **46 个测试文件 / 501 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -44,6 +44,7 @@
 - 服务端 LLM 设置：SQLite `llm_provider/llm_secret/llm_assignment`、AES-256-GCM 本地密钥加密、`/api/llm/*` 路由、`/llm` 设置页。
 - AI 使用已保存配置：`readinessFor`、备用链装配、`POST /api/llm/ai-game` 服务端自演（无提供商时不发网络请求）。
 - 棋盘界面内 AI 推演面板：`AI 推演一步` / `AI 自动推演到终局`（无 LLM；每步仍走 `dispatchAction → applyAction → commit` 单入口）。
+- AI 单阵营接管（Stage 34）：AI 接管选择为关闭 / Alpha / Beta；开启时 AI 只允许/自动推进受控阵营的回合（系统流程动作可推进），停在人类回合或终局并给出中文提示；关闭时保持原 `AI 推演` 语义与回归。
 
 ### 界面与知识库
 
@@ -51,7 +52,7 @@
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–33）
+## 3. M9 打磨阶段完成记录（Stage 16–34）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -74,8 +75,9 @@
 | 31b | TP3 Devastating Report：Ready step D3+1 伤害与 Shockwave token | `67e4b49` |
 | 32 | objective 控制（APL contesting）与 `INITIATE TRANSMISSION` 任务动作 | `327e031` |
 | 33 | 任务规则/objective/VP/transmitting/Shockwave token/随机边的界面与战报展示 | `284f4f4` |
+| 34 | 棋盘 AI 仅接管单一阵营（关闭 / Alpha / Beta）与 AI 面板接管控件 | `2f376ed` |
 
-### Stage 28–32 关键约定
+### Stage 28–34 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -86,6 +88,8 @@
 - 运行时 `MissionActionRuntime` 不含 `name`/`source`，`missionRulesToRuntime` 仅在 `missionActions` 非空时写该可选键；`initiate_transmission` 已纳入 `ActionSpec` 可重建动作与快照校验。
 - controller 刷新限定在 `mode === "mission"` 且带 `missionRules` 的对局，只在可能改变争夺的动作 commit 完成后与 TP 结束时执行；`endTurningPoint` 先刷新并累计 `controlledTps` 再结算 transmitting VP；开放对战/旧任务状态哈希不变。
 - Stage 33 展示层全部由 `GameState` / `missionRules` 经 `viewModel.buildMissionView` 派生，`MissionPanel` 仅在该 VM 非空时渲染；`BattleReport.mission` 与 `ObjectiveControlRow.transmitting` 也仅在 `mode === "mission"` 且带 `missionRules` 时写入，开放对战、旧任务与冻结旧回放输出/哈希不变。
+- Stage 34 接管归属由 `engineBridge.pendingTeam(state)` 只读派生（与引擎闸门同口径）：setup/Strategy roll 系统流程为 `null`，deploy 未选边归 initiative、否则归 activeTeam，guardWindow 优先，pendingMove/activeOperativeId 取干员阵营，Strategy decide 归 initiativeDecider、gambits/Firefight 归 activeTeam；接管只约束 AI 推演，不放宽动作合法性，不改 `dispatchAction` 人类操作拦截与 Action 单入口。
+- Stage 34 `UiState.aiControl`（`"off" | TeamId`，初始与重置为 `"off"`，导入快照保留合法阵营否则回退 `"off"`）不写入 `GameState`/快照/回放，不影响状态哈希；`aiStep` 在非受控阵营回合 `rejectWithLog` 中文拒绝；`aiAutoPlay` 接管模式只推进系统流程与受控阵营，停在人类回合（`error: null` +「AI 自动推演暂停」info 日志与中文 notice）或终局，超步数仍明确报错；`AiPanel` 经 `viewModel.buildAiTakeoverVM` 派生接管下拉与状态提示（关闭模式旧文案与既有测试不变）。
 
 ## 4. 当前缺口与后续待办
 
@@ -107,7 +111,7 @@
 
 - 仍无第二支官方队伍数据；`.ros` 导入导出仍只支持 Legionaries 单 force 子集；`.rosz` 无导出。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
-- LLM 仅服务端自演，未接管当前棋盘会话；AI 推演未区分「只接管某一阵营」；无暂停/单步回退继续。
+- LLM 仅服务端自演，尚未接管当前棋盘会话；棋盘 AI 接管目前只用内置无 LLM 决策（行为树 + 效用评分），接管设置不随快照/回放持久化，无暂停/单步回退继续，未拦截玩家手动操作被接管阵营，自动推演仍为同步循环。
 - 3D 棋盘（可选）未做。
 
 ## 5. 常用验证命令
