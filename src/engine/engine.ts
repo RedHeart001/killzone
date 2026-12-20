@@ -504,7 +504,49 @@ export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam:
 
 /** 同一动作一次激活只能做一次，除非规则给了例外。[LR] p.1；例外如 [LG] p.6 的 Astartes */
 export function canRepeat(op: Operative, kind: ActionKind): boolean {
-  return !op.actionsUsed.has(kind) || op.repeatExceptions.has(kind);
+  if (!op.actionsUsed.has(kind)) return true;
+  if (op.repeatExceptions.has(kind)) return true;
+  // Astartes（[AOD] p.5 / [LG] p.6）：每次激活可做两次 Shoot 或两次 Fight（各至多 2 次，不能 2+2）。
+  if (op.astartes?.repeat === "shoot_fight_max2") {
+    if (kind === "shoot") return astartesKindCount(op, "shoot") < 2;
+    if (kind === "fight") return astartesKindCount(op, "fight") < 2;
+  }
+  return false;
+}
+
+/** Astartes 已用的 Shoot / Fight 次数（`astartesRepeatUsed` 缺省视为 0）。 */
+export function astartesKindCount(op: Operative, kind: "shoot" | "fight"): number {
+  const used = op.astartesRepeatUsed;
+  if (!used) return 0;
+  return kind === "shoot" ? used.shoot : used.fight;
+}
+
+/**
+ * Astartes 的「两次 Shoot 时至少一次必须用带 bolt 的武器」限制（[AOD] p.5）：
+ * 已经在本次激活射过一次非 bolt 武器、且本次要射的也不是 bolt 武器 ⇒ 拒绝。
+ * 返回 null 表示放行，返回字符串表示拒绝理由。
+ */
+export function astartesSecondShootRule(op: Operative, weaponName: string): string | null {
+  if (op.astartes?.shootBoltRequired !== true) return null;
+  if (astartesKindCount(op, "shoot") < 1) return null;
+  const isBolt = (name: string): boolean => /bolt/i.test(name);
+  if (isBolt(weaponName)) return null;
+  const firstId = op.astartesRepeatUsed?.firstShootWeaponId;
+  const first = firstId !== undefined ? op.weapons.find((w) => w.id === firstId) : undefined;
+  if (first && isBolt(first.name)) return null;
+  return `${op.id} 的 Astartes 第二次 Shoot 必须至少有一次用 bolt 武器（[AOD] p.5）`;
+}
+
+/**
+ * Astartes 的「两次 Shoot 都用 bolt sniper rifle / heavy bolter 时，第二次多花 1AP」（[AOD] p.5）：
+ * 返回第二次射击该武器应增加的 AP（0 或 1）。
+ */
+export function astartesExtraShootAp(op: Operative, weaponId: string): number {
+  const extra = op.astartes?.bothShootExtraApWeapons;
+  if (!extra || extra.length === 0) return 0;
+  if (!extra.includes(weaponId)) return 0;
+  if (astartesKindCount(op, "shoot") < 1) return 0;
+  return op.astartesRepeatUsed?.firstShootWeaponId === weaponId ? 1 : 0;
 }
 
 /**
@@ -897,6 +939,26 @@ function payCost(next: GameState, action: Action, before: GameState, cost: Actio
       if (action.kind === "hatchway_fight") actor.actionsUsed.add("fight");
       // 复合动作包含的其他动作（如移动中嵌入的 Operate Hatch，[TW] p.3）
       for (const extra of action.includesActions ?? []) actor.actionsUsed.add(extra);
+      // Astartes（[AOD] p.5 / [LG] p.6）：每次激活可做两次 Shoot 或两次 Fight 的计数。
+      // 只在带 Astartes 的干员第一次行动后写入（`astartesRepeatUsed` 缺省不写 ⇒ 旧状态哈希不变）。
+      if (actor.astartes?.repeat === "shoot_fight_max2") {
+        const used = actor.astartesRepeatUsed ?? { shoot: 0, fight: 0 };
+        if (action.kind === "shoot") {
+          const specWeaponId =
+            action.spec?.kind === "shoot" ? action.spec.weaponId : undefined;
+          // apply 已把实际选中的武器写入 weaponsUsed（末位就是本次动作的武器），作为未显式指定 weaponId 时的回退。
+          const usedWeaponId = specWeaponId ?? actor.weaponsUsed[actor.weaponsUsed.length - 1];
+          const firstShootWeaponId =
+            used.shoot === 0 ? (usedWeaponId ?? used.firstShootWeaponId) : used.firstShootWeaponId;
+          actor.astartesRepeatUsed = {
+            ...used,
+            shoot: used.shoot + 1,
+            ...(firstShootWeaponId !== undefined ? { firstShootWeaponId } : {}),
+          };
+        } else if (action.kind === "fight" || action.kind === "hatchway_fight") {
+          actor.astartesRepeatUsed = { ...used, fight: used.fight + 1 };
+        }
+      }
     }
     // 是否以减费 AP 做过 Breach（[TW] p.4「or vice versa」互斥用）
     if (action.kind === "breach" && cost.ap < action.cost.ap) {

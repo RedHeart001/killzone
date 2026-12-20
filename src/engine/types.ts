@@ -198,8 +198,27 @@ export interface Operative {
   counteractedThisTp: boolean;
   /** 阵营规则可允许无视 order 进行 counteract（如 Legionaries Astartes，[LG] p.6）。 */
   counteractAnyOrder: boolean;
+  /**
+   * Astartes（[AOD] p.5 / [LG] p.6）：
+   * - `repeat: "shoot_fight_max2"`：每次激活可做两次 Shoot 或两次 Fight（各至多 2 次，不能 2+2）；
+   * - `shootBoltRequired`：两次 Shoot 时至少一次必须用带 "bolt" 的武器；
+   * - `bothShootExtraApWeapons`：两次 Shoot 都用该武器时第二次多花 1AP（bolt sniper rifle / heavy bolter）。
+   * 缺省（undefined）= 无 Astartes 规则；旧状态/旧快照不写该键 ⇒ 状态哈希不变。
+   */
+  astartes?: {
+    repeat: "shoot_fight_max2";
+    shootBoltRequired: boolean;
+    bothShootExtraApWeapons: string[];
+  };
   /** 数据卡上出现的词/关键词原文（大写）；Breach 减费「has the word(s) on its datacard」用（[TW] p.4）。 */
   keywords: string[];
+  /**
+   * Astartes（[AOD] p.5 / [LG] p.6）本次激活计数：值为本次激活已执行的 `shoot`/`fight` 次数，
+   * `firstShootWeaponId` 记本次激活第一次 Shoot 用的武器（用于「两次 Shoot 至少一次 bolt」判定）。
+   * 可选字段：只有带 Astartes 的干员在首次行动后才写入（旧状态/旧快照不写该键 ⇒ 哈希不变）。
+   * 缺省等价 `{ shoot: 0, fight: 0 }`。
+   */
+  astartesRepeatUsed?: { shoot: number; fight: number; firstShootWeaponId?: string };
   /** 本次激活/反制是否以减费 AP 做过 Breach；用于「(or vice versa)」限制（[TW] p.4）。 */
   breachAtReducedCost: boolean;
   /** 本次激活/反制是否已经传送过（teleport pad，每激活限一次，[TW] p.5）。 */

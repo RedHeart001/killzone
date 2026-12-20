@@ -26,6 +26,8 @@ import {
   addCp,
   advanceTurn,
   applyAplPenalty,
+  astartesExtraShootAp,
+  astartesSecondShootRule,
   cloneState,
   emptyTeamRecord,
   enemiesInControlRange,
@@ -721,12 +723,25 @@ export function shoot(
     actorId,
     cost: { ap },
     spec,
+    /**
+     * Astartes（[AOD] p.5）：两次 Shoot 都用 bolt sniper rifle / heavy bolter 时第二次多花 1AP。
+     * 只在非反制（正常激活）时生效；只读当前状态与干员字段，不改状态。
+     */
+    effectiveCost(state, prm) {
+      const op = findOperative(state, actorId);
+      if (!op || state.counteracting) return { ap: prm.apCost.shoot };
+      const weapon = chooseShootWeapon(op, opts, false);
+      if (!weapon) return { ap: prm.apCost.shoot };
+      return { ap: prm.apCost.shoot + astartesExtraShootAp(op, weapon.id) };
+    },
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
       if (op.breachAtReducedCost) return false; // 减费 Breach 后不能 Shoot（[TW] p.4「or vice versa」）
       const weapon = chooseShootWeapon(op, opts, state.counteracting);
       if (!weapon) return false;
+      // Astartes（[AOD] p.5）：两次 Shoot 时至少一次必须用 bolt 武器。
+      if (astartesSecondShootRule(op, weapon.name) !== null) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
       const target = findOperative(state, targetId);
       if (!target) return false;
@@ -1425,6 +1440,7 @@ export function counteract(actorId: string, id = `counteract:${actorId}`): Actio
       const op = findOperative(next, actorId);
       if (op) {
         op.weaponsUsed = []; // 新的 counteraction 重新开始 Heavy 台账
+        delete op.astartesRepeatUsed; // 反制是新的动作窗口：重算 Astartes 限次
         op.breachAtReducedCost = false; // 新的 counteraction 重置减费 Breach 互斥
         op.teleportedThisActivation = false; // 反制不是上一次激活：重置传送限次（反制只允许一个动作，故至多传送一次）
       }
@@ -1474,6 +1490,7 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
       op.aplSpent = 0;
       op.actionsUsed = new Set();
       op.weaponsUsed = [];
+      delete op.astartesRepeatUsed; // Astartes 每次激活限次重置（缺省不写该键）
       op.breachAtReducedCost = false; // 新激活重置减费 Breach 互斥
       op.teleportedThisActivation = false; // 新激活重置传送限次
       next.activeOperativeId = op.id;
@@ -1712,6 +1729,7 @@ export function chooseInitiative(
         op.aplSpent = 0;
         op.actionsUsed = new Set();
         op.weaponsUsed = [];
+        delete op.astartesRepeatUsed; // Ready step：Astartes 本次激活限次清零
         op.breachAtReducedCost = false;
         op.teleportedThisActivation = false;
         op.counteractedThisTp = false;

@@ -2015,5 +2015,53 @@
 
 - 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。
 - 队伍选择不写入 `GameState`/快照/回放：导入快照按干员 `keywords` 推断回填（若快照含自定义/合成队伍则回落 `legionaries`，`initial` 重建可能失败但不阻塞恢复）。
-- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。
+- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；Chapter Tactics / ploys / 专属能力仍缺。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY` 仍缺（§12/§32.5 不变）；TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
+
+## 47. M9 打磨切片：Angels of Death 的 Astartes 规则（Stage 42，已实现）
+
+依据：§45.5 的「只登记数据，未实现队伍规则」缺口；[AOD] p.5 的 **Astartes**：
+「During each friendly ANGEL OF DEATH operative's activation, it can perform either two Shoot actions or two Fight actions. If it's two Shoot actions, a bolt weapon must be selected for at least one of them, and if it's a bolt sniper rifle or heavy bolter, 1 additional AP must be spent for the second action if both actions are using that weapon. Each friendly ANGEL OF DEATH operative can counteract regardless of its order.」本阶段只接入这一条；Chapter Tactics / ploys / 专属能力仍不做（§45.5）。**不改 `GameState` 既有字段语义、不写旧状态新键**（新字段只在 AOD 干员上出现）⇒ 冻结旧回放哈希不变。
+
+### 47.1 引擎字段（`src/engine/types.ts`）
+
+- `Operative.astartes?`（可选）：`{ repeat: "shoot_fight_max2"; shootBoltRequired: boolean; bothShootExtraApWeapons: string[] }` —— 由数据层在 `team.id === "angels_of_death"` 时写入；其它队伍不写（缺省 = 无 Astartes）。
+- `Operative.astartesRepeatUsed?`（可选）：`{ shoot: number; fight: number; firstShootWeaponId?: string }` —— 本次激活已执行的 Shoot/Fight 次数与第一次 Shoot 用的武器 id；**首次行动后才写入**（新激活、反制开始、Ready step 时 `delete`），缺省等价 `{ shoot: 0, fight: 0 }`。
+- 两键都在 AOD 干员上才出现；Legionaries / 合成队伍 / 冻结旧回放的状态完全不写 ⇒ **旧状态哈希逐位不变**。
+
+### 47.2 引擎规则（`src/engine/engine.ts`、`src/engine/actions.ts`）
+
+- **`canRepeat(op, kind)`**：除 `repeatExceptions` 外，`op.astartes?.repeat === "shoot_fight_max2"` 时 `shoot` 允许到 `astartesKindCount(op,"shoot") < 2`、`fight` 允许到 `< 2`（**各至多 2 次，不能 2+2**：Shoot+Shoot 后不能 Fight 两次、Fight+Fight 后不能 Shoot 两次；仍受 APL 与 `actionsUsed` 一次性规则约束）。
+- 新增导出 **`astartesKindCount(op, kind)`**、**`astartesSecondShootRule(op, weaponName)`**、**`astartesExtraShootAp(op, weaponId)`**：
+  - `astartesSecondShootRule`：仅当 `shootBoltRequired` 且本次激活已射过 1 次时生效——第二次 Shoot 的武器名不含 `bolt`（大小写不敏感）且**第一次用的也不是 bolt 武器**（`firstShootWeaponId` 查武器名）⇒ 返回拒绝理由（`shoot.canExecute` 据此返回 false）；
+  - `astartesExtraShootAp`：武器在 `bothShootExtraApWeapons`（bolt sniper rifle 三个档案 + heavy bolter 两个档案）且已射过一次且**第一次用的是同一把**（`firstShootWeaponId === weaponId`）⇒ 返回 1，否则 0。
+- **`shoot` 的 `effectiveCost`**：非反制时，若第二次同用加分武器 ⇒ `ap = params.apCost.shoot + astartesExtraShootAp(...)`（= 2AP）；`canExecute` 加 `astartesSecondShootRule` 校验。反制不适用（反制只有 1 个 1AP 动作）。
+- **`payCost`**：`actor.astartes?.repeat === "shoot_fight_max2"` 时在既有 `aplSpent/actionsUsed` 记录后递增 `astartesRepeatUsed.shoot`（`shoot` 动作；`guard` 视为 Shoot 但它是零移动守卫动作，按 Astartes 文本「two Shoot actions」不计入 — 详见 §47.5）或 `.fight`（`fight` / `hatchway_fight`）；第一次 Shoot 时用 `action.spec.weaponId ?? weaponsUsed 末位` 记 `firstShootWeaponId`（未显式指定 weaponId 时 `apply` 已把实际选中武器写入 `weaponsUsed`）。
+- **重置点**：`setOrder`（新激活）、`counteract`（开始反制）、Ready step（`chooseInitiative` 里的 `next.operatives.forEach`）都 `delete op.astartesRepeatUsed`；`endActivation` 不清（由下一次 `setOrder` / Ready step 清）。
+- **`counteractAnyOrder`**：数据层对 AOD 干员写 `true`（`roster.ts`）——引擎既有 `hasEligibleCounteract` / `activationGate` 的 `order === "engage" || counteractAnyOrder` 分支自然生效（无新代码）。
+- 快照校验（`snapshot.ts`）：可选 `astartes`（`repeat` 必须 `"shoot_fight_max2"`、`shootBoltRequired` 布尔、`bothShootExtraApWeapons` 字符串数组）与 `astartesRepeatUsed`（`shoot`/`fight` 整数 0..2、可选 `firstShootWeaponId` 非空字符串）；畸形被拒。
+- Observation（`src/ai/observation.ts`）：`OperativeView` 增加可选 `astartesRepeatUsed`（AI 看得到自己本次激活剩余次数）；`FORBIDDEN_ENEMY_KEYS` 加入 `"astartesRepeatUsed"`（敌方视图不得含该隐藏台账）。
+
+### 47.3 数据层（`src/data/roster.ts`）
+
+- `teamOperativeToEngine` 对 `team.id === "angels_of_death"` 写入 `astartes`（`repeat: "shoot_fight_max2"`、`shootBoltRequired: true`、`bothShootExtraApWeapons: ["bolt_sniper_rifle_executioner", "bolt_sniper_rifle_hyperfrag", "bolt_sniper_rifle_mortis", "heavy_bolter_focused", "heavy_bolter_sweeping"]`）与 `counteractAnyOrder: true`。Legionaries 仍写 `counteractAnyOrder: false`、无 `astartes`（旧行为不变）。
+
+### 47.4 测试（`tests/m9Astartes.test.ts` 11 项；全量 53 文件 585 项）
+
+- 数据转换：AOD 干员带 `astartes` / `counteractAnyOrder=true` / 无 `astartesRepeatUsed`；Legionaries 干员无 `astartes`、`counteractAnyOrder=false`。
+- 两次 Shoot（第一次 bolt、第二次任意）：两次合法、各 1AP、`astartesRepeatUsed.shoot` 递增、`firstShootWeaponId` 记录；第三次 Shoot 被拒。
+- bolt 武器限制：第一次 Plasma pistol（非 bolt）→ 第二次也非 bolt 被拒；第二次换 Bolt rifle 合法；`astartesSecondShootRule` 直接断言。
+- 两次都用 bolt sniper rifle / heavy bolter：第二次成本 `{ap: 2}`、`aplSpent` 1+2=3、第三次被 APL 拒绝；heavy bolter 同理；
+- 两次不同武器（auto bolt rifle→bolt rifle；sniper→bolt rifle）第二次仍 `{ap: 1}`。
+- 两次 Fight 合法、第三次被拒。
+- 非 Astartes 干员（Legionaries 夹具）第二次 Shoot 仍被拒；新激活 `setOrder` 重置计数（Astartes 新激活后可再做两次）。
+- 旧状态哈希不变：Legionaries 夹具干员没有 `astartes` / `astartesRepeatUsed` 键；`stateHash` 与旧一致。
+- 默认 AOD 军表转换后 `astartes.bothShootExtraApWeapons` 含 heavy bolter / bolt sniper rifle 各档案。
+- 全量：`pnpm typecheck`、`pnpm test`（53 文件 585 项，其中 Stage 42 新增 11 项）、`pnpm build` 均通过；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+
+### 47.5 口径说明与缺口（截至 Stage 42）
+
+- **Guard 不计入 Astartes 的 Shoot 计数**：`Guard` 视为 Shoot（[TW] p.7）用于「每次激活限一次」，但 Astartes 文本是「two Shoot actions」；本阶段 `payCost` 只对 `action.kind === "shoot"` 递增 `astartesRepeatUsed.shoot`（`guard` 的 `actionsUsed` 仍加上 `"shoot"`，因此 Guard 后仍不能再 Shoot，符合一次性规则）。如按官方 FAQ 需把 Guard 计入 Shoot 次数，只需在 `payCost` 的 shoot 分支加入 `"guard"` 并同步计数（已留注释）。
+- **第二次 Shoot 的 `effectiveCost` 用 `firstShootWeaponId` 判定「同一把」**：首射未显式给 `weaponId`（走 `shoot` 默认取第一把可用武器）时，用 `apply` 后写进 `weaponsUsed` 末位的实际武器回填；若首次因其它原因未写入 `weaponsUsed`（如 `aborted` 不会发生，因 `payCost` 只在成功后跑），则 `firstShootWeaponId` 缺省、第二次不 +1AP（保守）。
+- **未接入**：Chapter Tactics 8 项、Combat Doctrine / ploys / Faction Equipment、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）、`Seek Light` 细分（仍为单一 `seek`）、基座 32/40mm（仍 1" 占位）；界面不显示 `astartesRepeatUsed`（仅引擎/AI 使用）。
+- 任务包数据、真实地图坐标、`MISSION_REGISTRY`、TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘等既有缺口不变。

@@ -62,6 +62,8 @@ export interface OperativeView {
   weaponsUsed: string[];
   weaponUses: Record<string, number>;
   repeatExceptions: ActionKind[];
+  /** Astartes 本次激活已做的 Shoot/Fight 次数（[AOD] p.5；缺省视为 0/0）。 */
+  astartesRepeatUsed?: { shoot: number; fight: number; firstShootWeaponId?: string };
   keywords: string[];
   breachAtReducedCost: boolean;
   teleportedThisActivation: boolean;
@@ -196,6 +198,17 @@ function operativeView(op: Operative): OperativeView {
     weaponsUsed: [...op.weaponsUsed],
     weaponUses: { ...op.weaponUses },
     repeatExceptions: [...op.repeatExceptions],
+    ...(op.astartesRepeatUsed !== undefined
+      ? {
+          astartesRepeatUsed: {
+            shoot: op.astartesRepeatUsed.shoot,
+            fight: op.astartesRepeatUsed.fight,
+            ...(op.astartesRepeatUsed.firstShootWeaponId !== undefined
+              ? { firstShootWeaponId: op.astartesRepeatUsed.firstShootWeaponId }
+              : {}),
+          },
+        }
+      : {}),
     keywords: [...op.keywords],
     breachAtReducedCost: op.breachAtReducedCost,
     teleportedThisActivation: op.teleportedThisActivation,
@@ -418,6 +431,7 @@ const FORBIDDEN_ENEMY_KEYS = [
   "weaponsUsed",
   "weaponUses",
   "repeatExceptions",
+  "astartesRepeatUsed",
   "aplPenalties",
   "stunTurns",
   "breachAtReducedCost",

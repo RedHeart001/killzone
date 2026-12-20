@@ -269,15 +269,32 @@ export function teamOperativeToEngine<R extends string>(
     woundsCurrent: ds.wounds,
     aplSpent: 0,
     actionsUsed: new Set(),
-    // 阵营规则（Astartes 的重复 Shoot/Fight、无视 order 反制）尚未接入引擎（§13）
     repeatExceptions: new Set(),
+    // Angels of Death 的 Astartes（[AOD] p.5）：每次激活可做两次 Shoot 或两次 Fight、
+    // 两次 Shoot 至少一次用 bolt 武器、两次都用 bolt sniper rifle / heavy bolter 时第二次 +1AP；
+    // 且无论 order 都能 counteract。其它队伍不写该键（旧数据/旧哈希不变）。
+    ...(team.id === "angels_of_death"
+      ? {
+          astartes: {
+            repeat: "shoot_fight_max2" as const,
+            shootBoltRequired: true,
+            bothShootExtraApWeapons: [
+              "bolt_sniper_rifle_executioner",
+              "bolt_sniper_rifle_hyperfrag",
+              "bolt_sniper_rifle_mortis",
+              "heavy_bolter_focused",
+              "heavy_bolter_sweeping",
+            ],
+          },
+        }
+      : {}),
     activationState: "ready",
     activationStarted: false,
     order: null,
     statuses: new Set(),
     stunTurns: 0,
     counteractedThisTp: false,
-    counteractAnyOrder: false,
+    counteractAnyOrder: team.id === "angels_of_death",
     keywords: mark ? [...ds.keywords, mark] : [...ds.keywords],
     breachAtReducedCost: false,
     teleportedThisActivation: false,

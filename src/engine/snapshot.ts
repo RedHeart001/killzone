@@ -342,6 +342,22 @@ function validateOperative(raw: unknown, path: string, teams: readonly string[])
     booleanAt(op[key], `${path}.${key}`);
   }
   stringArrayAt(op.keywords, `${path}.keywords`);
+  if ("astartes" in op && op.astartes !== undefined) {
+    const astartes = recordAt(op.astartes, `${path}.astartes`);
+    if (astartes.repeat !== "shoot_fight_max2") {
+      throw new SnapshotError(`快照字段 ${path}.astartes.repeat 非法：${String(astartes.repeat)}`);
+    }
+    booleanAt(astartes.shootBoltRequired, `${path}.astartes.shootBoltRequired`);
+    stringArrayAt(astartes.bothShootExtraApWeapons, `${path}.astartes.bothShootExtraApWeapons`);
+  }
+  if ("astartesRepeatUsed" in op && op.astartesRepeatUsed !== undefined) {
+    const used = recordAt(op.astartesRepeatUsed, `${path}.astartesRepeatUsed`);
+    integerAt(used.shoot, `${path}.astartesRepeatUsed.shoot`, 0, 2);
+    integerAt(used.fight, `${path}.astartesRepeatUsed.fight`, 0, 2);
+    if ("firstShootWeaponId" in used && used.firstShootWeaponId !== undefined) {
+      nonEmptyStringAt(used.firstShootWeaponId, `${path}.astartesRepeatUsed.firstShootWeaponId`);
+    }
+  }
   const aplPenalties = arrayAt(op.aplPenalties, `${path}.aplPenalties`);
   aplPenalties.forEach((rawPenalty, index) => {
     const penaltyPath = `${path}.aplPenalties[${index}]`;
