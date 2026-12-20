@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`39ab7d1`（Stage 35）
+> 最新 HEAD：`a3a0b99`（Stage 36）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **48 个测试文件 / 535 项全部通过** |
+| `pnpm test` | **48 个测试文件 / 540 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -31,7 +31,7 @@
 
 ### 军表与数据驱动
 
-- Legionaries 官方数据卡与武器档案；`.ros` XML 导入导出、`.rosz` ZIP 只读导入（无第三方依赖，拒绝 ZIP64/加密/路径穿越等）。
+- Legionaries 官方数据卡与武器档案；`.ros` XML 导入导出、`.rosz` ZIP 导入导出（Stage 36 补齐导出；无第三方依赖，拒绝 ZIP64/加密/路径穿越等）。
 - 通用 `TeamDefinition` / `TeamRegistry` 与数据驱动开局；当前生产队伍数据仍只有 Legionaries。
 - 通用 `MissionDefinition` 数据模型、校验、注册表与 `createMissionGame`；生产 `MISSION_REGISTRY` 当前为空（不编造坐标/假任务）。
 - 通用 `unique` 数据卡专属动作重建工厂；生产 `UNIQUE_ABILITY_REGISTRY` 为空。
@@ -53,7 +53,7 @@
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–35）
+## 3. M9 打磨阶段完成记录（Stage 16–36）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -78,8 +78,9 @@
 | 33 | 任务规则/objective/VP/transmitting/Shockwave token/随机边的界面与战报展示 | `284f4f4` |
 | 34 | 棋盘 AI 仅接管单一阵营（关闭 / Alpha / Beta）与 AI 面板接管控件 | `2f376ed` |
 | 35 | 棋盘会话 LLM 战术意图接管（脱敏摘要、服务端校验/已保存配置、N1 回退与 `ReplayLog.llmWeights`） | `39ab7d1` |
+| 36 | `.rosz`（ZIP）导出与读写往返（确定性输出、CRC32、无第三方依赖） | `a3a0b99` |
 
-### Stage 28–35 关键约定
+### Stage 28–36 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -94,6 +95,8 @@
 - Stage 34 `UiState.aiControl`（`"off" | TeamId`，初始与重置为 `"off"`，导入快照保留合法阵营否则回退 `"off"`）不写入 `GameState`/快照/回放，不影响状态哈希；`aiStep` 在非受控阵营回合 `rejectWithLog` 中文拒绝；`aiAutoPlay` 接管模式只推进系统流程与受控阵营，停在人类回合（`error: null` +「AI 自动推演暂停」info 日志与中文 notice）或终局，超步数仍明确报错；`AiPanel` 经 `viewModel.buildAiTakeoverVM` 派生接管下拉与状态提示（关闭模式旧文案与既有测试不变）。
 - Stage 35 规则口径不变（不新增官方规则取值、不改 Action 合法性与 `GameState` 字段）：LLM 只调整效用权重（0..5，沿用 `DEFAULT_WEIGHTS`），仅在每个 TP 开场 `turning_point/strategy/roll` 生效；`parseTacticalSummary` 严格重建脱敏摘要（任意层级禁 seed/order/骰点等隐藏键、未知字段、越界值，≤20000 字符），`parseBoardIntentResult` 校验 14 键响应（ok/fallback/weights 一致、权重 0..5、意图 ≤500 字符）；服务端 `requestBoardIntent` 用已保存 `llm_assignment`（缺省 `firefight`），无可用提供商不联网直接 `llmUsed:false/fallback:true/unavailable`；`POST /api/llm/board-intent` 参数非法/隐藏字段 400，无配置仍 200 回退。
 - Stage 35 客户端只 POST `{ summary }`（`engineBridge.boardTacticalSummary` 经 `observe → buildTacticalSummary → assertTacticalSummarySafe`，视角随接管阵营）；成功/回退两种结果都把合并默认值后的生效权重不可变写入 `ReplayLog.llmWeights[tp]` 与 `ai.tpWeights[tp]`（不改状态/步骤，导出导入快照保留权重并可 N2 重放），并记中文 info 日志（「LLM 战术意图生效」/「LLM 战术意图回退默认权重」）与 notice；等待期间过期结果丢弃（「LLM 意图结果已过期」），`aiLlmEnabled/aiLlmPendingTp/aiLlmLast` 仅存 `UiState`（重置归零、导入保留开关清 pending/last、不写回放/快照）；store 以 `llmRunEpoch` 与 `runWithLlmPending` 防止迟到响应/取消后的旧推演覆盖或继续请求，保留等待期间用户改的接管设置；关闭 LLM 时同步走 Stage 34 原路径不发网络；M8 API 路由数为 12。
+
+- Stage 36 `.rosz` 导出（`src/data/rosz.ts`，§41）：`exportRosz(roster, { name?, deflate? })` 先 `exportRos`（含 `assertValidRoster`），再 `writeZipEntries` 自行写 ZIP（local header + central directory + EOCD，STORED/DEFLATE + CRC32，固定 1980-01-01 DOS 时间戳 ⇒ 同军表导出逐字节一致）；拒绝空归档、重复条目名、目录条目、`..`/绝对路径、单条目 > 16 MiB、条目数 > 4096、> 4 GiB（ZIP64）；导入口径不变（唯一 `.ros`、Legionaries 单 force）；不新增规则取值、无引擎/UI 改动。
 
 ## 4. 当前缺口与后续待办
 
@@ -113,7 +116,7 @@
 
 ### 其它
 
-- 仍无第二支官方队伍数据；`.ros` 导入导出仍只支持 Legionaries 单 force 子集；`.rosz` 无导出。
+- 仍无第二支官方队伍数据；`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；取消为丢弃迟到结果并停止旧推演后续请求/提交，未接入 `AbortSignal` 中止底层 HTTP；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无暂停/单步回退继续；未拦截玩家手动操作被接管阵营；自动推演在两次 TP 等待之间仍为同步循环（受 `AI_AUTO_MAX_STEPS` 上限保护）。
