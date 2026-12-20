@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`ffe76b0`（Stage 42）
+> 最新 HEAD：`406ec20`（Stage 43）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -87,7 +87,7 @@
 | 40 | 第二支官方队伍 Angels of Death（[AOD] p.1–14 数据卡/武器/编成 + 注册表 + 跨队开放对战回归） | `d0113bc` |
 | 41 | 界面可选对阵队伍（Legionaries / Angels of Death；先选队伍 → 点新开一局生效） | `f63b40c` |
 | 42 | Angels of Death 的 Astartes 规则（两次 Shoot/Fight、bolt 限制、两次同武器 +1AP、无视 order 反制） | `ffe76b0` |
-| 43 | Angels of Death 的 Chapter Tactics 第一批（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）+ 界面主/副选择 | 待回填 |
+| 43 | Angels of Death 的 Chapter Tactics 第一批（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）+ 界面主/副选择 | `406ec20` |
 
 ### Stage 28–43 关键约定
 
