@@ -10,6 +10,7 @@ import {
   fallBack,
   fight,
   finishMove,
+  firefightPloy,
   guard,
   hatchwayFight,
   initiateTransmission,
@@ -71,6 +72,7 @@ const SPEC_KINDS = [
   "choose_drop_zone",
   "choose_initiative",
   "strategic_gambit",
+  "firefight_ploy",
   "guard",
   "end_activation",
   "counteract",
@@ -346,7 +348,8 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       spec = { ...spec, chosenTeam: c.nonEmptyString(raw.chosenTeam, "action.chosenTeam") };
       break;
     }
-    case "strategic_gambit": {
+    case "strategic_gambit":
+    case "firefight_ploy": {
       spec = { ...spec, ployId: c.nonEmptyString(raw.ployId, "action.ployId") };
       break;
     }
@@ -473,6 +476,8 @@ export function actionFromSpec(
       return chooseInitiative(spec.actorId, spec.chosenTeam, params, spec.id);
     case "strategic_gambit":
       return strategicGambit(spec.actorId, spec.ployId, params, spec.id);
+    case "firefight_ploy":
+      return firefightPloy(spec.actorId, spec.ployId, params, spec.id);
     case "guard":
       return guard(spec.actorId, params, spec.id);
     case "end_activation":

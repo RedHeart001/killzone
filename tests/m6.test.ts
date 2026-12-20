@@ -488,7 +488,7 @@ describe("M6 视图模型：阶段指示器、比分条、激活序列、动作�
     expect(selectView(selected).highlights.focusActorId).toBe("a1");
   });
 
-  it("阶段指示器覆盖 TP2 与终局，gambit 阶段注明只能 Pass", () => {
+  it("阶段指示器覆盖 TP2 与终局，gambit 阶段注明可使用战略诡计或 Pass", () => {
     const tp2 = makeDeployedState({
       tp: 2,
       subPhase: "strategy",
@@ -504,7 +504,7 @@ describe("M6 视图模型：阶段指示器、比分条、激活序列、动作�
     expect(p2.steps[2]).toMatchObject({ key: "tp1", done: true, active: false });
     expect(p2.title).toContain("第 2 / 4 TP");
     expect(p2.subtitle).toContain("战略诡计");
-    expect(p2.notes.join("")).toContain("只开放 Pass");
+    expect(p2.notes.join("")).toContain("Strategy / Firefight ploy");
     expect(p2.notes.join("")).toContain("scout");
 
     const tp2Queue = buildActivationQueue(tp2);
@@ -1346,8 +1346,10 @@ describe("M6 验收：仅通过界面控制器完成一整局（setup → deploy
             expect(scoreTeam.hasInitiative).toBe(after.initiative === team);
           }
           expect(v2.phase.subtitle).toContain("战略诡计");
-          expect(v2.phase.notes.join("")).toContain("只开放 Pass");
-          expect(v2.actionBar.sections.find((sec) => sec.id === "flow")?.hint).toContain("只能 Pass");
+          expect(v2.phase.notes.join("")).toContain("Strategy / Firefight ploy");
+          expect(v2.actionBar.sections.find((sec) => sec.id === "flow")?.hint).toContain(
+            "连续双方 Pass",
+          );
         } else if (s.strategyStep === "gambits") {
           const option = view.actionBar.sections
             .find((sec) => sec.id === "flow")!

@@ -7,6 +7,7 @@ import {
   AOD_WEAPONS,
   type AodChapterTacticDef,
 } from "./angelsOfDeath";
+import { LEGIONARY_PLOYS } from "./ploys";
 import { buildTeamRegistry, type TeamDatasheet, type TeamDefinition, type TeamRegistry } from "./team";
 import {
   LEGIONARY_ARCHETYPES,
@@ -65,6 +66,7 @@ export const LEGIONARIES_TEAM: TeamDefinition = {
   weaponOptions: LEGIONARY_WEAPON_OPTIONS,
   archetypes: LEGIONARY_ARCHETYPES,
   factionRules: LEGIONARY_FACTION_RULES,
+  ploys: LEGIONARY_PLOYS,
   source: "[LG] p.1–4, p.14",
 };
 

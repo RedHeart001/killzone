@@ -63,6 +63,49 @@ function ensureRoll(values: number[], expected: number): number[] {
   return values;
 }
 
+/** 本 TP 该阵营是否已使用某个 Strategy ploy（gambitsUsed 在每 TP Ready step 重置）。 */
+function teamUsedStrategyPloy(state: GameState, team: TeamId, ployId: string): boolean {
+  return (state.gambitsUsed[team] ?? []).includes(ployId);
+}
+
+/**
+ * FICKLE FATES（[LG] p.7, p.11）第一段：友方 LEGIONARY 射击 ready 敌方时，
+ * 本次攻击骰视为拥有 Balanced；若武器原本已有 Balanced，则视为拥有 Relentless。
+ * 只返回给 rollAttackDice 使用的临时副本，不改武器数据、不改状态。
+ */
+function fickleFatesAttackWeapon(
+  state: GameState,
+  attacker: Operative,
+  target: Operative,
+  weapon: Weapon,
+): Weapon {
+  if (weapon.kind !== "ranged") return weapon;
+  if (!attacker.keywords.includes("LEGIONARY")) return weapon;
+  if (target.team === attacker.team || target.activationState !== "ready") return weapon;
+  if (!teamUsedStrategyPloy(state, attacker.team, "fickle_fates")) return weapon;
+  if (hasRule(weapon, "balanced")) {
+    if (hasRule(weapon, "relentless")) return weapon;
+    return { ...weapon, rules: [...weapon.rules, { type: "relentless" }] };
+  }
+  return { ...weapon, rules: [...weapon.rules, { type: "balanced" }] };
+}
+
+/** BLOOD FOR THE BLOOD GOD（[LG] p.6, p.11）第二段：友方 LEGIONARY KHORNE 近战武器两值 Dmg +1（上限 7）。 */
+function fightWeaponDamage(
+  state: GameState,
+  operative: Operative,
+  weapon: Weapon,
+): { dmgNormal: number; dmgCrit: number } {
+  const base = { dmgNormal: weapon.dmgNormal, dmgCrit: weapon.dmgCrit };
+  if (weapon.kind !== "melee") return base;
+  if (!operative.keywords.includes("LEGIONARY") || !operative.keywords.includes("KHORNE")) return base;
+  if (!teamUsedStrategyPloy(state, operative.team, "blood_for_the_blood_god")) return base;
+  return {
+    dmgNormal: Math.min(7, weapon.dmgNormal + 1),
+    dmgCrit: Math.min(7, weapon.dmgCrit + 1),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // 攻击骰
 // ---------------------------------------------------------------------------
@@ -620,7 +663,8 @@ export function resolveShootSequence(
   if (!attacker || !target) throw new Error("resolveShootSequence：攻击方或目标不存在");
 
   const cover = opts.coverOverride ?? inCover(state, attacker, target, params);
-  const attack = rollAttackDice(attacker, weapon, params, roller, opts.hitWorsen ?? 0);
+  const attackWeapon = fickleFatesAttackWeapon(state, attacker, target, weapon);
+  const attack = rollAttackDice(attacker, attackWeapon, params, roller, opts.hitWorsen ?? 0);
 
   const dev = applyDevastating(state, attackerId, targetId, weapon, attack.criticals, observer);
 
@@ -867,6 +911,8 @@ export function resolveFight(
   const attacker = findOperative(state, attackerId);
   const defender = findOperative(state, defenderId);
   if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
+  const attackerDamage = fightWeaponDamage(state, attacker, attackerWeapon);
+  const defenderDamage = fightWeaponDamage(state, defender, defenderWeapon);
 
   // Fight assist（Stage 49 §54；[W-CR] Core Rules › Fight › 3. Roll Attack Dice）：
   // 双方各自统计；Hit 每名助手改善 1（规则原文线性叠加，不设上限）。
@@ -963,6 +1009,8 @@ export function resolveFight(
     const oppId = attackerTurn ? defenderId : attackerId;
     const selfWeapon = attackerTurn ? attackerWeapon : defenderWeapon;
     const oppWeapon = attackerTurn ? defenderWeapon : attackerWeapon;
+    const selfDamage = attackerTurn ? attackerDamage : defenderDamage;
+    const oppDamage = attackerTurn ? defenderDamage : attackerDamage;
     const selfHp = wounds(selfId);
     const oppHp = wounds(oppId);
     const oppBrutal = hasRule(oppWeapon, "brutal");
@@ -975,16 +1023,16 @@ export function resolveFight(
     let choice: FightChoice | null = null;
 
     // 1. 直接击倒
-    if (selfN > 0 && selfWeapon.dmgNormal >= oppHp) {
+    if (selfN > 0 && selfDamage.dmgNormal >= oppHp) {
       choice = { action: "strike", die: "normal" };
-    } else if (selfC > 0 && selfWeapon.dmgCrit >= oppHp) {
+    } else if (selfC > 0 && selfDamage.dmgCrit >= oppHp) {
       choice = { action: "strike", die: "critical" };
     }
 
     // 2. 挡住对方下一手的致命骰
     if (!choice && oppN + oppC > 0) {
-      const killerCrit = oppC > 0 && oppWeapon.dmgCrit >= selfHp;
-      const killerNormal = oppN > 0 && oppWeapon.dmgNormal >= selfHp;
+      const killerCrit = oppC > 0 && oppDamage.dmgCrit >= selfHp;
+      const killerNormal = oppN > 0 && oppDamage.dmgNormal >= selfHp;
       const canBlockTarget = (target: "normal" | "critical"): boolean => {
         // DUELLER（[AOD] p.4）：normal success 可以 1 挡 1 挡掉 critical（敌方武器带 Brutal 时无效）。
         if (target === "critical") return selfC > 0 || (selfDueller && selfN > 0 && !oppBrutal);
@@ -1030,7 +1078,7 @@ export function resolveFight(
         }
       }
 
-      const dmg = choice.die === "critical" ? selfWeapon.dmgCrit : selfWeapon.dmgNormal;
+      const dmg = choice.die === "critical" ? selfDamage.dmgCrit : selfDamage.dmgNormal;
       recordDamage(
         state,
         observer,

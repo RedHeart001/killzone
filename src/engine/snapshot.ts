@@ -616,6 +616,17 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
   for (const team of teams) booleanAt(gambitPassed[team], `state.gambitPassed.${team}`);
   const gambitsUsed = teamKeysRecordAt(state.gambitsUsed, teams, "state.gambitsUsed");
   for (const team of teams) stringArrayAt(gambitsUsed[team], `state.gambitsUsed.${team}`);
+  // 可选键：旧状态不含该键；存在时必须覆盖本局所有阵营且值为字符串数组。
+  if (state.firefightPloysUsed !== undefined) {
+    const firefightPloysUsed = teamKeysRecordAt(
+      state.firefightPloysUsed,
+      teams,
+      "state.firefightPloysUsed",
+    );
+    for (const team of teams) {
+      stringArrayAt(firefightPloysUsed[team], `state.firefightPloysUsed.${team}`);
+    }
+  }
 
   const dropZones = recordAt(state.dropZones, "state.dropZones");
   for (const [team, zone] of Object.entries(dropZones)) {

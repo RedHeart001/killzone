@@ -16,6 +16,7 @@ import {
   matchTeamsLabel,
   operativeApl,
   pendingTeam,
+  ployDisplayNameForSide,
   rosterSummaryText,
   summarizeRoster,
   teamDisplayName,
@@ -607,7 +608,9 @@ export function describeAction(action: Action, state: GameState, params: RulePar
     case "spend_cp":
       return `${actor} 花费 ${spec.cpCost}CP（${spec.reason}）`;
     case "strategic_gambit":
-      return `${teamLabel(action.actorId)} 使用战略诡计 ${spec.ployId}`;
+      return `${teamLabel(action.actorId)} 使用战略诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}`;
+    case "firefight_ploy":
+      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}`;
   }
   void params;
   return `${actor} · ${action.kind}`;
@@ -693,7 +696,7 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
       } else if (state.strategyStep === "decide") {
         subtitle = `先手选择（侦察映射）：${teamLabel(state.initiativeDecider)} 决定本 TP 先手归属；随后按 TP 发放 CP 并翻回 ready。`;
       } else {
-        subtitle = `战略诡计轮次：${teamLabel(state.activeTeam)} 行动。本地缺少战略诡计数据，只能 Pass（连续两次 Pass 进入火拼阶段）。`;
+        subtitle = `战略诡计轮次：${teamLabel(state.activeTeam)} 行动。可使用战略诡计（Strategy ploy）或 Pass（连续两次 Pass 进入火拼阶段）。`;
       }
     } else {
       title = `第 ${state.tp} / ${params.turningPoints} TP · 火拼阶段`;
@@ -736,7 +739,9 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
     );
   }
   if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "gambits") {
-    notes.push("本地免费 PDF 未提供战略诡计（ploy）数据：只开放 Pass，不编造 ploy 效果；CP 计数条仍然常驻。");
+    notes.push(
+      "已登记队伍的 Strategy / Firefight ploy 可在动作面板使用（未接入效果者显式标注，不伪造 ploy 效果）；CP 计数条仍然常驻。",
+    );
   }
   if (state.phase === "game_end") {
     notes.push("点击「新开一局」或输入新种子可重开；同种子同动作序列可复现（N2）。");
@@ -1307,6 +1312,10 @@ export function buildActionBar(
       push("order", optionOf(action, index, { group: "order" }));
       return;
     }
+    if (action.kind === "strategic_gambit" || action.kind === "firefight_ploy") {
+      push("ploy", optionOf(action, index, { group: "ploy" }));
+      return;
+    }
     if (FLOW_KINDS.includes(action.kind)) {
       push("flow", optionOf(action, index, { group: "flow" }));
       return;
@@ -1348,11 +1357,19 @@ export function buildActionBar(
   if (state.phase === "deploy" && Object.keys(state.dropZones).length === 0) {
     flowHint = "点击棋盘上的边或下面的按钮选择部署边；对边自动归对手。";
   } else if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "gambits") {
-    flowHint = "本地无战略诡计数据：只能 Pass。连续双方 Pass 后进入火拼阶段。";
+    flowHint = `Pass 后轮到对方；连续双方 Pass 后进入火拼阶段。战略诡计见「使用 Ploy」区（消耗 ${params.ployCostCp}CP）。`;
   } else if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "decide") {
     flowHint = `TP1 双方各 +${params.firstStrategyPhaseCp}CP；之后先手 +${params.laterStrategyPhaseCp.withInitiative}CP、后手 +${params.laterStrategyPhaseCp.withoutInitiative}CP。`;
   }
   addSection("flow", "流程动作", flowHint);
+
+  let ployHint: string | undefined;
+  if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "gambits") {
+    ployHint = `Strategy ploy：消耗 ${params.ployCostCp}CP，每个战略诡计每 TP 限一次。`;
+  } else if (state.phase === "turning_point" && state.subPhase === "firefight") {
+    ployHint = `Firefight ploy：消耗 ${params.ployCostCp}CP，除 Command Re-roll 外每种每 TP 限一次。`;
+  }
+  addSection("ploy", "使用 Ploy", ployHint);
 
   addSection(
     "order",

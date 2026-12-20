@@ -1755,6 +1755,8 @@ export function chooseInitiative(
       next.activeOperativeId = null;
       next.gambitPassed = emptyTeamRecord(next.teams, () => false);
       next.gambitsUsed = emptyTeamRecord(next.teams, () => []);
+      // Firefight ploy 每 TP 限次记录在 Ready step 重置；仅在键存在时删除，保持旧状态哈希不变。
+      if (next.firefightPloysUsed !== undefined) delete next.firefightPloysUsed;
 
       // TP3 任务规则 Ready step 效果（[HG] p.2 Devastating Report；§36）：
       // 先按 operative id 升序逐个掷 D3+1 伤害（D3 = ceil(D6/2)，分别掷骰），移除失能者；
@@ -1864,6 +1866,42 @@ export function strategicGambit(
       };
       next.gambitPassed = { ...next.gambitPassed, [teamId]: false };
       next.activeTeam = otherTeam(next, teamId);
+      return next;
+    },
+  };
+}
+
+/**
+ * 使用一个 FIREFIGHT PLOY：1CP，除 Command Re-roll 外每种每 TP 每方限一次。
+ * actorId 为阵营 id（玩家在用 ploy，不是某枚干员做动作）；结算窗口由具体 ploy 原文决定。
+ */
+export function firefightPloy(
+  teamId: string,
+  ployId: string,
+  params: RuleParams,
+  id = `flow:firefightPloy:${teamId}:${ployId}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "firefight_ploy", actorId: teamId, ployId };
+  return {
+    id,
+    kind: "firefight_ploy",
+    actorId: teamId,
+    cpReason: "firefight_ploy",
+    cost: { ap: 0, cp: params.ployCostCp },
+    spec,
+    canExecute(state) {
+      if (!state.teams.includes(teamId)) return false;
+      if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
+      if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) return false;
+      return (state.cp[teamId] ?? 0) >= params.ployCostCp;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      const previous = next.firefightPloysUsed;
+      const updated: Record<string, string[]> = {};
+      for (const team of next.teams) updated[team] = [...(previous?.[team] ?? [])];
+      updated[teamId] = [...(updated[teamId] ?? []), ployId];
+      next.firefightPloysUsed = updated;
       return next;
     },
   };

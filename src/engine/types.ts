@@ -71,6 +71,7 @@ export const ACTION_KINDS = [
   "choose_initiative", // 决定权持有者指定 initiative 归属，并执行 CP 发放与 ready
   "pass_gambit", // Strategic gambit 轮次里 pass
   "strategic_gambit", // 使用一个 strategy ploy
+  "firefight_ploy", // 使用一个 firefight ploy（actorId 为阵营 id）
   "counteract", // 对方无 ready 干员时，选一名 expended 且 Engage（或有例外）的友方开始反制
   "skip_counteract", // 放弃本次 counteract 机会（或取消尚未做动作的反制）
 ] as const;
@@ -499,6 +500,11 @@ export interface GameState {
   gambitPassed: Record<TeamId, boolean>;
   /** 本 TP 每个玩家已用过的 strategic gambit id（每个 STRATEGIC GAMBIT 每 TP 限一次）。 */
   gambitsUsed: Record<TeamId, string[]>;
+  /**
+   * 本 TP 每个玩家已用过的 firefight ploy id（除 Command Re-roll 外每 TP 每种限一次）。
+   * 可选键：只在一方首次使用 firefight ploy 后写入；旧状态不含该键，状态哈希不变。
+   */
+  firefightPloysUsed?: Record<TeamId, string[]>;
   /** 任务给定的双方部署区（英寸坐标多边形）；deploy 只认这里。 */
   dropZones: Record<TeamId, Point[]>;
   operatives: Operative[];
@@ -670,6 +676,7 @@ export type ActionSpec =
     }
   | { id: string; kind: "choose_initiative"; actorId: string; chosenTeam: TeamId }
   | { id: string; kind: "strategic_gambit"; actorId: string; ployId: string }
+  | { id: string; kind: "firefight_ploy"; actorId: string; ployId: string }
   | {
       /**
        * 数据卡专属动作（M9 打磨 §25）：`abilityId` 指向一份注册的数据卡能力定义；

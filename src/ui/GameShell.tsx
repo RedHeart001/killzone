@@ -429,10 +429,11 @@ export function GameShell() {
       <footer className="app-footer">
         <strong>实现口径（v4 M6 / rules-notes §18）：</strong>
         第 3 版没有独立 scout 阶段——部署即 Conceal；v4 的「侦察先后手与移动范围」映射为部署选边、逐模型部署区高亮与
-        Strategy phase 的先后手选择（roll / choose initiative）。本地缺少战略诡计（ploy）与点数数据：新开一局默认为
+        Strategy phase 的先后手选择（roll / choose initiative）。本地暂无点数（pts）数据：新开一局默认为
         <strong> 无任务开放对战</strong>（VP 保留 <code>vp_comparison</code> 钩子并恒为 0–0）；载入带{" "}
         <code>missionRules</code> 的任务对局时，界面展示 objective 控制、任务 VP 条件、transmitting、Shockwave token
-        与随机 Massif Ballistus 边（任务地图坐标仍不编造）。战略诡计轮次只能 Pass；UI 与引擎之间只经{" "}
+        与随机 Massif Ballistus 边（任务地图坐标仍不编造）。已登记 Legionaries 的 Strategy / Firefight ploy
+        框架与首批效果（未接入效果者显式标注，不伪造）；战略诡计轮次可使用战略诡计或 Pass。UI 与引擎之间只经{" "}
         <code>Action</code> 单入口（<code>engineBridge.applyAction → commit</code>）。
       </footer>
     </div>

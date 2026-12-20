@@ -303,6 +303,7 @@
   - **Mutability and Change**：TZEENTCH 友方激活时，本激活 APL +1 但同一动作不能做两次；WARRIOR 本 TP 不能改关键词 [LG] p.7, p.11
   - **Malignant Aura**：NURGLE 友方射击选目标时，本动作内对 3" 内敌方（含次要目标）远程武器获得 Piercing 1 [LG] p.8
   - **Sickening Captivation**：SLAANESH 友方激活中做动作前后，选 4" 内可见敌方，其下次激活结束前 APL −1 [LG] p.8
+- **Stage 51（§56）现状**：Ploy 框架（Strategy / Firefight ploy 动作、每 TP 限次、CP 台账、快照与回放）已接入；Legionaries 8 条 ploy 数据已登记并显式标注接入状态；效果仅接入 **Blood for the Blood God 第二段**（KHORNE 近战两值 Dmg +1，上限 7）与 **Fickle Fates 第一段**（射击 ready 敌方获得 Balanced / 已有则 Relentless），其余 6 条及两 effect 的其余段落未实现（详见 §56.3）。
 - **Faction equipment**：
   - **Warded Armour（STRATEGIC GAMBIT）**：选一名友方 LEGIONARY，直到下个 Strategy phase 的 Ready step，其 Save 变为 2+ [LG] p.8
   - **Tainted Rounds**：每 TP 一次，友方 LEGIONARY 做 Shoot 选 bolt pistol / boltgun 时，该动作结束前武器获得 Rending [LG] p.8
@@ -2400,3 +2401,50 @@
 - `.ros` / `.rosz` 导入仍只支持 Legionaries 单 force 子集，Angels of Death 军表导入/导出仍明确拒绝；无军表编辑器、无选择/移除干员或装备的界面；`.rosz` 导入仍不校验 CRC32、不解析 `.gst`，导出不写目录条目/extra/UTF-8 文件名 flag（§26.4/§41.3 不变）。
 - 自定义军表只在建立当前会话时记录在 `session.rosters`（不写入快照/回放）；从快照恢复的会话无法反推军表定义，导出按钮禁用；自定义军表对局从快照恢复时若默认军表无法重建初始状态，战报/回看按既有口径退化为终局口径。
 - 新开一局的状态哈希因自定义军表内容而不同（这是预期：干员与装备来自导入文件）；未提供自定义军表的默认开局哈希与旧版本保持一致，冻结旧回放哈希不变。
+
+## 56. M9 打磨切片：S2 Ploy 框架 + 首批效果（Stage 51，已实现）
+
+依据：`[LR] p.1`「Ploys cost 1CP each」与每 TP 每方每种限一次（Command Re-roll 除外）；`[LG] p.6–8` Legionaries STRATEGY / FIREFIGHT PLOYS 原文，勘误 `[LG] p.10–11`。本阶段新增 `firefight_ploy` 动作种类与 `firefightPloysUsed` 可选状态键，并接入两条 Strategy ploy 的各一段效果；不改 `spend_cp` 旧语义，不改开放对战与旧回放状态哈希。
+
+### 56.1 数据模型（`src/data/ploys.ts`、`src/data/team.ts`、`src/data/teams.ts`）
+
+- 新增 `LEGIONARY_PLOYS` 共 8 条（4 Strategy + 4 Firefight），逐条保存官方名、`kind`、`faction`、`cpCost`（均为 1）、`phase`（使用时机原文摘要）、`text`（官方英文原文）、`source` 与 `implemented` / `effects`：
+  - Strategy：`blood_for_the_blood_god`（`[LG] p.6, p.11`）、`implacable`（`[LG] p.6, p.11`）、`quicksilver_speed`（`[LG] p.7, p.11`）、`fickle_fates`（`[LG] p.7, p.11`）；
+  - Firefight：`unending_bloodshed`（`[LG] p.7`）、`mutability_and_change`（`[LG] p.7, p.11`）、`malignant_aura`（`[LG] p.8`）、`sickening_captivation`（`[LG] p.8`）。
+- `TeamDefinition` 新增可选 `ploys?: readonly TeamPloy[]`；`validateTeamDefinition` 校验数组形状、id 非空唯一、`name`/`phase`/`text`/`source` 非空、`kind` ∈ strategy/firefight、`cpCost` 正整数、`implemented` 布尔、`effects` 字符串数组且无空值；`LEGIONARIES_TEAM` 挂载 8 条，Angels of Death 暂未登记 ploy。
+- `implemented` 仅对已接入引擎的效果为 `true`：当前仅 `blood_for_the_blood_god`（`khorne_melee_dmg_plus_1_cap_7`）与 `fickle_fates`（`grant_balanced_or_relentless_vs_ready`）两条；其余 6 条为 `false`、`effects: []`，界面显式标注「（效果未接入）」，不伪造效果。
+
+### 56.2 框架（`types.ts` / `actions.ts` / `engine.ts` / `actionSpec.ts` / `snapshot.ts` / `ai/utility.ts`）
+
+- `ActionKind` 新增 `firefight_ploy`；`ActionSpec` 联合新增 `{ id, kind: "firefight_ploy", actorId, ployId }`，`checkActionSpec` / `actionFromSpec` / `SPEC_KINDS` 与快照动作白名单同步接入。
+- 新增动作工厂 `firefightPloy(teamId, ployId, params, id?)`：`actorId` 为阵营 id（玩家在使用 ploy，不是某枚干员做动作）；成本 `{ ap: 0, cp: params.ployCostCp }`，`cpReason: "firefight_ploy"`（扣 CP 理由沿用旧 `firefight_ploy` 条目，台账一致）；`canExecute` 要求本局含该阵营、处于 `turning_point` 的 `firefight` 子阶段、本 TP 该阵营未用过该 ployId、CP 足够；`apply` 只写 `firefightPloysUsed` 的全队记录并追加该 id。闸门由 `activationGate` / `payCost` 统一保证，只有 `commit` 成功才扣 CP。
+- 既有 `strategicGambit` 语义不变：仍只在 `strategy` 的 `gambits` 轮次由 `activeTeam` 使用，记入既有 `gambitsUsed`（每 TP 重置），同样走 `params.ployCostCp` 与 `cpReason: "strategic_gambit"`。本阶段**未新增** Strategy ploy 的额外触发窗口校验，也不改 `spend_cp`。
+- `GameState.firefightPloysUsed?: Record<TeamId, string[]>` 为**条件写入**的可选键：只在一方首次使用 firefight ploy 后写入（写全队键，避免半截 record）；`enterTurningPoint` 与 `chooseInitiative` 的 Ready step 仅在键存在时 `delete`，旧状态/旧回放不含该键 ⇒ 状态哈希不变。`snapshot.ts` 校验该键为恰好包含本局全部阵营键的 record，且每队为字符串数组，非法形状抛 `SnapshotError`。
+- 引擎不 import 数据层：`firefight_ploy` 目前接受任意非空 `ployId`，是否属于该队伍由界面候选与数据层保证；`firefight_ploy` 目前在整个 Firefight 子阶段对双方开放（仅做框架占位，不校验各 ploy 的具体触发条件/目标/次数限制，也不做 Command Re-roll 豁免）。
+- `AI/candidates.ts` 不生成 `firefight_ploy`（AI 候选与旧回放顺序/哈希不变）；`ai/utility.ts` 仅为该动作补齐 CP 扣分与 `KIND_PRIORITY = 1`。
+
+### 56.3 首批效果（`src/engine/combat.ts`）
+
+- **Fickle Fates 第一段**（`[LG] p.7, p.11`）：友方 LEGIONARY 干员用远程武器射击 ready 敌方干员时，本次攻击骰视为武器额外拥有 Balanced；若武器原本已有 Balanced（如 reaper chaincannon），则改为拥有 Relentless（已同时有 Relentless 则不重复追加）。实现为传给 `rollAttackDice` 的临时武器副本，不修改武器数据、不写状态；未使用该 ploy / 目标非 ready / 非远程 / 非 LEGIONARY 时不改变骰序与 rng 消耗。判定条件：`gambitsUsed[attacker.team]` 含 `"fickle_fates"`、攻击者 `keywords` 含 `"LEGIONARY"`、目标为敌方且 `activationState === "ready"`。
+- **Blood for the Blood God 第二段**（`[LG] p.6, p.11`）：友方 LEGIONARY KHORNE 干员的近战武器两值 Dmg 各 +1，上限 7（如 4/5 → 5/6、6/7 → 7/7）；在近战结算中用于击倒/格挡判定、实际伤害、战报日志与 `DamageObserver`。判定条件：`gambitsUsed[operative.team]` 含 `"blood_for_the_blood_god"`、干员 `keywords` 同时含 `"LEGIONARY"` 与 `"KHORNE"`、武器 `kind === "melee"`；远程武器、非 KHORNE、非 LEGIONARY 不触发。
+- **未实现部分（显式缺口）**：Blood for the Blood God 第一段（非 KHORNE 首次 strike +1 伤害，上限 7）；Fickle Fates 第二段（TZEENTCH 友方防御时保留 critical 可将一枚 fail 当 normal）与「不与 Injured 叠加」；Implacable、Quicksilver Speed、Unending Bloodshed、Mutability and Change、Malignant Aura、Sickening Captivation 的全部效果；以及 Firefight ploy 的具体触发时机/目标校验与 Marks of Chaos 被动（§8.3 / §53.3）。
+
+### 56.4 界面派生（`src/ui/engineBridge.ts`、`viewModel.ts`、`GameShell.tsx`）
+
+- `engineBridge.ts` 新增 `TeamPloyChoice`、`ploysForTeam`、`findTeamPloy`、`ployDisplayName`、`ployDisplayNameForSide` 与内部 `ployCandidates`：`legalActionsFor` 在 AI 候选之后追加 ploy 候选（Strategy 轮次为 `activeTeam` 未用的 strategy ploy；Firefight 子阶段为双方未用的 firefight ploy）；按 `inferTeamsFromState` 的公开关键词把 alpha/beta 映射到队伍定义 id；CP 是否足够仍由引擎 `legalActions` 统一过滤。AI 候选顺序、旧回放与冻结哈希不受影响。
+- `describeAction` 为 `strategic_gambit` / `firefight_ploy` 生成「Alpha 使用战略诡计 / 火拼诡计：<ploy 名>」，ploy 名由数据层经 `ployDisplayNameForSide` 派生，未接入效果追加「（效果未接入）」；未登记 id 回落 id 本身。
+- `buildActionBar` 将两类 ploy 归入 `ploy` 分组「使用 Ploy」，成本文案由 `actionCostFor` / `params.ployCostCp` 派生；Strategy 轮次提示补充「可使用战略诡计（Strategy ploy）或 Pass（连续两次 Pass 进入火拼阶段）」，Firefight 轮次提示 Firefight ploy；`GameShell` 页脚同步更新。`ActionPanel` 自动渲染该分组按钮（`data-testid="action-strategic_gambit"` / `action-firefight_ploy"`）。
+
+### 56.5 测试（`tests/m9Ploys.test.ts` 20 项 + `tests/m9PloysUi.test.tsx` 2 项；`tests/m6.test.ts` 同步文案断言；全量 65 文件 672 项）
+
+- 数据与校验：8 条 id/kind/来源/成本、`implemented` 与 `effects` 一致、`validateTeamDefinition(LEGIONARIES_TEAM)` 为空、非法 ploy 形状被拒；
+- 框架：strategy/firefight 子阶段闸门、CP 不足拒绝且状态/哈希不变、扣 CP 与 `cpLedger` 记账、同 TP 同方同 ploy 限一次且双方独立、首选后写全队键、`enterTurningPoint` / `chooseInitiative` 条件清除、`ActionSpec` 往返、快照往返与非法 `firefightPloysUsed` 拒绝；
+- 效果：Fickle Fates 的 Balanced / Relentless（含已有 Balanced 武器、非 ready 目标、非 LEGIONARY、敌方使用、无 ploy 对照）与 Blood for the Blood God 的 KHORNE 近战 +1/上限 7/非 KHORNE/非 LEGIONARY/敌方对照；
+- UI：数据/桥接名与「效果未接入」标注、Strategy/Firefight 动作栏分组与参数成本、jsdom 点击 `strategic_gambit` / `firefight_ploy` 按钮经 `ActionPanel → gameStore → gameController → engineBridge` 扣 CP、写记录与回放；
+- 回归：冻结旧回放 133 步终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（65 文件 672 项）、`pnpm build` 通过。
+
+### 56.6 口径与仍缺（截至 Stage 51）
+
+- 引擎侧 `firefight_ploy` 的 `canExecute` 不做 ploy 归属校验、具体触发窗口校验与目标合法性校验；界面候选只列出已登记的 Legionaries ploy，但策略/火拼动作若手工携带任意 `ployId` 仍会按通用费用执行（待后续各 ploy 效果接入时逐步加严，或由动作参数扩展）。
+- 除 Command Re-roll 外的限次口径目前按每 TP 每方每种 ploy 一次实现；Command Re-roll 尚未作为 ploy 登记/接入豁免。
+- Angels of Death 的 ploys 尚未登记；Marks of Chaos 被动、Faction Equipment 仍缺（既有缺口不变）。

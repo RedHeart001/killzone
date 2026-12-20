@@ -25,6 +25,7 @@ import {
   defaultRosterForTeam,
 } from "../data/defaultRosters";
 import { AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS } from "../data/angelsOfDeath";
+import type { PloyKind } from "../data/team";
 import { TEAM_CHAPTER_TACTICS, TEAM_REGISTRY } from "../data/teams";
 import { normalizeChapterTactics, type Roster } from "../data/roster";
 import { exportRos, importRos } from "../data/ros";
@@ -37,7 +38,9 @@ import {
   effectiveMoveIn,
   fallBack,
   finishMove,
+  firefightPloy,
   reposition,
+  strategicGambit,
 } from "../engine/actions";
 import { circleFitsOnBoard, pointOnBoard } from "../engine/board";
 import { BOARD_EDGES, dropZonePolygon, type BoardEdge } from "../engine/dropZone";
@@ -198,6 +201,60 @@ export function chapterTacticName(tacticId: string): string {
     if (found) return found.name;
   }
   return tacticId;
+}
+
+/** 队伍 ploy 的只读展示数据（来自数据层 `TeamDefinition.ploys`；成本仍由动作/参数派生）。 */
+export interface TeamPloyChoice {
+  id: string;
+  name: string;
+  kind: PloyKind;
+  cpCost: number;
+  phase: string;
+  text: string;
+  source: string;
+  implemented: boolean;
+  effects: string[];
+}
+
+/** 某支队伍登记的 ploy 列表（没有则空数组）。 */
+export function ploysForTeam(teamId: string): TeamPloyChoice[] {
+  const team = Object.prototype.hasOwnProperty.call(TEAM_REGISTRY, teamId)
+    ? TEAM_REGISTRY[teamId]
+    : undefined;
+  if (!team?.ploys) return [];
+  return team.ploys.map((ploy) => ({
+    id: ploy.id,
+    name: ploy.name,
+    kind: ploy.kind,
+    cpCost: ploy.cpCost,
+    phase: ploy.phase,
+    text: ploy.text,
+    source: ploy.source,
+    implemented: ploy.implemented,
+    effects: [...ploy.effects],
+  }));
+}
+
+/** 按 id 查队伍 ploy（未知队伍或 ploy 返回 null）。 */
+export function findTeamPloy(teamId: string, ployId: string): TeamPloyChoice | null {
+  return ploysForTeam(teamId).find((ploy) => ploy.id === ployId) ?? null;
+}
+
+/**
+ * 界面显示用 ploy 名：已登记 ploy 用官方名；未接入效果的 ploy 显式标注，
+ * 未登记 id（如旧夹具的 gambit-demo）回落 id 本身。
+ */
+export function ployDisplayName(teamId: string, ployId: string): string {
+  const ploy = findTeamPloy(teamId, ployId);
+  if (!ploy) return ployId;
+  return ploy.implemented ? ploy.name : `${ploy.name}（效果未接入）`;
+}
+
+/** 按对局状态把 alpha/beta 映射到队伍定义 id 后显示 ploy 名（界面唯一入口）。 */
+export function ployDisplayNameForSide(state: GameState, side: string, ployId: string): string {
+  if (side !== "alpha" && side !== "beta") return ployDisplayName("", ployId);
+  const pair = inferTeamsFromState(state);
+  return ployDisplayName(side === "alpha" ? pair.alphaTeam : pair.betaTeam, ployId);
 }
 
 /** 军表摘要（Stage 50：界面只读展示，不参与状态哈希）。 */
@@ -402,10 +459,46 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
   return { state, replay, params, seed, initial: state, rosters: { alpha: alphaRoster, beta: betaRoster } };
 }
 
+/**
+ * 数据层已登记的 ploy 候选（UI 用；AI 候选枚举器保持不生成 ploy 动作，旧 AI 对局不变）。
+ * - Strategy 轮次：activeTeam 的未用 strategy ploy（每个 STRATEGIC GAMBIT 每 TP 限一次）；
+ * - Firefight 子阶段：双方未用的 firefight ploy（除 Command Re-roll 外每种每 TP 限一次）。
+ * 是否合法（CP、阶段、轮次）仍交给引擎 `legalActions` 的同一套闸门判定。
+ */
+function ployCandidates(state: GameState, params: RuleParams): Action[] {
+  if (state.phase !== "turning_point") return [];
+  const pair = inferTeamsFromState(state);
+  const teamDefOf = (team: TeamId): string => (team === "alpha" ? pair.alphaTeam : pair.betaTeam);
+  const out: Action[] = [];
+  if (state.subPhase === "strategy" && state.strategyStep === "gambits") {
+    const team = state.activeTeam;
+    if (team !== null) {
+      const used = state.gambitsUsed[team] ?? [];
+      for (const ploy of ploysForTeam(teamDefOf(team))) {
+        if (ploy.kind !== "strategy" || used.includes(ploy.id)) continue;
+        out.push(strategicGambit(team, ploy.id, params));
+      }
+    }
+  } else if (state.subPhase === "firefight") {
+    for (const team of state.teams) {
+      const used = state.firefightPloysUsed?.[team] ?? [];
+      for (const ploy of ploysForTeam(teamDefOf(team))) {
+        if (ploy.kind !== "firefight" || used.includes(ploy.id)) continue;
+        out.push(firefightPloy(team, ploy.id, params));
+      }
+    }
+  }
+  return out;
+}
+
 /** 当前状态下引擎过滤后的合法动作（人类与 AI 共用同一套引擎闸门，AI 候选枚举器只做候选）。 */
 export function legalActionsFor(state: GameState, params: RuleParams): Action[] {
   const ctx: Context = { params };
-  return legalActions(enumerateCandidates(state, params), state, ctx);
+  return legalActions(
+    [...enumerateCandidates(state, params), ...ployCandidates(state, params)],
+    state,
+    ctx,
+  );
 }
 
 export interface ApplyActionResult {

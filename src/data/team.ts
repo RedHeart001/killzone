@@ -54,6 +54,33 @@ export interface TeamChoiceSystem {
   choices: readonly string[];
 }
 
+export type PloyKind = "strategy" | "firefight";
+
+/**
+ * 队伍 ploy 数据（Strategy / Firefight，[LR] p.1）。与 TeamDefinition 放在一起，
+ * 由 validateTeamDefinition 做形状与唯一性校验；具体规则原文与页码登记在数据层。
+ */
+export interface TeamPloy {
+  id: string;
+  /** 官方名（原文大写）。 */
+  name: string;
+  kind: PloyKind;
+  /** 所属队伍 id（对应 TeamDefinition.id）。 */
+  faction: string;
+  /** 官方费用（CP，正整数）；引擎实际扣费走 RuleParams.ployCostCp。 */
+  cpCost: number;
+  /** 使用时机（如 "strategy" 或 "firefight:activated"）。 */
+  phase: string;
+  /** 官方原文（含勘误修订）；未实现部分不删改。 */
+  text: string;
+  /** 官方 PDF 页码与勘误出处。 */
+  source: string;
+  /** 是否至少有一项效果已接入引擎。 */
+  implemented: boolean;
+  /** 已接入引擎的效果标识（空数组 = 尚未接入；用于缺口追踪）。 */
+  effects: readonly string[];
+}
+
 export interface TeamDefinition {
   id: string;
   name: string;
@@ -68,6 +95,8 @@ export interface TeamDefinition {
   weaponOptions: Readonly<Record<string, TeamWeaponOption>>;
   archetypes?: readonly string[];
   factionRules?: readonly string[];
+  /** Strategy / Firefight ploys（可选；未登记 = 该队暂无 ploy 数据）。 */
+  ploys?: readonly TeamPloy[];
   source?: string;
 }
 
@@ -135,6 +164,58 @@ export function validateTeamDefinition(team: TeamDefinition): string[] {
       ? team.operativeChoice.choices.filter((c): c is string => typeof c === "string")
       : [],
   );
+
+  if (team.ploys !== undefined) {
+    if (!Array.isArray(team.ploys)) {
+      errors.push(`队伍 ${id} 的 ploys 必须为数组`);
+    } else {
+      const seen = new Set<string>();
+      team.ploys.forEach((ploy, index) => {
+        const where = `队伍 ${id} ploy[${index}]`;
+        if (!isRecord(ploy)) {
+          errors.push(`${where} 不是对象`);
+          return;
+        }
+        const ployId = typeof ploy.id === "string" ? ploy.id.trim() : "";
+        if (!ployId) errors.push(`${where} 缺少 id`);
+        else if (seen.has(ployId)) errors.push(`${where} 的 ploy id 重复：${ployId}`);
+        else seen.add(ployId);
+        if (typeof ploy.name !== "string" || ploy.name.trim() === "") {
+          errors.push(`${where} 缺少 name`);
+        }
+        if (ploy.kind !== "strategy" && ploy.kind !== "firefight") {
+          errors.push(`${where} 的 kind 非法：${String(ploy.kind)}`);
+        }
+        if (typeof ploy.faction !== "string" || ploy.faction.trim() === "") {
+          errors.push(`${where} 缺少 faction`);
+        }
+        if (!Number.isInteger(ploy.cpCost) || (ploy.cpCost as number) <= 0) {
+          errors.push(`${where} 的 cpCost 必须为正整数，收到 ${String(ploy.cpCost)}`);
+        }
+        if (typeof ploy.phase !== "string" || ploy.phase.trim() === "") {
+          errors.push(`${where} 缺少 phase`);
+        }
+        if (typeof ploy.text !== "string" || ploy.text.trim() === "") {
+          errors.push(`${where} 缺少 text`);
+        }
+        if (typeof ploy.source !== "string" || ploy.source.trim() === "") {
+          errors.push(`${where} 缺少 source`);
+        }
+        if (typeof ploy.implemented !== "boolean") {
+          errors.push(`${where} 的 implemented 必须为布尔值`);
+        }
+        if (!Array.isArray(ploy.effects)) {
+          errors.push(`${where} 的 effects 必须为数组`);
+        } else {
+          for (const effect of ploy.effects) {
+            if (typeof effect !== "string" || effect.trim() === "") {
+              errors.push(`${where} 的 effects 含空值`);
+            }
+          }
+        }
+      });
+    }
+  }
 
   if (!isRecord(team.weapons) || Object.keys(team.weapons).length === 0) {
     errors.push(`队伍 ${id} 至少需要 1 条武器档案`);

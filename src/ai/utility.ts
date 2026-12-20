@@ -1006,7 +1006,8 @@ export function scoreAction(obs: Observation, action: Action, weightsOverride?: 
       break;
     }
     case "spend_cp":
-    case "strategic_gambit": {
+    case "strategic_gambit":
+    case "firefight_ploy": {
       score.cp -= action.cost.cp ?? 0;
       break;
     }
@@ -1044,6 +1045,7 @@ const KIND_PRIORITY: Record<ActionKind, number> = {
   deploy: 5,
   spend_cp: 1,
   strategic_gambit: 1,
+  firefight_ploy: 1,
   unique: 1,
 };
 

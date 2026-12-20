@@ -357,6 +357,8 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   state.result = null;
   state.gambitPassed = emptyTeamRecord(state.teams, () => false);
   state.gambitsUsed = emptyTeamRecord(state.teams, () => []);
+  // Firefight ploy 每 TP 限次记录随新 TP 重置；仅在键存在时删除，保持旧状态哈希不变。
+  if (state.firefightPloysUsed !== undefined) delete state.firefightPloysUsed;
   // on guard 持续到「下个 TP 开始」；on guard 打断后的 counteract 禁令按 TP 重置（[TW] p.7；[UL] p.8）
   for (const op of state.operatives) {
     op.onGuard = false;
@@ -753,6 +755,12 @@ export function activationGate(state: GameState, action: Action, params: RulePar
       return `${action.kind} 只在 Strategy phase 的 gambit 轮次合法`;
     }
     if (action.actorId !== state.activeTeam) return `现在轮到 ${state.activeTeam} 行动`;
+    return null;
+  }
+  if (action.kind === "firefight_ploy") {
+    if (state.phase !== "turning_point") return "firefight_ploy 只在 turning_point 阶段合法";
+    if (state.subPhase !== "firefight") return "firefight_ploy 只在 Firefight 子阶段合法";
+    if (!state.teams.includes(action.actorId)) return `未知阵营 ${action.actorId}`;
     return null;
   }
   if (action.kind === "counteract") {
