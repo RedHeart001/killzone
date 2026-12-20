@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **49 个测试文件 / 555 项全部通过** |
+| `pnpm test` | **50 个测试文件 / 560 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -32,7 +32,8 @@
 ### 军表与数据驱动
 
 - Legionaries 官方数据卡与武器档案；`.ros` XML 导入导出、`.rosz` ZIP 导入导出（Stage 36 补齐导出；无第三方依赖，拒绝 ZIP64/加密/路径穿越等）。
-- 通用 `TeamDefinition` / `TeamRegistry` 与数据驱动开局；当前生产队伍数据仍只有 Legionaries。
+- **第二支官方队伍 Angels of Death**（Stage 40，[AOD] p.1–14 官方在线规则 PDF）：9 张数据卡、22 条武器档案、15 个装备选项与编成组合、勘误 p.10（Move 5"、Bolt pistol 等）；注册到 `TEAM_REGISTRY`（`legionaries` + `angels_of_death`）；队伍规则/专属能力仅登记未接入引擎。
+- 通用 `TeamDefinition` / `TeamRegistry` 与数据驱动开局；现有两支官方队伍（Legionaries + Angels of Death）。
 - 通用 `MissionDefinition` 数据模型、校验、注册表与 `createMissionGame`；生产 `MISSION_REGISTRY` 当前为空（不编造坐标/假任务）。
 - 通用 `unique` 数据卡专属动作重建工厂；生产 `UNIQUE_ABILITY_REGISTRY` 为空。
 
@@ -54,7 +55,7 @@
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–39）
+## 3. M9 打磨阶段完成记录（Stage 16–40）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -83,8 +84,9 @@
 | 37 | LLM 意图请求取消接入 `AbortSignal`（关闭开关/重置/导入/新请求即中止底层 HTTP） | `df7b32f` |
 | 38 | 服务端 LLM 意图调用接入 `AbortSignal`（路由 `request.signal` 端到端到提供商，取消返回 `cancelled`） | `1bd4fe0` |
 | 39 | 从回放第 N 步分叉继续对局（截断回放前缀、重建 AI 历史/权重、复盘面板按钮） | `eb4315b` |
+| 40 | 第二支官方队伍 Angels of Death（[AOD] p.1–14 数据卡/武器/编成 + 注册表 + 跨队开放对战回归） | 待回填 |
 
-### Stage 28–39 关键约定
+### Stage 28–40 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -108,6 +110,8 @@
 
 - Stage 39 从回放继续对局（`engineBridge.ts` / `gameController.ts` / `gameStore.ts` / `ReportPanel.tsx`，§44）：`forkSessionAt(session, index)` 用 `createReplaySession(...).runTo(index)` 重放前缀得到与该步后完全一致的 `state`（引擎纯函数 ⇒ N2），`steps` 截断并重编 `seq`，`llmWeights` 只保留 `tp <= state.tp`（index 0 清空），`initial/params/seed` 不变（可重放、可导出快照）；`aiHistoryFromReplay` 按每步提交前的 `state.tp` 重建公开历史（与 `extendAiTurn(..., prev.tp)` 同口径）；`resumeFromReplay(state, index)` 纯函数（越界/缺 initial/重放失败只记「从回放继续对局被拒绝」且保留原会话；成功清空选择/预览/LLM pending/last、保留开关与接管设置、写「从回放继续对局」info 日志与 notice）；store `resumeFromReplay` 先 `cancelLlmRequest()` 并递增 `llmRunEpoch`；`ReportPanel` 新增 `replay-resume` 按钮（`disabled={frame === null}`，文案含「丢弃后续 N 步」）；`seekReplay`/`replayStepBy` 仍只读。
 
+- Stage 40 第二支官方队伍（`src/data/angelsOfDeath.ts` / `teams.ts`，§45）：官方下载渠道取得 Angels of Death 在线规则 PDF（gitignored `data/sources/official/teams/`）；自定义字形编码的官方 PDF 改用 pdfjs-dist（临时目录，不入项目依赖）抽取；`AOD_DATASHEETS` 9 张（含 p.10 勘误 Move 5"、Wounds 18 / Move 7" / Wounds 12 等）、`AOD_WEAPONS` 22 条（多档案武器拆单档案，`Heavy (Dash only)` → `{type:"heavy",only:["dash"]}`、`Seek Light` → `{type:"seek"}`）、`AOD_WEAPON_OPTIONS` 15 项、`AOD_DATASHEETS[].allowedLoadouts` 逐条按 [AOD] p.12；`operativeChoice = null`（填 mark 被拒）；注册为 `angels_of_death`；引擎零改动；`TEAM_REGISTRY` 键更新为 `["legionaries","angels_of_death"]`；不实现 Astartes/Chapter Tactics/ploys/专属能力。
+
 ## 4. 当前缺口与后续待办
 
 ### 任务/规则数据
@@ -126,7 +130,7 @@
 
 ### 其它
 
-- 仍无第二支官方队伍数据；`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）。
+- 仍无第二支官方队伍数据（Stage 40 已加入 Angels of Death 数据；其队伍规则/专属能力未接入引擎）；`.ros` / `.rosz` 只支持 Legionaries 单 force 子集（`.rosz` 导出已补齐，但无 UI 上传/下载入口；`.rosz` 不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`）；界面无队伍选择 UI。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。

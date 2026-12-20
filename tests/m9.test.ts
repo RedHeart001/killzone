@@ -15,7 +15,7 @@ import {
   validateTeamDefinition,
   type TeamDefinition,
 } from "../src/data/team";
-import { LEGIONARIES_TEAM, TEAM_REGISTRY } from "../src/data/teams";
+import { ANGELS_OF_DEATH_TEAM, LEGIONARIES_TEAM, TEAM_REGISTRY } from "../src/data/teams";
 import {
   chooseDropZone,
   chooseInitiative,
@@ -226,11 +226,14 @@ function playSyntheticGame(seed: string): PlayedSynthetic {
 // ---------------------------------------------------------------------------
 
 describe("队伍注册表与定义校验（M9）", () => {
-  it("内置 Legionaries 定义自洽，注册表只接受已注册队伍", () => {
+  it("内置 Legionaries 与 Angels of Death 定义自洽，注册表只接受已注册队伍", () => {
     expect(validateTeamDefinition(LEGIONARIES_TEAM)).toEqual([]);
+    expect(validateTeamDefinition(ANGELS_OF_DEATH_TEAM)).toEqual([]);
     expect(validateTeamDefinition(SYNTHETIC_TEAM)).toEqual([]);
-    expect(Object.keys(TEAM_REGISTRY)).toEqual(["legionaries"]);
+    // Stage 40（§45）：第二支官方队伍 Angels of Death 接入注册表
+    expect(Object.keys(TEAM_REGISTRY)).toEqual(["legionaries", "angels_of_death"]);
     expect(getTeamDefinition("legionaries", TEAM_REGISTRY)).toBe(LEGIONARIES_TEAM);
+    expect(getTeamDefinition("angels_of_death", TEAM_REGISTRY)).toBe(ANGELS_OF_DEATH_TEAM);
     expect(getTeamDefinition("synthetic_demo", TEAM_REGISTRY)).toBeNull();
     expect(getTeamDefinition("toString", TEAM_REGISTRY)).toBeNull();
     expect(Object.isFrozen(TEAM_REGISTRY)).toBe(true);

@@ -1,3 +1,10 @@
+import {
+  AOD_DATASHEETS,
+  AOD_FACTION_RULES,
+  AOD_ARCHETYPES,
+  AOD_WEAPON_OPTIONS,
+  AOD_WEAPONS,
+} from "./angelsOfDeath";
 import { buildTeamRegistry, type TeamDatasheet, type TeamDefinition, type TeamRegistry } from "./team";
 import {
   LEGIONARY_ARCHETYPES,
@@ -9,12 +16,17 @@ import {
 } from "./legionaries";
 
 /**
- * 已注册队伍定义（M9）。当前只有一支官方队伍 Legionaries（本地官方 PDF 仅含该队，§12）；
+ * 已注册队伍定义（M9）。当前有两支官方队伍：
+ * - Legionaries（[LG] p.1–4, p.14，本地免费 PDF）；
+ * - Angels of Death（[AOD] p.1–14，2026-12 官方在线规则 PDF，Stage 40 加入）。
  * 新增队伍时只需追加一份 TeamDefinition 并通过 validateTeamDefinition，不改引擎。
  */
 
 export const LEGIONARIES_TEAM_ID = "legionaries";
 export const LEGIONARY_KILL_TEAM_SIZE = 6;
+
+export const ANGELS_OF_DEATH_TEAM_ID = "angels_of_death";
+export const ANGEL_OF_DEATH_KILL_TEAM_SIZE = 6;
 
 const LEGIONARY_TEAM_DATASHEETS: Record<string, TeamDatasheet> = Object.fromEntries(
   Object.values(LEGIONARY_DATASHEETS).map((ds) => {
@@ -53,5 +65,42 @@ export const LEGIONARIES_TEAM: TeamDefinition = {
   source: "[LG] p.1–4, p.14",
 };
 
+const AOD_TEAM_DATASHEETS: Record<string, TeamDatasheet> = Object.fromEntries(
+  Object.values(AOD_DATASHEETS).map((ds) => {
+    const sheet: TeamDatasheet = {
+      role: ds.role,
+      name: ds.name,
+      aliases: [`Angel of Death ${ds.name}`, ds.name.replace(/^Angel of Death\s+/i, "")],
+      apl: ds.apl,
+      moveIn: ds.moveIn,
+      save: ds.save,
+      wounds: ds.wounds,
+      keywords: [...ds.keywords],
+      abilities: [...ds.abilities],
+      allowedLoadouts: ds.allowedLoadouts.map((loadout) => [...loadout]),
+      leader: ds.leader,
+      unique: ds.unique,
+      source: ds.source,
+    };
+    return [ds.role, sheet];
+  }),
+);
+
+export const ANGELS_OF_DEATH_TEAM: TeamDefinition = {
+  id: ANGELS_OF_DEATH_TEAM_ID,
+  name: "Angels of Death",
+  aliases: ["Angel of Death", "Astartes"],
+  killTeamSize: ANGEL_OF_DEATH_KILL_TEAM_SIZE,
+  leaderCount: 1,
+  // 无阵营选项系统：每名干员无需选择 Mark（[AOD] p.12 编成列表）
+  operativeChoice: null,
+  datasheets: AOD_TEAM_DATASHEETS,
+  weapons: AOD_WEAPONS,
+  weaponOptions: AOD_WEAPON_OPTIONS,
+  archetypes: AOD_ARCHETYPES,
+  factionRules: AOD_FACTION_RULES,
+  source: "[AOD] p.1–14",
+};
+
 /** 默认队伍注册表；测试或未来扩展可通过 buildTeamRegistry 组装新注册表。 */
-export const TEAM_REGISTRY: TeamRegistry = buildTeamRegistry([LEGIONARIES_TEAM]);
+export const TEAM_REGISTRY: TeamRegistry = buildTeamRegistry([LEGIONARIES_TEAM, ANGELS_OF_DEATH_TEAM]);

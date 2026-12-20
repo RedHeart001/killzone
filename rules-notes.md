@@ -484,7 +484,7 @@
 | On Guard 对敌方 counteraction 的处理 | Counteraction 不是 activation；当前实现：`counteracting` 中的敌方动作不打开 on guard 打断窗口，也不触发「敌方在 control range 内结束动作」的 on guard 结束（§10.3） |
 | On Guard 免费动作与 Heavy / weaponsUsed | 免费 Shoot/Fight 不属于该干员的激活或反制，当前实现：不受 Heavy 限制、不写 `weaponsUsed`、不耗 AP/`actionsUsed`；Limited 仍计 `weaponUses`（§10.3） |
 | M4/M5 AI 观测、效用评分、行为树与 LLM 意图口径 | Stage 12（§16）实现 `Observation`（敌方视图不含 order/隐藏台账/骰点，随机种子只给不可逆承诺哈希）、候选动作枚举与确定性效用评分；Stage 13（§17）补齐行为树（setup/部署/策略流程，Firefight 仍走效用评分）、可插拔 LLM 提供商/备选链、脱敏战况摘要与意图权重解析，每个 TP 开场至多调用一次 LLM 并把生效权重写入 `ReplayLog.llmWeights`，非法 JSON/超时/空串重试一次（或直接超时）后回退默认权重且 `llmLog` 标 `fallback`；Stage 23（§27）接入 `updateOrderBelief` 公开历史信念更新（Engage 专属动作线索，工程启发式）并用 P(engage) 缩放暴露评分；Stage 24（§28）补 LLM 提供商配置/密钥台账/连通性测试领域层，Stage 25（§29）接上服务端 SQLite 台账、本地 AES-256-GCM 密钥加密、5 条 `/api/llm/*` 路由与 `/llm` 设置页 UI，Stage 26（§30）把已存配置接到 `runAiGameAsync`（按 `llm_assignment` 组备用链 + `POST /api/llm/ai-game` 服务端自演 + 设置页就绪度与自演按钮）；Stage 27（§31）在 2D 棋盘界面加「AI 推演一步 / 自动推演到终局」面板（只选动作，提交仍走 Action 单入口，不带 LLM）。**缺口与边界**：开放对战 `objectives` 为空所以 objective 项恒 0；无 ploy 数据，不枚举 `spend_cp` / `strategic_gambit`（策略阶段固定 `pass_gambit`），无 `unique` 候选、无 Torrent 次要目标组合、传送不给目标 pad 选择；§4 指出桌面上 order 标记公开，但 v4 §4.5 与 M5 验收要求 Observation 不含敌方 order，AI 侧按保守观测处理（先验 + 公开历史信念分布，不读真实 order）；效用与 LLM 意图/权重都是工程启发式（不是官方规则），LLM 不裁决规则、不改状态；KT3 无独立 scout 阶段，v4 的「部署与侦察」映射为部署选边/落点与 Strategy 流程（§17） |
-| 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。Stage 17（§21）将 30×22″ 棋盘边界校验统一到引擎层 `src/engine/board.ts`（`pointOnBoard` / `circleFitsOnBoard`），移动/部署/传送与界面预览共用同一口径，旧回放冻结回归仍通过。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎 |
+| 多队伍数据驱动与任务包模型（M9 持续项） | Stage 16（§20）引入通用 `TeamDefinition` / `TeamRegistry` 与定义完整性校验，`validateRoster` / `rosterToOperatives` / `createOpenPlayGame` 改为按注册表解析队伍（`teams` 可覆盖），并用合成的**测试专用**队伍验证「加队伍不改引擎、完整对局可重放、冻结旧回放不破」。Stage 17（§21）将 30×22″ 棋盘边界校验统一到引擎层 `src/engine/board.ts`（`pointOnBoard` / `circleFitsOnBoard`），移动/部署/传送与界面预览共用同一口径，旧回放冻结回归仍通过。当前生产注册表仍只有 Legionaries（本地官方 PDF 无第二支队伍数据，不编造）；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包 objective/VP/部署区/任务图数据结构仍缺官方案例（§12 第 1 行/§13.4 不变）；知识库采纳结果仍需人工落到编译期数据，未自动改写引擎。**Stage 40（§45）更新**：已通过官方下载渠道取得 Angels of Death 在线规则 PDF 并注册为第二支生产队伍（`angels_of_death`，9 张数据卡/22 条武器/15 个装备选项/编成组合），`TEAM_REGISTRY` 现有两支队伍；Astartes/Chapter Tactics/ploys/专属能力仍未接入引擎；`.ros` 导入导出仍只支持 Legionaries 单 force；任务包地图坐标仍缺（ Approved Ops 2026 等 PDF 已下载并抽取核对，无文本可抽取坐标） |
 
 ## 13. 无任务开放对战与 Legionaries 军表/`.ros` 实现口径（Stage 9，已实现）
 
@@ -1894,3 +1894,72 @@
 - `llmWeights` 按 `tp <= 分叉处 TP` 保留：若在同一 TP 内回退，该 TP 已记录的权重仍保留（回退到 TP 开场前则不会重复请求该 TP 的 LLM 意图——`prepareLlmIntentRequest` 认为该 TP 已记录）。这是「同 TP 权重一致」的保守选择，未做更细粒度（按步）的权重失效。
 - `resumeFromReplay` 不恢复「截止到分叉步的战报/回放帧」（`report` 被清空待刷新，属预期）；`aiControl` 保持原设置（若分叉点归属与设置不一致，AI 推演会按 Stage 34 规则拒绝/暂停）。
 - 任务模式开局入口、生产 `MISSION_REGISTRY`、真实任务地图坐标、TP1 SUPPORT 距离等 §38.5/§39.5 所列缺口不变；3D 棋盘未做。
+
+## 45. M9 数据扩充：第二支官方队伍 Angels of Death（Stage 40，已实现）
+
+依据：v4 表 6-1 M9「数据扩充与打磨：**每加一支队伍 / 任务包，引擎单测全绿、旧回放不破**」与 §12 长期缺口「仍无第二支官方队伍数据」。本阶段从官方下载渠道取得 **Angels of Death** 在线规则 PDF（`eng_26-08_killteam_angels_of_death_online_rules-1rwlnicmkz-qjtykwlybg.pdf`，2026-12 可下载，已存于 gitignored `data/sources/official/teams/`），登记为**第二支生产队伍**并注册到 `TEAM_REGISTRY`。**不新增引擎行为、不改引擎、不改旧队伍数据、不改冻结旧回放**；所有数值逐条出处为 [AOD] PDF 页码。
+
+### 45.1 官方数据来源与抽取（离线工具，不入库）
+
+- 官方下载索引：`POST https://www.warhammer-community.com/api/search/downloads/`（`gameSystem: "kill-team"`, `language: "english"`）共 72 条，含 **36 份 team-rules、22 份 mission-packs、6 份 key-downloads**。本轮下载到本地（`data/sources/` 已 gitignore，不入库、不分发）：
+  - `teams/angels_of_death.pdf`（Angels of Death，14 页，2026-12 官方在线规则 PDF；第二支队伍数据来源）；
+  - `missions/approved_ops_2026.pdf`（Approved Ops 2026 Tournament Companion，12 页，2025-06 版）；
+  - `missions/volkus_compound.pdf`（Volkus Compound Mission Pack，14 页，2025-04 版）；
+  - `missions/blood_and_zeal.pdf`（Blood and Zeal Mission Pack，11 页，2025-06 版；核对用）；
+  - `missions/armageddon.pdf`（Killzone: Armageddon，6 页，2026-12 版；重下核对）。
+- **抽取工具**：既有 `data/parsed/parse-pdf.mjs` 对使用**自定义字形编码（单字节 / 子集化字体 + ToUnicode CMap）**的官方 PDF 只能抽到乱码（如 `Chainswrd`、`3 + 15` 缺字）。本轮新增 `data/parsed/parse-pdf-unicode.mjs`（带 ToUnicode CMap 与嵌套资源字典解析，自研）并最终以 **pdfjs-dist**（装在系统临时目录 `%TEMP%/pdfx`，**不进入项目依赖**）抽取，得到可读全文（`[AOD] p.1–14` 已逐卡核对无误）。以上均为 gitignored 的离线分析产物，**不参与构建、不被应用读取**。
+
+### 45.2 数据与口径（`src/data/angelsOfDeath.ts`，逐条 `[AOD]` 页码）
+
+- **数据卡（`AOD_DATASHEETS`，9 张，[AOD] p.1–3 + 勘误 p.10）**：
+  | role | APL | MOVE | SAVE | WOUNDS | Leader | unique | 出处 |
+  |---|---|---|---|---|---|---|---|
+  | `space_marine_captain` | 3 | 6" | 3+ | 15 | 是 | 是 | p.1, p.4, p.12 |
+  | `assault_intercessor_sergeant` | 3 | 6" | 3+ | 15 | 是 | 是 | p.1, p.4, p.12 |
+  | `intercessor_sergeant` | 3 | 6" | 3+ | 15 | 是 | 是 | p.1–2, p.4, p.12 |
+  | `assault_intercessor_grenadier` | 3 | 6" | 3+ | 14 | 否 | 是 | p.2, p.4, p.12 |
+  | `assault_intercessor_warrior` | 3 | 6" | 3+ | 14 | 否 | **否**（可重复） | p.2, p.4, p.12 |
+  | `eliminator_sniper` | 3 | 7" | 3+ | 12 | 否 | 是 | p.3, p.4, p.12 |
+  | `heavy_intercessor_gunner` | 3 | **5"**（勘误 p.10） | 3+ | 18 | 否 | 是 | p.2, p.4, p.12 |
+  | `intercessor_gunner` | 3 | 6" | 3+ | 14 | 否 | 是 | p.3, p.4, p.12 |
+  | `intercessor_warrior` | 3 | 6" | 3+ | 14 | 否 | **否**（可重复） | p.3, p.4, p.12 |
+  - 关键词逐条按卡面原文（`ANGEL OF DEATH`, `IMPERIUM`, `ADEPTUS ASTARTES`, 角色词）。注意 [AOD] p.1 Intercessor Sergeant 卡面印的是 `APEPTUS ASTARTES`（官方拼写错误）；数据里统一按其它卡写法记 `ADEPTUS ASTARTES`，该处原样差异仅在此记录。
+  - 专属能力只登记标识（`heroic_leader` / `iron_halo` / `doctrine_warfare` / `chapter_veteran` / `grenadier` / `camo_cloak` / `optics`），**未接入引擎**（`AOD_ABILITY_NAMES` 提供原文名）。
+- **武器档案（`AOD_WEAPONS`，22 条，[AOD] p.1–3 + 勘误 p.10）**：NAME / ATK / HIT / DMG / WR 逐条录入；多档案武器拆成单档案 `Weapon`：`Plasma pistol`（standard / supercharge）、`Stalker bolt rifle`（heavy / mobile）、`Heavy bolter`（focused / sweeping）、`Auxiliary grenade launcher`（frag / krak）、`Bolt sniper rifle`（executioner / hyperfrag / mortis）。
+  - 规则形状全部复用既有 `WeaponRule`：`Heavy (Dash only)` 记 `{ type: "heavy", only: ["dash"] }`（对照 §11 中 Legionaries 的 `Heavy (Reposition only)` 口径，**未改引擎**）；`Seek Light` 记 `{ type: "seek" }`（引擎已有 `seek` 规则）。
+  - **勘误（[AOD] p.10）**：HEAVY INTERCESSOR GUNNER 补 `Bolt pistol` 武器档案并 Move 改为 5"；DUELLER / RESOLUTE / SHARPSHOOTER / SIEGE SPECIALIST / SPACE MARINE CAPTAIN Heroic Leader 与 TILTING SHIELDS 文案按勘误更新；「ELIMINATOR SNIPER 与 HEAVY INTERCESSOR GUNNER 不能同时编入」已删，故两者可同队编入（数据中两者都 `unique: true` 但无互斥）。
+- **装备选项（`AOD_WEAPON_OPTIONS`，15 项）**：对应编成列表选择名（`Plasma pistol`, `Hand flamer`, `Heavy bolt pistol`, `Chainsword`, `Power fist`, `Power weapon`, `Thunder hammer`, `Auto bolt rifle`, `Bolt rifle`, `Stalker bolt rifle`, `Fists`, `Bolt pistol`, `Heavy bolter`, `Auxiliary grenade launcher`, `Bolt sniper rifle`）。
+- **编成（[AOD] p.4, p.12）**：`killTeamSize = 6`、`leaderCount = 1`；1 名 Leader 池 = ASSAULT INTERCESSOR SERGEANT / INTERCESSOR SERGEANT / SPACE MARINE CAPTAIN；5 名 = ASSAULT INTERCESSOR GRENADIER / ASSAULT INTERCESSOR WARRIOR / ELIMINATOR SNIPER / HEAVY INTERCESSOR GUNNER / INTERCESSOR GUNNER / INTERCESSOR WARRIOR；`operativeChoice = null`（无 Mark 系统——填 `mark` 会被 `validateRoster` 拒绝）。装备组合逐条按 p.12：
+  - Assault Intercessor Sergeant：`[Hand flamer | Heavy bolt pistol] + [Chainsword | Power fist | Power weapon | Thunder hammer]`，或 `Plasma pistol + Chainsword`（9 组）；
+  - Intercessor Sergeant：`[Auto bolt rifle | Bolt rifle | Stalker bolt rifle] + [Chainsword | Fists | Power fist | Power weapon | Thunder hammer]`（15 组）；
+  - Space Marine Captain：`Plasma pistol + Power fist`（1 组）；
+  - Assault Intercessor Grenadier / Warrior：`Heavy bolt pistol + Chainsword`（各 1 组）；
+  - Eliminator Sniper：`Bolt pistol + Bolt sniper rifle + Fists`（1 组）；
+  - Heavy Intercessor Gunner：`Bolt pistol + Heavy bolter + Fists`（1 组；Bolt pistol 来自勘误）；
+  - Intercessor Gunner：`Bolt pistol + Auxiliary grenade launcher + [Auto bolt rifle | Bolt rifle | Stalker bolt rifle] + Fists`（3 组）；
+  - Intercessor Warrior：`[Auto bolt rifle | Bolt rifle | Stalker bolt rifle] + Fists`（3 组）。
+- **Archetypes / Faction rules**：`["SECURITY", "SEEK & DESTROY"]`（[AOD] p.4, p.12）；`["astartes", "chapter_tactics"]`（[AOD] p.4–8，只登记不接入）。
+
+### 45.3 注册与兼容性（`src/data/teams.ts`）
+
+- 新增 `ANGELS_OF_DEATH_TEAM`（`id: "angels_of_death"`，别名 `Angel of Death` / `Astartes`，`source: "[AOD] p.1–14"`），`TEAM_REGISTRY = buildTeamRegistry([LEGIONARIES_TEAM, ANGELS_OF_DEATH_TEAM])`。**引擎零改动**：`TeamDefinition` 数据驱动路径此前已具备（§20），只需注册。
+- 既有 `tests/m9.test.ts` 的「注册表只接受已注册队伍」断言中 `Object.keys(TEAM_REGISTRY)` 由 `["legionaries"]` 更新为 `["legionaries", "angels_of_death"]`，并新增 `getTeamDefinition("angels_of_death", …)` 断言；其余断言（旧队伍、合成队伍、`toString` 原型键等）原样通过。
+- 旧队伍与冻结旧回放不变：Legionaries 数据未改动，开放对战默认双方仍是 Legionaries；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+
+### 45.4 测试（`tests/m9AngelsOfDeath.test.ts` 5 项 + `tests/m9.test.ts` 更新；全量 50 文件 560 项）
+
+- 数据卡逐项核对：9 张、APL/MOVE/SAVE/WOUNDS/Leader/unique 与 [AOD] p.1–3 + p.10 勘误一致（Heavy Intercessor Gunner Move 5"、Wounds 18；Eliminator Sniper Move 7"、Wounds 12；两个 WARRIOR 可重复、其余 unique）；Archetypes / Faction rules / 能力标识齐全。
+- 武器档案逐项核对：22 条 NAME/ATK/HIT/DMG/Range/WR 与 [AOD] p.1–3 一致（含勘误补的 Bolt pistol）；每个 option 引用的档案都存在且每个档案都被引用；抽查 Heavy (Dash only) / Torrent / Piercing Crits / Devastating / Seek / Silent 等规则形状。
+- 编成约束：`validateTeamDefinition` 通过；合法 6 人表通过；填 `mark` 被拒（无阵营选项系统）；重复 unique 角色被拒、两名 WARRIOR 可行、两个 Leader 被拒、不在 p.12 列表的装备组合被拒；`canonicalTeamLoadout` 对 Sergeant/Captain/Gunner 允许组合与顺序无关标准化正确；未注册队伍仍拒绝。
+- 跨队开放对战：Legionaries vs Angels of Death 开局成功（12 名干员），属性/多档案武器按数据映射（Heavy Intercessor Gunner woundsMax 18 / moveIn 5；Bolt sniper rifle 3 档案；Heavy bolter 2 档案；Aux grenade launcher 2 档案；Plasma pistol 2 档案）；按引擎规则完成部署（全部落位且 conceal）进入 TP1 并走完 Strategy 流程（roll/decide/pass）；回放可完整重放且状态哈希一致（引擎纯函数）。
+- `rosterToOperatives`：AOD 干员关键词含 `ANGEL OF DEATH` 与 `ADEPTUS ASTARTES`，未部署初始状态正确；非法军表抛 `RosterValidationError`。
+- 旧回放回归：`tests/m9.test.ts` 冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`；Legionaries 相关单测（`tests/legionaries.test.ts`、`tests/ros.test.ts`、`tests/rosz.test.ts`、`tests/openPlay.test.ts`）全部不变。
+- 全量：`pnpm typecheck`、`pnpm test`（50 文件 560 项，其中 Stage 40 新增 5 项）、`pnpm build` 均通过；M6 Action 单入口与 M8 架构断言（12 条 API 路由、无定时器、零 `NEXT_PUBLIC_`）保持通过。
+
+### 45.5 未接入 / 限制（截至 Stage 40）
+
+- **只登记数据，未实现队伍规则**：Astartes（重复 Shoot/Fight：每次激活可做两次 Shoot 或两次 Fight，两次 Shoot 时至少一件为 bolt 武器，bolt sniper rifle / heavy bolter 第二次若都用需多花 1AP）、Chapter Tactics（8 项：AGGRESSIVE / DUELLER / RESOLUTE / STEALTHY / MOBILE / HARDY / SHARPSHOOTER / SIEGE SPECIALIST 的选择与效果）、Strategy/Firefight ploys（COMBAT DOCTRINE / AND THEY SHALL KNOW NO FEAR / ADAPTIVE TACTICS / INDOMITUS / ADJUST DOCTRINE / TRANSHUMAN PHYSIOLOGY / SHOCK ASSAULT / WRATH OF VENGEANCE）与 Faction Equipment（PURITY SEALS / CHAPTER RELIQUARIES / TILTING SHIELDS / AUSPEX）、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）均**未接入引擎**；`unique` 能力注册表仍为空。
+- `Seek Light` 以既有 `{ type: "seek" }` 表示（引擎只有单一 `seek` 规则；`Seek Light` 的「仅忽略 Light 掩体」细分未建模）。
+- 界面仍只开双方 Legionaries 开放对战（无队伍选择 UI，无 `.ros` 上传入口）；AOD 目前通过数据层/注册表与 `.ros` 子集口径使用（`importRos` 仍只认 Legionaries，不做 AOD 的 `.ros` 导入）。
+- 任务包数据（本轮下载的 Approved Ops 2026 / Volkus Compound / Blood and Zeal / Armageddon）**未登记**：mission 地图只有字母标记与图片、没有可文本抽取的坐标，仍不编造；`MISSION_REGISTRY` 仍为空（§12/§32.5 不变）。
+- 其它既有缺口不变：TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
