@@ -2015,7 +2015,7 @@
 
 - 只支持两支已注册队伍（Legionaries / Angels of Death）的**默认军表**；界面无 `.ros` 上传、无军表编辑/选择干员/装备（`.ros` 导入仍只认 Legionaries，§26.4/§45.5 不变）。
 - 队伍选择不写入 `GameState`/快照/回放：导入快照按干员 `keywords` 推断回填（若快照含自定义/合成队伍则回落 `legionaries`，`initial` 重建可能失败但不阻塞恢复）。
-- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入；STEALTHY 已于 Stage 45（§50）接入（8 项全部接入）**；仅剩 assist 半边 / ploys / 专属能力。
+- AOD 队伍规则（Astartes 重复 Shoot/Fight、Chapter Tactics、ploys、专属能力）仍未接入引擎（§45.5，下一阶段 B）；`baseRadius` 仍 1" 占位（官方 32/40mm 未落地）。——**Astartes 已于 Stage 42（§47）接入**；**Chapter Tactics 第一批 4 项（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）与选择入口已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE、SIEGE SPECIALIST 的 assist 半边、ploys / 专属能力仍缺。——**DUELLER / RESOLUTE / MOBILE 已于 Stage 44（§49）接入；STEALTHY 已于 Stage 45（§50）接入（8 项全部接入）**；仅剩 assist 半边 / ploys / 专属能力。**Seek Light 细分已于 Stage 47（§52）接入；官方基座 32/40mm 已于 Stage 48（§53）落地**。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY` 仍缺（§12/§32.5 不变）；TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘未做。
 
 ## 47. M9 打磨切片：Angels of Death 的 Astartes 规则（Stage 42，已实现）
@@ -2063,7 +2063,7 @@
 
 - **Guard 不计入 Astartes 的 Shoot 计数**：`Guard` 视为 Shoot（[TW] p.7）用于「每次激活限一次」，但 Astartes 文本是「two Shoot actions」；本阶段 `payCost` 只对 `action.kind === "shoot"` 递增 `astartesRepeatUsed.shoot`（`guard` 的 `actionsUsed` 仍加上 `"shoot"`，因此 Guard 后仍不能再 Shoot，符合一次性规则）。如按官方 FAQ 需把 Guard 计入 Shoot 次数，只需在 `payCost` 的 shoot 分支加入 `"guard"` 并同步计数（已留注释）。
 - **第二次 Shoot 的 `effectiveCost` 用 `firstShootWeaponId` 判定「同一把」**：首射未显式给 `weaponId`（走 `shoot` 默认取第一把可用武器）时，用 `apply` 后写进 `weaponsUsed` 末位的实际武器回填；若首次因其它原因未写入 `weaponsUsed`（如 `aborted` 不会发生，因 `payCost` 只在成功后跑），则 `firstShootWeaponId` 缺省、第二次不 +1AP（保守）。
-- **未接入**：Chapter Tactics 8 项（——**AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY 已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE 与 SIEGE SPECIALIST 的 assist 半边仍缺，§48.6）、Combat Doctrine / ploys / Faction Equipment、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）、`Seek Light` 细分（仍为单一 `seek`）、基座 32/40mm（仍 1" 占位）；界面不显示 `astartesRepeatUsed`（仅引擎/AI 使用）。
+- **未接入**：Chapter Tactics 8 项（——**AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY 已于 Stage 43（§48）接入**；DUELLER / RESOLUTE / STEALTHY / MOBILE 与 SIEGE SPECIALIST 的 assist 半边仍缺，§48.6）、Combat Doctrine / ploys / Faction Equipment、数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）、`Seek Light` 细分（仍为单一 `seek`）、基座 32/40mm（仍 1" 占位）——**Seek Light 已于 Stage 47（§52）接入；官方基座 32/40mm 已于 Stage 48（§53）落地**；界面不显示 `astartesRepeatUsed`（仅引擎/AI 使用）。
 - 任务包数据、真实地图坐标、`MISSION_REGISTRY`、TP1 SUPPORT 距离 +3″、contest 几何近似、3D 棋盘等既有缺口不变。
 
 ## 48. M9 打磨切片：Angels of Death 的 Chapter Tactics 第一批（Stage 43，已实现）
@@ -2279,4 +2279,36 @@
 
 - Seek / Seek Light 不改变 cover save；Vantage 改进掩体未建模；`inCover` 现状只有「有/无掩体」一档，`rollDefenceDice` 的 cover save 也不分 Light/Heavy 档位（无 Vantage/obscured 模型）；这些仍是既有工程近似。
 - `blocking` 地形既作为 Heavy 来源掩体、也作为 `blockingWalls` 阻挡视线（既有口径），本阶段未改。
-- 其余缺口同 §51.3：assist 半边、ploys / Faction Equipment / 专属能力、基座 32/40mm、任务数据等。
+- 其余缺口同 §51.3：assist 半边、ploys / Faction Equipment / 专属能力、基座 32/40mm（**Stage 48 §53 已实现**）、任务数据等。
+
+## 53. M9 打磨切片：官方基座 32/40mm 落地（Stage 48，已实现）
+
+依据：§50.4/§51.3 的「`baseRadius` 仍为全员 1" 占位（官方数据卡印 32/40mm 未落地）」缺口。
+
+**数据来源（官方数据卡右下角印刷的基座直径 mm，非二手）**：
+- [AOD] p.1–3：**40mm** = Space Marine Captain / Heavy Intercessor Gunner / Eliminator Sniper；其余 6 角色（Assault Intercessor Sergeant / Intercessor Sergeant / Assault Intercessor Grenadier / Assault Intercessor Warrior / Intercessor Gunner / Intercessor Warrior）**32mm**；p.10 勘误未改基座尺寸；ktdash 页面（`[W-CR]` 二手对照）一致。
+- [LG] p.1–3：全部 10 张数据卡 **32mm**（`[LG]` 数据卡文本末尾印 `32`）。
+
+### 53.1 实现（`team.ts` / `legionaries.ts` / `angelsOfDeath.ts` / `teams.ts` / `roster.ts`）
+
+- `TeamDatasheet.baseMm?: number`（可选；`validateTeamDefinition` 校验为正数）；`LegionaryDatasheet.baseMm`（全员 32）与 `AodDatasheet.baseMm`（40 / 32 按上表）；`teams.ts` 的 `TeamDatasheet` 映射带出 `baseMm`。
+- `roster.ts` `teamOperativeToEngine`：`baseRadius = options.baseRadiusIn ?? (ds.baseMm / 25.4 / 2)`（40mm → 20/25.4 ≈ 0.7874"；32mm → 16/25.4 ≈ 0.6299"）；`baseRadiusIn` 显式覆盖仍生效（含旧 1" 占位）；未登记 `baseMm` 的数据卡（合成测试队伍）回落 1" 旧占位。
+- **冻结旧回放**：`tests/m9.test.ts` 的旧回放测试改为显式 `baseRadiusIn: 1`（注明该夹具回放录制于 1" 占位基座的历史几何）⇒ 终局哈希仍 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+- 旧快照自带 `baseRadius`（1" 或 0.75" 等）仍可导入（快照校验只要求 `baseRadius > 0`）；新开局干员 `baseRadius` 为官方值 ⇒ 新开局状态哈希与旧版本不同（同一版本内仍 N2 可复现）。
+- 既有 `tests/legionaries.test.ts` 的 `lead.baseRadius` 断言更新为 `32 / 25.4 / 2`；其余既有测试（默认军表部署/流程/AI 自动推演、`m9TeamPicker` 全流程等）全部通过未改：`baseRadius` 变小通常放宽落点约束，部署/移动合法性始终读 `op.baseRadius`。
+- UI/引擎几何均从 `op.baseRadius` 取值（`circleFitsOnBoard`、`overlapsAt`、`baseGap`、`renderBoard`、部署/移动预览），无需硬编码改动。
+
+### 53.2 测试（`tests/m9BaseSizes.test.ts` 5 项；全量 60 文件 629 项）
+
+- 数据：AOD `baseMm=40` 的 3 个角色与其余 32mm；Legionaries 全员 32mm；`TeamDatasheet` 映射与 `validateTeamDefinition` 通过。
+- 转换：AOD 默认 Alpha 军表 captain/sniper/heavy 半径 ≈ 0.7874"、其余 ≈ 0.6299"；AOD Beta 全员 32mm；Legionaries 全员 32mm；`baseRadiusIn: 1 / 0.75` 覆盖仍生效。
+- 合成数据卡无 `baseMm` → 回落 1"；`baseMm: 0` 被 `validateTeamDefinition` 拒绝。
+- `createUiGame`（AOD vs Legionaries 与默认双方 Legionaries）干员带官方半径；新快照往返保留官方半径；旧 1" 快照仍可导入。
+- 几何差异：圆心距棋盘左边界 0.7" 时 32mm 可放、40mm（与 1"）不可放。
+- 回归：60 文件 629 项全绿；typecheck/build 通过；冻结旧回放（显式 1"）仍 133 步、终局哈希不变。
+
+### 53.3 口径（截至 Stage 48）
+
+- 旧快照与新开局的 `baseRadius` 可以不同：快照保留其录制时的 `baseRadius`；混用时按各自干员 `baseRadius` 判定（引擎一直按 per-operative 半径处理）。
+- 旧回放（Stage 11–15 冻结夹具）必须用 1" 才能复现原终局哈希；新对局默认官方尺寸。
+- 其余缺口同 §52.3：assist 半边、ploys / Faction Equipment / 专属能力、任务数据、TP1 SUPPORT 距离 +3″ 等。

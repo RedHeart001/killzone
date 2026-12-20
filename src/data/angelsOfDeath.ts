@@ -241,6 +241,11 @@ export interface AodDatasheet {
   moveIn: number;
   save: number;
   wounds: number;
+  /**
+   * 基座直径（mm，数据卡右下角印刷；[AOD] p.1–3）：
+   * 40mm = Space Marine Captain / Heavy Intercessor Gunner / Eliminator Sniper，其余 32mm。
+   */
+  baseMm: number;
   /** 数据卡底部关键词原文（大写）。 */
   keywords: string[];
   /** 数据卡专属规则 / 专属动作的标识（原文见 rules-notes §45，未接入引擎）。 */
@@ -261,6 +266,7 @@ const GUNNER_RIFLES = ["auto_bolt_rifle", "bolt_rifle", "stalker_bolt_rifle"];
 export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   assault_intercessor_sergeant: {
     role: "assault_intercessor_sergeant",
+    baseMm: 32,
     name: "Assault Intercessor Sergeant",
     apl: 3,
     moveIn: 6,
@@ -280,6 +286,7 @@ export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   },
   intercessor_sergeant: {
     role: "intercessor_sergeant",
+    baseMm: 32,
     name: "Intercessor Sergeant",
     apl: 3,
     moveIn: 6,
@@ -301,6 +308,7 @@ export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   },
   space_marine_captain: {
     role: "space_marine_captain",
+    baseMm: 40,
     name: "Space Marine Captain",
     apl: 3,
     moveIn: 6,
@@ -315,6 +323,7 @@ export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   },
   assault_intercessor_grenadier: {
     role: "assault_intercessor_grenadier",
+    baseMm: 32,
     name: "Assault Intercessor Grenadier",
     apl: 3,
     moveIn: 6,
@@ -329,6 +338,7 @@ export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   },
   assault_intercessor_warrior: {
     role: "assault_intercessor_warrior",
+    baseMm: 32,
     name: "Assault Intercessor Warrior",
     apl: 3,
     moveIn: 6,
@@ -343,6 +353,7 @@ export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   },
   eliminator_sniper: {
     role: "eliminator_sniper",
+    baseMm: 40,
     name: "Eliminator Sniper",
     apl: 3,
     moveIn: 7,
@@ -357,6 +368,7 @@ export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   },
   heavy_intercessor_gunner: {
     role: "heavy_intercessor_gunner",
+    baseMm: 40,
     name: "Heavy Intercessor Gunner",
     apl: 3,
     moveIn: 5,
@@ -371,6 +383,7 @@ export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   },
   intercessor_gunner: {
     role: "intercessor_gunner",
+    baseMm: 32,
     name: "Intercessor Gunner",
     apl: 3,
     moveIn: 6,
@@ -390,6 +403,7 @@ export const AOD_DATASHEETS: Record<AngelOfDeathRole, AodDatasheet> = {
   },
   intercessor_warrior: {
     role: "intercessor_warrior",
+    baseMm: 32,
     name: "Intercessor Warrior",
     apl: 3,
     moveIn: 6,

@@ -218,6 +218,8 @@ export interface LegionaryDatasheet {
   /** 数据卡 SAVE 目标值（全员 3+）。 */
   save: number;
   wounds: number;
+  /** 基座直径（mm，数据卡右下角印刷；[LG] p.1–3 全部 10 张卡均为 32mm）。 */
+  baseMm: number;
   /** 数据卡底部关键词原文（大写）。 */
   keywords: string[];
   /** 数据卡专属规则 / 专属动作的标识（原文见 rules-notes §8.2，未接入引擎）。 */
@@ -240,6 +242,7 @@ const CHAMPION_MELEE = ["power_fist", "power_maul", "power_weapon", "tainted_cha
 export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   aspiring_champion: {
     role: "aspiring_champion",
+    baseMm: 32,
     name: "Legionary Aspiring Champion",
     apl: 3,
     moveIn: 6,
@@ -255,6 +258,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   chosen: {
     role: "chosen",
+    baseMm: 32,
     name: "Legionary Chosen",
     apl: 3,
     moveIn: 6,
@@ -273,6 +277,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   anointed: {
     role: "anointed",
+    baseMm: 32,
     name: "Legionary Anointed",
     apl: 3,
     moveIn: 6,
@@ -288,6 +293,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   balefire_acolyte: {
     role: "balefire_acolyte",
+    baseMm: 32,
     name: "Legionary Balefire Acolyte",
     apl: 3,
     moveIn: 6,
@@ -303,6 +309,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   butcher: {
     role: "butcher",
+    baseMm: 32,
     name: "Legionary Butcher",
     apl: 3,
     moveIn: 6,
@@ -318,6 +325,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   gunner: {
     role: "gunner",
+    baseMm: 32,
     name: "Legionary Gunner",
     apl: 3,
     moveIn: 6,
@@ -337,6 +345,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   heavy_gunner: {
     role: "heavy_gunner",
+    baseMm: 32,
     name: "Legionary Heavy Gunner",
     apl: 3,
     moveIn: 6,
@@ -356,6 +365,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   icon_bearer: {
     role: "icon_bearer",
+    baseMm: 32,
     name: "Legionary Icon Bearer",
     apl: 3,
     moveIn: 6,
@@ -374,6 +384,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   shrivetalon: {
     role: "shrivetalon",
+    baseMm: 32,
     name: "Legionary Shrivetalon",
     apl: 3,
     moveIn: 6,
@@ -389,6 +400,7 @@ export const LEGIONARY_DATASHEETS: Record<LegionaryRole, LegionaryDatasheet> = {
   },
   warrior: {
     role: "warrior",
+    baseMm: 32,
     name: "Legionary Warrior",
     apl: 3,
     moveIn: 6,

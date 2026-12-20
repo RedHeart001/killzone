@@ -35,7 +35,7 @@ export interface MissionGameSetup<R extends string = string> {
   mission: MissionDefinition;
   /** 默认 KT3_PARAMS。 */
   params?: RuleParams;
-  /** 基座半径占位（英寸，默认 1）。 */
+  /** 基座半径覆盖（缺省按数据卡 baseMm 换算，Stage 48 §53；见 openPlay.ts）。 */
   baseRadiusIn?: number;
   /** 队伍注册表覆盖（默认内置 TEAM_REGISTRY）。 */
   teams?: TeamRegistry;

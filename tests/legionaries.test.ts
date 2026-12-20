@@ -313,7 +313,8 @@ describe("军表校验与转换（[LG] p.4、p.14）", () => {
     expect(lead.team).toBe("alpha");
     expect(lead.deployed).toBe(false);
     expect(lead.position).toEqual({ x: -100, y: -100 });
-    expect(lead.baseRadius).toBe(1);
+    // Stage 48（§53）：官方基座 32mm（[LG] p.1–3 数据卡右下角）→ 半径 16/25.4"
+    expect(lead.baseRadius).toBeCloseTo(32 / 25.4 / 2, 9);
     expect(lead.aplBase).toBe(3);
     expect(lead.moveIn).toBe(6);
     expect(lead.save).toBe(3);

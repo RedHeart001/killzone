@@ -249,7 +249,11 @@ function cloneWeapon(w: Weapon): Weapon {
 }
 
 export interface RosterOperativeOptions {
-  /** 基座半径（英寸）。官方套件基座尺寸未读，默认 1" 占位（§13）。 */
+  /**
+   * 基座半径（英寸）。缺省按数据卡 `baseMm` 换算：`baseMm / 25.4 / 2`（官方基座直径，Stage 48 §53：
+   * [LG] 全员 32mm；[AOD] 40mm = Captain / Heavy Intercessor Gunner / Eliminator Sniper，其余 32mm）。
+   * 数据卡未登记 `baseMm`（合成队伍等）时回落 1" 旧占位。
+   */
   baseRadiusIn?: number;
   /** 指定队伍定义（单枚转换时使用；缺省 Legionaries 以兼容旧调用）。 */
   team?: TeamDefinition;
@@ -299,7 +303,12 @@ export function teamOperativeToEngine<R extends string>(
 ): Operative {
   const ds = getDatasheet(team, op.role);
   if (!ds) throw new RosterValidationError(`未知角色 ${String(op.role)}（队伍 ${team.name}）`);
-  const baseRadius = options.baseRadiusIn ?? 1;
+  // Stage 48（§53）：官方基座直径（数据卡右下角 mm）换算为英寸半径；未登记 baseMm 回落 1" 占位。
+  const datasheetBaseRadius =
+    typeof ds.baseMm === "number" && Number.isFinite(ds.baseMm) && ds.baseMm > 0
+      ? ds.baseMm / 25.4 / 2
+      : 1;
+  const baseRadius = options.baseRadiusIn ?? datasheetBaseRadius;
   if (!Number.isFinite(baseRadius) || baseRadius <= 0) {
     throw new RangeError(`基座半径必须为正数，收到 ${String(options.baseRadiusIn)}`);
   }

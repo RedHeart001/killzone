@@ -26,6 +26,11 @@ export interface TeamDatasheet {
   moveIn: number;
   save: number;
   wounds: number;
+  /**
+   * 基座直径（mm；官方数据卡右下角印刷，Stage 48 §53）。
+   * 缺省 = 未登记：`rosterToOperatives` 回落 1" 半径旧占位（合成测试队伍等）。
+   */
+  baseMm?: number;
   keywords: readonly string[];
   abilities: readonly string[];
   /** 允许的装备选项组合；每组由 TeamDefinition.weaponOptions 的 id 组成。 */
@@ -237,6 +242,9 @@ export function validateTeamDefinition(team: TeamDefinition): string[] {
       }
       if (!Number.isInteger(ds.wounds) || (ds.wounds as number) <= 0) {
         errors.push(`${where} 的 wounds 必须为正整数`);
+      }
+      if (ds.baseMm !== undefined && !isPositiveFinite(ds.baseMm)) {
+        errors.push(`${where} 的 baseMm 必须为正数（基座直径 mm），收到 ${String(ds.baseMm)}`);
       }
       if (!Array.isArray(ds.keywords)) errors.push(`${where} 的 keywords 应为数组`);
       if (!Array.isArray(ds.abilities)) errors.push(`${where} 的 abilities 应为数组`);

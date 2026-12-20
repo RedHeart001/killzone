@@ -25,7 +25,9 @@ export interface OpenPlaySetup<R extends string = string> {
   beta: Roster<R>;
   /** 默认 KT3_PARAMS。 */
   params?: RuleParams;
-  /** 基座半径占位（英寸，默认 1；官方套件基座尺寸未读，§13）。 */
+  /**
+   * 基座半径覆盖（英寸）。缺省按各数据卡 `baseMm` 换算（Stage 48 §53；未登记 baseMm 的队伍回落 1" 占位）。
+   */
   baseRadiusIn?: number;
   /** 队伍注册表覆盖（M9 数据驱动；默认内置 TEAM_REGISTRY）。 */
   teams?: TeamRegistry;
