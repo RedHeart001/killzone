@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`327e031`（Stage 32）
+> 最新 HEAD：`284f4f4`（Stage 33）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **43 个测试文件 / 482 项全部通过** |
+| `pnpm test` | **45 个测试文件 / 493 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -47,11 +47,11 @@
 
 ### 界面与知识库
 
-- 2D 棋盘界面（Next.js + React）：Canvas 绘制、移动/攻击/部署高亮、测距工具、动作面板、战报/回放/快照复盘面板、AI 推演面板。
+- 2D 棋盘界面（Next.js + React）：Canvas 绘制、移动/攻击/部署高亮、测距工具、动作面板、任务规则面板（objective 控制/VP/transmitting/随机边/Shockwave token/任务动作）、战报/回放/快照复盘面板（含任务摘要）、AI 推演面板与本地化状态提示。
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–32）
+## 3. M9 打磨阶段完成记录（Stage 16–33）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -73,6 +73,7 @@
 | 31a | Facing the Firing 随机 Massif Ballistus edge + TP3 地形几何工具 + Light 地形类型 | `fe5dc4f` |
 | 31b | TP3 Devastating Report：Ready step D3+1 伤害与 Shockwave token | `67e4b49` |
 | 32 | objective 控制（APL contesting）与 `INITIATE TRANSMISSION` 任务动作 | `327e031` |
+| 33 | 任务规则/objective/VP/transmitting/Shockwave token/随机边的界面与战报展示 | `284f4f4` |
 
 ### Stage 28–32 关键约定
 
@@ -84,6 +85,7 @@
 - objective 控制口径来自 Wahapedia 二手转录（`[W-CR]`，待官方核心书 PDF 页码核对）：marker 40mm、control range 内 contest、总 APL 严格多数者控制、平手无人控制、动作进行期间控制不变；contest 几何用 `objective.zone` + marker 中心可见作工程近似（见 `rules-notes.md` §37）。
 - 运行时 `MissionActionRuntime` 不含 `name`/`source`，`missionRulesToRuntime` 仅在 `missionActions` 非空时写该可选键；`initiate_transmission` 已纳入 `ActionSpec` 可重建动作与快照校验。
 - controller 刷新限定在 `mode === "mission"` 且带 `missionRules` 的对局，只在可能改变争夺的动作 commit 完成后与 TP 结束时执行；`endTurningPoint` 先刷新并累计 `controlledTps` 再结算 transmitting VP；开放对战/旧任务状态哈希不变。
+- Stage 33 展示层全部由 `GameState` / `missionRules` 经 `viewModel.buildMissionView` 派生，`MissionPanel` 仅在该 VM 非空时渲染；`BattleReport.mission` 与 `ObjectiveControlRow.transmitting` 也仅在 `mode === "mission"` 且带 `missionRules` 时写入，开放对战、旧任务与冻结旧回放输出/哈希不变。
 
 ## 4. 当前缺口与后续待办
 
@@ -99,14 +101,13 @@
   - Hivestorm 任务地图 / objective 坐标 / 部署区多边形缺失，`Transmission crit op` 与 `game sequence` 在付费 Team Core Book；界面尚无任务包选择/任务模式开局入口。
   - TP1 SUPPORT 规则距离 +3″（引擎尚无 SUPPORT 规则族）。
   - 真实任务地图/objective 坐标人工转译（如 Approved Ops 2026）与生产任务数据注册。
-  - 界面尚未展示任务 objective 的 controller / controlledTps / transmitting / `massifBallistusEdge` / Shockwave token 与完整任务规则、VP 规则说明。
+  - 任务展示面板/战报任务摘要仅在载入带 `missionRules` 的任务会话（快照导入或测试注入）时可用，任务模式开局入口仍缺。
 
 ### 其它
 
 - 仍无第二支官方队伍数据；`.ros` 导入导出仍只支持 Legionaries 单 force 子集；`.rosz` 无导出。
 - `unique` 生产能力注册表为空；ploys / 装备系统、所有数据卡专属能力尚未接入。
 - LLM 仅服务端自演，未接管当前棋盘会话；AI 推演未区分「只接管某一阵营」；无暂停/单步回退继续。
-- 界面尚未显示 `massifBallistusEdge` / Shockwave token / objective controller、controlledTps、transmitting / 完整任务规则面板与战报 VP 规则说明。
 - 3D 棋盘（可选）未做。
 
 ## 5. 常用验证命令
