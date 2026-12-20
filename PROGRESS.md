@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`3eadf71`（Stage 44）
+> 最新 HEAD：`2587569`（Stage 45）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -89,7 +89,7 @@
 | 42 | Angels of Death 的 Astartes 规则（两次 Shoot/Fight、bolt 限制、两次同武器 +1AP、无视 order 反制） | `ffe76b0` |
 | 43 | Angels of Death 的 Chapter Tactics 第一批（AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 / HARDY）+ 界面主/副选择 | `406ec20` |
 | 44 | Angels of Death 的 Chapter Tactics 第二批（DUELLER / RESOLUTE / MOBILE） | `3eadf71` |
-| 45 | Angels of Death 的 Chapter Tactics 收尾：STEALTHY（8 项全部接入） | 待回填 |
+| 45 | Angels of Death 的 Chapter Tactics 收尾：STEALTHY（8 项全部接入） | `2587569` |
 
 ### Stage 28–45 关键约定
 
