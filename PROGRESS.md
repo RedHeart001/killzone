@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-20
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`d0113bc`（Stage 40）
+> 最新 HEAD：`f63b40c`（Stage 41）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -85,7 +85,7 @@
 | 38 | 服务端 LLM 意图调用接入 `AbortSignal`（路由 `request.signal` 端到端到提供商，取消返回 `cancelled`） | `1bd4fe0` |
 | 39 | 从回放第 N 步分叉继续对局（截断回放前缀、重建 AI 历史/权重、复盘面板按钮） | `eb4315b` |
 | 40 | 第二支官方队伍 Angels of Death（[AOD] p.1–14 数据卡/武器/编成 + 注册表 + 跨队开放对战回归） | `d0113bc` |
-| 41 | 界面可选对阵队伍（Legionaries / Angels of Death；先选队伍 → 点新开一局生效） | 待回填 |
+| 41 | 界面可选对阵队伍（Legionaries / Angels of Death；先选队伍 → 点新开一局生效） | `f63b40c` |
 
 ### Stage 28–41 关键约定
 
