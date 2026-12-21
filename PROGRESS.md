@@ -55,7 +55,7 @@
 - 架构约束：UI 与引擎之间只有 Action 单入口；`commit` 静态审查只在 `engineBridge.applyAction` 出现一次；`src/app` 仅接 UI 与 `/api`；零 `NEXT_PUBLIC_`；`node:sqlite` 仅服务端；无定时任务/自动写库。
 - 知识库校验台 `/knowledge`：五类资料检测、不可变快照、候选采纳/忽略/回退、5 条 `/api/knowledge/*` 路由与 SQLite 台账。
 
-## 3. M9 打磨阶段完成记录（Stage 16–49）
+## 3. M9 打磨阶段完成记录（Stage 16–53）
 
 | Stage | 内容 | 提交 |
 |---|---|---|
@@ -99,7 +99,7 @@
 | 52 | Legionaries 其余 Strategy ploy 第一批（Implacable 两段：Piercing 1 → Piercing Crits 1 / LEGIONARY NURGLE 无视 Injured；Quicksilver Speed 两段：移动过后近战与 SLAANESH 远程 Hit 变差 1、不与 Injured 叠加；`movedThisTp`） | `edef731` |
 | 53 | Legionaries Strategy ploy 剩余两段（Blood for the Blood God 第一段：非 KHORNE LEGIONARY 攻击方首次实际 strike +1 伤害、上限 7、Block 不消耗、不含 retaliating；Fickle Fates 第二段：ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success；修正 `fickle_fates.text` 误并入的 Quicksilver Speed 第三段） | `1432895` |
 
-### Stage 28–49 关键约定
+### Stage 28–53 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
 - Stage 53（§58）：不新增 `GameState` 字段，不改 `ActionSpec` / 快照 / UI / AI；`DefenceDiceResult` 新增 `fails`，`rollDefenceDice` 新增可选 `state` 参数（不传时既有结果数值不变）并接入 Fickle Fates 第二段（满足条件将一枚 fail 转为 normal success）；`resolveShootSequence` 向 `rollDefenceDice` 传入 `state`；`resolveFight` 以一次性 `firstStrikePending` 接入 Blood for the Blood God 第一段（仅攻击方 fighting、首次实际 strike 伤害 `min(7, 基础+1)`、Block 不消耗、retaliating 不触发），固定策略/日志/伤害观察者同口径；`src/data/ploys.ts` 更新两条 `effects` 并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段（旧 §56.3 说明同步更正）；旧状态与冻结旧回放哈希不变。
@@ -171,6 +171,13 @@
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。
 - 3D 棋盘（可选）未做。
+
+### 后续推进顺序（Stage 53 后拟按）
+
+- **Stage 54（候选）**：Legionaries Firefight ploys 第一批——Mutability and Change + Sickening Captivation（补目标/动作响应窗口与 `targetId` 口径）。
+- **Stage 55（候选）**：Malignant Aura（接入 Shoot 目标选择）。
+- **Stage 56（候选）**：Unending Bloodshed（单独设计失能前响应窗口）。
+- **随后按归档推进**：S5 Marks of Chaos 效果 → S3 任务模式开局入口与首张任务地图 → S4 数据卡专属能力（分批；`abilities` 键导致的哈希口径待确认）→ S6 杂项（Angels of Death ploys / Command Re-roll / contest 几何校准等）。
 
 ## 5. 常用验证命令
 
