@@ -294,16 +294,16 @@
   - UNDIVIDED — Vicious Reavers：对 6" 内敌方射击、战斗或反击时，自身武器获得 Ceaseless [LG] p.5
 - **Astartes**：每次激活可做**两次 Shoot 或两次 Fight**；若做两次 Shoot，至少一次必须选 bolt pistol / boltgun / tainted bolt pistol；**不论 order 都能 counteract** [LG] p.6
 - **Strategy ploys**（都是 STRATEGIC GAMBIT，1CP，每 TP 每个限一次 [LR] p.1）：
-  - **Blood for the Blood God**：非 KHORNE 友方 LEGIONARY 战斗时首次 strike +1 伤害（上限 7）；KHORNE 友方近战武器两值 Dmg +1（上限 7）[LG] p.6
+  - **Blood for the Blood God**：非 KHORNE 友方 LEGIONARY 作为攻击方战斗（fighting，不含 retaliating）时首次实际 strike +1 伤害（上限 7，Block 不消耗）；KHORNE 友方近战武器两值 Dmg +1（上限 7）[LG] p.6, p.11
   - **Implacable**：射击友方 LEGIONARY 时，敌方 Piercing 1 改为 Piercing Crits 1；友方 LEGIONARY NURGLE 无视 Injured 的属性变化 [LG] p.6, p.11
   - **Quicksilver Speed**：本 TP 做过移动动作的友方 LEGIONARY 战斗/反击时，敌方近战 Hit +1（变差 1）；本 TP 做过移动动作的友方 SLAANESH 被 6" 外射击时，敌方武器 Hit 变差 1；不与 Injured 叠加 [LG] p.7, p.11
-  - **Fickle Fates**：友方射击 ready 敌方时远程武器获得 Balanced（已有则改为 Relentless）；友方 TZEENTCH 被射击时若保留 critical，可把一个 fail 当作 normal success [LG] p.7, p.11
+  - **Fickle Fates**：友方射击 ready 敌方时远程武器获得 Balanced（已有则改为 Relentless）；ready 友方 LEGIONARY TZEENTCH 被射击时若保留 critical，可把一个 fail 当作 normal success [LG] p.7, p.11
 - **Firefight ploys**（1CP，每 TP 每个限一次）：
   - **Unending Bloodshed**：KHORNE 友方战斗/反击中失能时，用一颗未处理成功在移除前 strike 敌方 [LG] p.7
   - **Mutability and Change**：TZEENTCH 友方激活时，本激活 APL +1 但同一动作不能做两次；WARRIOR 本 TP 不能改关键词 [LG] p.7, p.11
   - **Malignant Aura**：NURGLE 友方射击选目标时，本动作内对 3" 内敌方（含次要目标）远程武器获得 Piercing 1 [LG] p.8
   - **Sickening Captivation**：SLAANESH 友方激活中做动作前后，选 4" 内可见敌方，其下次激活结束前 APL −1 [LG] p.8
-- **Stage 52（§57）现状**：Ploy 框架与 8 条数据不变；已接入 **Implacable 两段**（射击友方 LEGIONARY：Piercing 1 → Piercing Crits 1；友方 LEGIONARY NURGLE 无视 Injured 的 Hit/Move 变化）与 **Quicksilver Speed 两段**（本 TP 移动过的友方 LEGIONARY 近战/反击时敌方近战 Hit 变差 1；移动过的友方 LEGIONARY SLAANESH 被 6" 外射击时敌方武器 Hit 变差 1；均不与 Injured 叠加）；连同 Stage 51 的 Blood for the Blood God 第二段 / Fickle Fates 第一段，4 条 Strategy ploy 均已标记接入；剩余 4 条 Firefight ploy 与上述两 effect 的其余段落未实现（详见 §56.3、§57）。
+- **Stage 53（§58）现状**：Ploy 框架与 8 条数据不变；**Blood for the Blood God 第一段**（非 KHORNE 友方 LEGIONARY 攻击方本次序列首次实际 strike +1 伤害、上限 7，Block 不消耗，不含 retaliating）与 **Fickle Fates 第二段**（ready 友方 LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success）已接入；连同 Stage 51/52 的其余段落，4 条 Strategy ploy 的全部效果均已接入，并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段；剩余 4 条 Firefight ploy 与 Firefight ploy 触发窗口/目标校验、Command Re-roll、Angels of Death ploys 未实现（详见 §56.3、§57、§58）。
 - **Faction equipment**：
   - **Warded Armour（STRATEGIC GAMBIT）**：选一名友方 LEGIONARY，直到下个 Strategy phase 的 Ready step，其 Save 变为 2+ [LG] p.8
   - **Tainted Rounds**：每 TP 一次，友方 LEGIONARY 做 Shoot 选 bolt pistol / boltgun 时，该动作结束前武器获得 Rending [LG] p.8
@@ -2412,7 +2412,7 @@
   - Strategy：`blood_for_the_blood_god`（`[LG] p.6, p.11`）、`implacable`（`[LG] p.6, p.11`）、`quicksilver_speed`（`[LG] p.7, p.11`）、`fickle_fates`（`[LG] p.7, p.11`）；
   - Firefight：`unending_bloodshed`（`[LG] p.7`）、`mutability_and_change`（`[LG] p.7, p.11`）、`malignant_aura`（`[LG] p.8`）、`sickening_captivation`（`[LG] p.8`）。
 - `TeamDefinition` 新增可选 `ploys?: readonly TeamPloy[]`；`validateTeamDefinition` 校验数组形状、id 非空唯一、`name`/`phase`/`text`/`source` 非空、`kind` ∈ strategy/firefight、`cpCost` 正整数、`implemented` 布尔、`effects` 字符串数组且无空值；`LEGIONARIES_TEAM` 挂载 8 条，Angels of Death 暂未登记 ploy。
-- `implemented` 仅对已接入引擎的效果为 `true`：当前仅 `blood_for_the_blood_god`（`khorne_melee_dmg_plus_1_cap_7`）与 `fickle_fates`（`grant_balanced_or_relentless_vs_ready`）两条；其余 6 条为 `false`、`effects: []`，界面显式标注「（效果未接入）」，不伪造效果。
+- `implemented` 仅对已接入引擎的效果为 `true`：Stage 51 当时仅 `blood_for_the_blood_god`（`khorne_melee_dmg_plus_1_cap_7`）与 `fickle_fates`（`grant_balanced_or_relentless_vs_ready`）两条；Stage 52/53 已补齐其余两条 Strategy ploy 及其余段落（见 §57、§58），4 条 Firefight ploy 仍为 `false`、`effects: []`，界面显式标注「（效果未接入）」，不伪造效果。
 
 ### 56.2 框架（`types.ts` / `actions.ts` / `engine.ts` / `actionSpec.ts` / `snapshot.ts` / `ai/utility.ts`）
 
@@ -2427,7 +2427,7 @@
 
 - **Fickle Fates 第一段**（`[LG] p.7, p.11`）：友方 LEGIONARY 干员用远程武器射击 ready 敌方干员时，本次攻击骰视为武器额外拥有 Balanced；若武器原本已有 Balanced（如 reaper chaincannon），则改为拥有 Relentless（已同时有 Relentless 则不重复追加）。实现为传给 `rollAttackDice` 的临时武器副本，不修改武器数据、不写状态；未使用该 ploy / 目标非 ready / 非远程 / 非 LEGIONARY 时不改变骰序与 rng 消耗。判定条件：`gambitsUsed[attacker.team]` 含 `"fickle_fates"`、攻击者 `keywords` 含 `"LEGIONARY"`、目标为敌方且 `activationState === "ready"`。
 - **Blood for the Blood God 第二段**（`[LG] p.6, p.11`）：友方 LEGIONARY KHORNE 干员的近战武器两值 Dmg 各 +1，上限 7（如 4/5 → 5/6、6/7 → 7/7）；在近战结算中用于击倒/格挡判定、实际伤害、战报日志与 `DamageObserver`。判定条件：`gambitsUsed[operative.team]` 含 `"blood_for_the_blood_god"`、干员 `keywords` 同时含 `"LEGIONARY"` 与 `"KHORNE"`、武器 `kind === "melee"`；远程武器、非 KHORNE、非 LEGIONARY 不触发。
-- **未实现部分（显式缺口）**：Blood for the Blood God 第一段（非 KHORNE 首次 strike +1 伤害，上限 7）；Fickle Fates 第二段（TZEENTCH 友方防御时保留 critical 可将一枚 fail 当 normal）与「不与 Injured 叠加」；Implacable、Quicksilver Speed（**已于 Stage 52 §57 接入**）、Unending Bloodshed、Mutability and Change、Malignant Aura、Sickening Captivation 的全部效果；以及 Firefight ploy 的具体触发时机/目标校验与 Marks of Chaos 被动（§8.3 / §53.3）。
+- **补全与勘误**：本段原列的 Blood for the Blood God 第一段与 Fickle Fates 第二段已于 **Stage 53（§58）** 接入；旧版解析曾把 `In all cases for this ploy, this isn't cumulative with being injured.` 误并入 Fickle Fates 第二段，系 p.7 双栏抽取串栏——该句实为左栏 **Quicksilver Speed** 第三段（已在 §57.1 记录），Stage 53 已从 `fickle_fates.text` 删除，Fickle Fates 无「不与 Injured 叠加」段落。仍缺：Unending Bloodshed、Mutability and Change、Malignant Aura、Sickening Captivation 的全部效果与 Firefight ploy 具体触发时机/目标校验；Command Re-roll 与 Angels of Death ploys；Marks of Chaos 被动、Faction Equipment、数据卡专属能力（§8.3 / §53.3 / §56.6）。
 
 ### 56.4 界面派生（`src/ui/engineBridge.ts`、`viewModel.ts`、`GameShell.tsx`）
 
@@ -2483,7 +2483,7 @@
 - 为保旧状态哈希，`movedThisTp` 仅在该阵营本 TP 已使用 `quicksilver_speed` 后才写入；正常流程里 Strategy ploy 在 Strategy phase 的 gambit 轮次先于任何激活移动，因此不会漏记。若手工构造状态在 ploy 使用前已有移动，则不追溯记录。
 - 「不与 Injured 叠加」按结算时 `isInjured` 判定：被变差方 Injured 时不再追加 ploy 的 Hit 变差；Implacable 只取消 Injured 的属性变化，不改变 `isInjured` 判定，供其他仍以 Injured 为条件的规则（若有）读取。
 - AI 启发式不建模这两条 Strategy ploy（AI 候选不生成 `strategic_gambit`；人类经界面使用 ploy 后 AI 的期望估值不读取 ploy 状态，与既有 Fickle Fates / Blood for the Blood God 口径一致）。
-- **仍缺**：Blood for the Blood God 第一段（非 KHORNE 首次 strike +1 伤害，上限 7）；Fickle Fates 第二段（TZEENTCH 友方防御时保留 critical 可将一枚 fail 当 normal）；4 条 Firefight ploy（Unending Bloodshed / Mutability and Change / Malignant Aura / Sickening Captivation）及其触发时机/目标校验；Command Re-roll 与 Angels of Death ploys；Marks of Chaos 被动、Faction Equipment、数据卡专属能力（§56.6 / §53.3 不变）。
+- **仍缺**：4 条 Firefight ploy（Unending Bloodshed / Mutability and Change / Malignant Aura / Sickening Captivation）及其触发时机/目标校验；Command Re-roll 与 Angels of Death ploys；Marks of Chaos 被动、Faction Equipment、数据卡专属能力（§56.6 / §53.3 不变）。Blood for the Blood God 第一段与 Fickle Fates 第二段已于 Stage 53（§58）补齐。
 
 ### 57.4 测试（新增 `tests/m9PloysLegionaries.test.ts` 16 项；更新 `tests/m9Ploys.test.ts` / `tests/m9PloysUi.test.tsx`；全量 66 文件 688 项）
 
@@ -2491,3 +2491,53 @@
 - Implacable 第二段：受伤 LEGIONARY NURGLE 在友方使用 ploy 时 Move 6" / Hit 3+ 且射击全中；非 NURGLE、非 LEGIONARY、敌方使用或未使用时仍受 Injured 惩罚（Move 4" / Hit 4+）。
 - Quicksilver Speed：commit Reposition/Dash 写 `movedThisTp`（去重）、未使用 ploy 不写键；移动过的友方近战使敌方近战 Hit 3+ → 4+；防守方移动时反向恶化攻击方近战 Hit；未移动/未用 ploy/非 LEGIONARY/远程均不触发；敌方 Injured 时不叠加（只 4+）；移动过的 LEGIONARY SLAANESH 被 >6" 射击时 Hit 3+ → 4+，关键词/恰好 6"/6" 内/未移动/未用 ploy 不触发，攻击方 Injured 不叠加；`enterTurningPoint` / `chooseInitiative` 仅在键存在时清除；快照往返、旧状态无键哈希不变、非法 `movedThisTp` 形状被拒。
 - 数据/回归：4 条 Strategy ploy 均 `implemented` 且其余 4 条仍显式未接入；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变且不含 `movedThisTp`；`pnpm typecheck`、`pnpm test`（66 文件 688 项）、`pnpm build` 通过。
+
+## 58. M9 打磨切片：Legionaries Strategy ploy 剩余两段（Stage 53，已实现）
+
+依据：`[LG] p.6–7` STRATEGY PLOYS 原文与 `[LG] p.11` 勘误；本阶段补齐 **Blood for the Blood God 第一段** 与 **Fickle Fates 第二段**，至此 4 条 Legionaries Strategy ploy 的全部段落均已接入引擎。同时修正 `src/data/ploys.ts` 中 Fickle Fates 原文误并入 Quicksilver Speed 第三段的解析串栏错误。不新增 `GameState` 字段、不改 `ActionSpec` / 快照 / UI / 成本与动作框架；无 ploy 状态的结算与冻结旧回放哈希不变。
+
+### 58.1 规则原文与口径（`[LG] p.6–7, p.11`）
+
+- **BLOOD FOR THE BLOOD GOD 第一段**（`[LG] p.6, p.11`）：
+  - 原文：「Whenever a friendly LEGIONARY operative (excluding KHORNE) is fighting, the first time you strike during that sequence, inflict 1 additional damage (to a maximum of 7).」
+  - 资格：行动干员 `keywords` 含 `LEGIONARY` 且不含 `KHORNE`，所属阵营本 TP 的 `gambitsUsed` 含 `blood_for_the_blood_god`，且作为攻击方以近战武器发起本次 Fight。
+  - **仅覆盖攻击方（fighting），不覆盖 retaliating**：本条原文只写 `is fighting`；同页 Quicksilver Speed 等需要同时覆盖近战攻击与反击的规则明确写 `fighting or retaliating`。因此防守方在本次序列中即使满足 `LEGIONARY`、非 KHORNE 与已用 ploy 也不获得加成。
+  - 效果：该玩家在**本次 Fight 序列中首次实际 Strike**（normal 或 critical 均可）伤害取 `min(7, 基础伤害 + 1)`；首次 Strike 之后所有 Strike 回到基础伤害。若首次行动选择 Block，不消耗该加成，之后第一次实际 Strike 仍 +1。
+  - 加成反映到固定策略的击倒/格挡判定、实际扣除伤害、日志 `damage`、`damageToDefender` / `damageToAttacker` 与 `DamageObserver`（名义伤害）；不改变 Devastating / Stun / Shock / Block 规则、武器数据或 RNG 消耗。
+  - 与第二段互斥：含 `KHORNE` 者不满足第一段，只按第二段把近战武器两值 Dmg +1（上限 7），不会两段叠加。
+- **FICKLE FATES 第二段**（`[LG] p.7`）：
+  - 原文：「Whenever an operative is shooting a ready friendly LEGIONARY TZEENTCH operative, in the Roll Defence Dice step, if you retain any critical successes, you can retain one of your fails as a normal success instead of discarding it.」
+  - 资格：防御目标为射击方敌方（即使用目标方自己的 ploy）、`target.activationState === "ready"`、`target.keywords` 同时含 `LEGIONARY` 与 `TZEENTCH`、目标阵营本 TP 的 `gambitsUsed` 含 `fickle_fates`。
+  - 在 Roll Defence Dice 步骤（cover 直接保留、HARDY / STEALTHY 等既有判定之后）检查：若最终防御骰结果同时有至少 1 个 critical success 与至少 1 个 fail，把 1 个 fail 保留为 normal success（`normals +1`、`fails -1`）；`rolls` 与 `coverNormals` 不变。
+  - 因保留 fail 为 normal success 严格不劣于弃掉，固定策略取「满足条件时总是转换」（对方武器带 Brutal 时 normal success 不能用于格挡，但转换本身无额外代价）。无 critical、无 fail、目标非 ready、缺 `LEGIONARY` 或 `TZEENTCH`、仅敌方使用或未使用 ploy 时均不转换；Blast / Torrent 的每个目标分别按其防御骰结果结算。
+- **数据原文勘误（`src/data/ploys.ts`）**：解析抽取 `data/parsed/legionaries.txt` 第 287–288 行将左栏 Quicksilver Speed 第三段「In all cases for this ploy, this isn't cumulative with being injured.」误并入右栏 Fickle Fates 第二段之后（`[LG] p.7` 为双栏排版）。该句仅属于 Quicksilver Speed（§57.1），Fickle Fates 原文只有两段；已从 `fickle_fates.text` 删除该句，保留 `quicksilver_speed.text` 的第三段，并修正 §56.3 旧说明。
+
+### 58.2 实现（`src/engine/ploys.ts`、`src/engine/combat.ts`、`src/data/ploys.ts`）
+
+- `src/engine/ploys.ts` 新增纯读取谓词（引擎仍不 import 数据层，按 ploy id 查状态）：
+  - `bloodForBloodGodFirstStrike(state, operative)`：`keywords` 含 `LEGIONARY`、不含 `KHORNE`，且本队本 TP 已用 `blood_for_the_blood_god`；
+  - `fickleFatesDefenceRetain(state, target)`：目标 `activationState === "ready"`、`keywords` 含 `LEGIONARY` 与 `TZEENTCH`，且目标队本 TP 已用 `fickle_fates`。
+- `src/engine/combat.ts`：
+  - `DefenceDiceResult` 新增 `fails: number`（最终失败骰数，含 1 与未达 Save 的非 critical 骰，不含被 Fickle Fates 保留者）；`rollDefenceDice` 新增可选第 5 参数 `state?: GameState`，遍历骰面时同步统计失败数，满足 `fails > 0 && criticals > 0 && fickleFatesDefenceRetain(state, target)` 时执行一次 `normals++` / `fails--`。不传 `state` 的既有调用 `normals` / `criticals` / `coverNormals` / `rolls` 数值不变。
+  - `resolveShootSequence` 调用 `rollDefenceDice` 时传入 `state`；Blast / Torrent 的次要目标逐目标自然生效。
+  - `resolveFight` 计算一次性 `firstStrikePending`（要求 `attackerWeapon.kind === "melee"` 且 `bloodForBloodGodFirstStrike(state, attacker)`）；加成为 `Math.min(7, 基础 + 1)`。攻击方自身 strike 与防守方对来袭 strike 的击倒/格挡判断均使用加成后的攻击方伤害；防守方自身 strike 仍用 `defenderDamage`（不获得加成）。攻击方每次实际 `strike` 后清除标记，`block` 分支不清除。`recordDamage` 使用实际伤害，日志与观察者同口径。
+- `src/data/ploys.ts`：
+  - `blood_for_the_blood_god.effects` 为 `["non_khorne_first_strike_dmg_plus_1_cap_7", "khorne_melee_dmg_plus_1_cap_7"]`；
+  - `fickle_fates.effects` 为 `["grant_balanced_or_relentless_vs_ready", "tzeentch_retain_fail_as_normal_on_crit"]`；删除 `fickle_fates.text` 中误归入的 injured 句；
+  - 4 条 Firefight ploy 维持 `implemented: false`、`effects: []`。
+- 不新增 `GameState` 字段，不改 `ActionSpec`、`actions.ts`、`engine.ts`、`snapshot.ts`、`src/ui/*` 或 `src/ai/*`；开放对战与旧状态/冻结旧回放哈希不变。
+
+### 58.3 口径与仍缺（截至 Stage 53）
+
+- Blood for the Blood God 第一段「is fighting」按字面只覆盖攻击方，不覆盖 retaliating；若后续官方 FAQ 明确延伸至反击，再单独调整并与 §57.1 Quicksilver Speed 的 fighting or retaliating 口径对照。
+- 「首次 strike」按实际造成伤害的 strike 计：Block 不消耗加成；每次 `resolveFight` 序列独立重置。该加成只影响 strike 伤害与固定策略的击倒/格挡威胁判断，不改变 Devastating 的附带伤害等其它规则。
+- Fickle Fates 第二段的转换发生在防御骰全部判定之后，因此 cover 直接保留与 HARDY / STEALTHY 的 critical 均可作为「retain any critical successes」条件；转换不改变原始 `rolls`。
+- AI 启发式不建模这两段（AI 候选不生成 `strategic_gambit`；人类经界面使用 ploy 后 AI 的期望估值不读取 ploy 状态，与既有 Strategy ploy 口径一致）。
+- **仍缺**：4 条 Firefight ploy（Unending Bloodshed / Mutability and Change / Malignant Aura / Sickening Captivation）全部效果及其触发时机/目标校验；Command Re-roll 与 Angels of Death ploys；Marks of Chaos 被动、Faction Equipment、数据卡专属能力（§56.6 / §57.3 / §53.3 不变）。
+
+### 58.4 测试（新增 `tests/m9PloysStage53.test.ts` 13 项；更新 `tests/m9Ploys.test.ts`；全量 67 文件 701 项）
+
+- Blood for the Blood God 第一段：非 KHORNE LEGIONARY 攻击方首次 normal strike +1、后续回到基础伤害，日志与 `damageToDefender` / `DamageObserver` 一致；首次 critical strike +1 且结果上限 7（不出现 8）；首次行动 Block 不消耗加成、随后首次 strike 仍 +1；固定策略按加成后伤害判定击倒（5 血目标用 normal 5 而非 critical 5）；仅攻击方触发、防守方即使符合条件且本队已用 ploy 也不加成；排除 KHORNE / 非 LEGIONARY / 未使用 / 仅敌方使用；KHORNE 只按第二段 +1 不与第一段叠加。
+- Fickle Fates 第二段：`[6,1,1]`（Save 3+）由 critical 1 / fail 2 转为 critical 1 / normal 1 / fail 1，且不传 `state` 时保持原结果；无 critical（`[5,1,1]`、仅 cover normal）不转换；无 fail（`[6,5,4]`）不转换；目标非 ready、缺 `LEGIONARY` / `TZEENTCH`、未用 ploy 或仅敌方使用时均不转换；端到端射击（攻击骰 2 normal、防御骰 `[6,1,1]`）由受 3 伤害变为全部挡下 0 伤害。
+- 数据与兼容：两条 Strategy ploy 的 `effects` 标签更新；`fickle_fates.text` 仅两段且不含 injured 句、`quicksilver_speed.text` 保留该句；4 条 Strategy ploy 均 `implemented: true`、4 条 Firefight ploy 仍显式未接入；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（67 文件 701 项）、`pnpm build` 通过。
+

@@ -395,13 +395,15 @@ describe("Stage 51 Blood for the Blood God 第二段（§56，[LG] p.6, p.11）"
     expect(plain.log.filter((entry) => entry.action === "strike")).toHaveLength(2);
   });
 
-  it("非 KHORNE 或非 LEGIONARY 不触发；敌方 KHORNE 不因己方使用该 ploy 获得加成", () => {
-    for (const keywords of [
-      ["LEGIONARY", "CHAOS"],
-      ["KHORNE", "CHAOS"],
-    ]) {
+  it("第二段排除非 KHORNE 或非 LEGIONARY；敌方 KHORNE 不因己方使用该 ploy 获得加成（首 strike 加成见 §58）", () => {
+    // Stage 53（§58）：非 KHORNE 的 LEGIONARY 攻击方另有首 strike +1，因此第一组期望为 [5,4,4,4]。
+    const cases: { keywords: string[]; damages: number[]; total: number }[] = [
+      { keywords: ["LEGIONARY", "CHAOS"], damages: [5, 4, 4, 4], total: 17 },
+      { keywords: ["KHORNE", "CHAOS"], damages: [4, 4, 4, 4], total: 16 },
+    ];
+    for (const c of cases) {
       const result = resolveFight(
-        fightState({ gambitsUsed: { alpha: ["blood_for_the_blood_god"], beta: [] } }, keywords),
+        fightState({ gambitsUsed: { alpha: ["blood_for_the_blood_god"], beta: [] } }, c.keywords),
         "a1",
         "b1",
         TEST_CHAINSWORD,
@@ -410,10 +412,10 @@ describe("Stage 51 Blood for the Blood God 第二段（§56，[LG] p.6, p.11）"
         scripted([3, 3, 3, 3, 3], [1]),
       );
       const strikes = result.log.filter((entry) => entry.action === "strike");
-      expect(strikes.map((entry) => (entry.action === "strike" ? entry.damage : 0))).toEqual([
-        4, 4, 4, 4,
-      ]);
-      expect(result.damageToDefender).toBe(16);
+      expect(strikes.map((entry) => (entry.action === "strike" ? entry.damage : 0))).toEqual(
+        c.damages,
+      );
+      expect(result.damageToDefender).toBe(c.total);
     }
 
     const enemyKhorne = fightState(

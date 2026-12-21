@@ -67,6 +67,31 @@ export function implacableIgnoresInjured(
 }
 
 /**
+ * FICKLE FATES 第二段（[LG] p.7）：敌方射击 ready 的友方 LEGIONARY TZEENTCH 干员时，
+ * Roll Defence Dice 步骤若保有 critical success，可将一枚 fail 保留为 normal success。
+ */
+export function fickleFatesDefenceRetain(state: GameState, target: Operative): boolean {
+  return (
+    target.activationState === "ready" &&
+    target.keywords.includes("LEGIONARY") &&
+    target.keywords.includes("TZEENTCH") &&
+    teamUsedStrategyPloy(state, target.team, "fickle_fates")
+  );
+}
+
+/**
+ * BLOOD FOR THE BLOOD GOD 第一段（[LG] p.6, p.11）：友方非 KHORNE LEGIONARY 战斗（fighting，
+ * 仅攻击方，不含 retaliating）时，本次序列首次 strike +1 伤害（上限 7）。
+ */
+export function bloodForBloodGodFirstStrike(state: GameState, operative: Operative): boolean {
+  return (
+    operative.keywords.includes("LEGIONARY") &&
+    !operative.keywords.includes("KHORNE") &&
+    teamUsedStrategyPloy(state, operative.team, "blood_for_the_blood_god")
+  );
+}
+
+/**
  * IMPLACABLE 第一段：射击友方 LEGIONARY 时，攻击方武器上的 Piercing 1 改为 Piercing Crits 1。
  * 只替换 x === 1 的 piercing 规则；其他 Piercing x 与原本的 Piercing Crits x 保持不变。
  */

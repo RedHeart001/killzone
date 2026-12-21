@@ -3,6 +3,8 @@ import { countAssistingOperatives } from "./assist";
 import { applyStun, coverProfile, findOperative, inControlRange, inCover, isInjured, isVisible } from "./engine";
 import type { RuleParams } from "./params";
 import {
+  bloodForBloodGodFirstStrike,
+  fickleFatesDefenceRetain,
   implacableDefenceMods,
   quicksilverMoved,
   quicksilverWorsensMeleeHit,
@@ -292,6 +294,8 @@ export interface DefenceDiceResult {
   criticals: number;
   /** 其中由 cover 直接保留、未掷骰的 normal success 数（0 或 1；STEALTHY 改保留为 critical 时为 0）。 */
   coverNormals: number;
+  /** 最终失败骰数（不含被 Fickle Fates 保留为 normal success 的骰子）。 */
+  fails: number;
   /** 实际掷出的骰面（不含 cover 直接保留的骰子）。 */
   rolls: number[];
 }
@@ -316,12 +320,17 @@ export interface DefenceModifiers {
  * Chapter Tactic STEALTHY（[AOD] p.5）：能保留 cover save 时，固定策略取「保留一枚为 critical success」
  * （instead of normal；critical 可挡 normal 或 critical，且敌方 Brutal 下仍有效），其余骰照常掷。
  * 引擎未建模 Vantage 的改进掩体（「不与 Vantage 叠加」无交互位，见 rules-notes §50.4）。
+ *
+ * FICKLE FATES 第二段（[LG] p.7）：传入 state 时，若目标是本 TP 已使用该 ploy 阵营的
+ * ready LEGIONARY TZEENTCH 干员，且保有 critical success 与至少一枚 fail，
+ * 固定策略把一枚 fail 保留为 normal success（fails -1、normals +1；不改变 rolls/coverNormals）。
  */
 export function rollDefenceDice(
   target: Operative,
   params: RuleParams,
   mods: DefenceModifiers,
   roller: DiceRoller,
+  state?: GameState,
 ): DefenceDiceResult {
   const reduction = Math.max(0, mods.piercing + (mods.attackerCriticals > 0 ? mods.piercingCrits : 0));
   const pool = Math.max(0, params.defenceDiceCount - reduction);
@@ -341,12 +350,21 @@ export function rollDefenceDice(
   const hardyCritOnFive = tacticHardyCritOnFive(target);
   let normals = coverNormals;
   let criticals = coverCriticals;
+  let fails = 0;
   for (const v of rolls) {
-    if (v === 1) continue;
+    if (v === 1) {
+      fails++;
+      continue;
+    }
     if (v === 6 || (hardyCritOnFive && v >= 5)) criticals++;
     else if (v >= target.save) normals++;
+    else fails++;
   }
-  return { normals, criticals, coverNormals, rolls };
+  if (state && fails > 0 && criticals > 0 && fickleFatesDefenceRetain(state, target)) {
+    normals++;
+    fails--;
+  }
+  return { normals, criticals, coverNormals, fails, rolls };
 }
 
 export interface DefenceAllocation {
@@ -715,6 +733,7 @@ export function resolveShootSequence(
         attackerCriticals: attack.criticals,
       },
       roller,
+      state,
     );
     const alloc = allocateDefence(attack.normals, attack.criticals, defence.normals, defence.criticals, {
       dmgNormal: weapon.dmgNormal,
@@ -943,6 +962,14 @@ export function resolveFight(
   if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
   const attackerDamage = fightWeaponDamage(state, attacker, attackerWeapon);
   const defenderDamage = fightWeaponDamage(state, defender, defenderWeapon);
+  // BLOOD FOR THE BLOOD GOD 第一段（[LG] p.6, p.11）：友方非 KHORNE LEGIONARY 作为攻击方
+  // （fighting，不含 retaliating）时，本次序列首次 strike +1 伤害（上限 7）；Block 不消耗该标记。
+  let firstStrikePending =
+    attackerWeapon.kind === "melee" && bloodForBloodGodFirstStrike(state, attacker);
+  const boostFirstStrikeDamage = (d: { dmgNormal: number; dmgCrit: number }) => ({
+    dmgNormal: Math.min(7, d.dmgNormal + 1),
+    dmgCrit: Math.min(7, d.dmgCrit + 1),
+  });
 
   // Fight assist（Stage 49 §54；[W-CR] Core Rules › Fight › 3. Roll Attack Dice）：
   // 双方各自统计；Hit 每名助手改善 1（规则原文线性叠加，不设上限）。
@@ -1061,8 +1088,11 @@ export function resolveFight(
     const oppId = attackerTurn ? defenderId : attackerId;
     const selfWeapon = attackerTurn ? attackerWeapon : defenderWeapon;
     const oppWeapon = attackerTurn ? defenderWeapon : attackerWeapon;
-    const selfDamage = attackerTurn ? attackerDamage : defenderDamage;
-    const oppDamage = attackerTurn ? defenderDamage : attackerDamage;
+    const pendingAttackerDamage = firstStrikePending
+      ? boostFirstStrikeDamage(attackerDamage)
+      : attackerDamage;
+    const selfDamage = attackerTurn ? pendingAttackerDamage : defenderDamage;
+    const oppDamage = attackerTurn ? defenderDamage : pendingAttackerDamage;
     const selfHp = wounds(selfId);
     const oppHp = wounds(oppId);
     const oppBrutal = hasRule(oppWeapon, "brutal");
@@ -1131,6 +1161,7 @@ export function resolveFight(
       }
 
       const dmg = choice.die === "critical" ? selfDamage.dmgCrit : selfDamage.dmgNormal;
+      if (attackerTurn) firstStrikePending = false;
       recordDamage(
         state,
         observer,

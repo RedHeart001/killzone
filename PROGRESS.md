@@ -1,6 +1,6 @@
 # KillZone Local 项目进度记录
 
-> 更新时间：2026-12-20
+> 更新时间：2026-12-21
 > 当前里程碑：M9 / v4 打磨阶段
 > 最新 HEAD：`edef731`（Stage 52）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **66 个测试文件 / 688 项全部通过** |
+| `pnpm test` | **67 个测试文件 / 701 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -97,10 +97,12 @@
 | 50 | `.ros/.rosz` 军表界面导入导出（浏览器可用 ZIP、待用军表 → 新开一局生效、会话军表导出） | `022606d` |
 | 51 | S2 Ploy 框架 + 首批效果（`firefight_ploy`、`firefightPloysUsed`、Legionaries 8 条 ploy 数据、Fickle Fates 第一段 / Blood for the Blood God 第二段） | `15af844` |
 | 52 | Legionaries 其余 Strategy ploy 第一批（Implacable 两段：Piercing 1 → Piercing Crits 1 / LEGIONARY NURGLE 无视 Injured；Quicksilver Speed 两段：移动过后近战与 SLAANESH 远程 Hit 变差 1、不与 Injured 叠加；`movedThisTp`） | `edef731` |
+| 53 | Legionaries Strategy ploy 剩余两段（Blood for the Blood God 第一段：非 KHORNE LEGIONARY 攻击方首次实际 strike +1 伤害、上限 7、Block 不消耗、不含 retaliating；Fickle Fates 第二段：ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success；修正 `fickle_fates.text` 误并入的 Quicksilver Speed 第三段） | 待回填 |
 
 ### Stage 28–49 关键约定
 
 - 新增官方任务规则数据 `src/data/missions/hivestorm.ts`，逐条标注 `[HG] p.2`。
+- Stage 53（§58）：不新增 `GameState` 字段，不改 `ActionSpec` / 快照 / UI / AI；`DefenceDiceResult` 新增 `fails`，`rollDefenceDice` 新增可选 `state` 参数（不传时既有结果数值不变）并接入 Fickle Fates 第二段（满足条件将一枚 fail 转为 normal success）；`resolveShootSequence` 向 `rollDefenceDice` 传入 `state`；`resolveFight` 以一次性 `firstStrikePending` 接入 Blood for the Blood God 第一段（仅攻击方 fighting、首次实际 strike 伤害 `min(7, 基础+1)`、Block 不消耗、retaliating 不触发），固定策略/日志/伤害观察者同口径；`src/data/ploys.ts` 更新两条 `effects` 并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段（旧 §56.3 说明同步更正）；旧状态与冻结旧回放哈希不变。
 - Stage 52（§57）：`GameState.movedThisTp` 为条件写入的可选键（仅用于 Quicksilver Speed 的阵营发生 Reposition/Dash/Fall Back/Charge 后写入全队键，同干员去重），`enterTurningPoint` / `chooseInitiative` 仅在键存在时清除；旧状态与冻结旧回放哈希不变。`effectiveHitStat` 新增可选 `state` 参数供 Implacable 忽略 Injured（不改无 state 的旧调用）；所有战斗路径显式传入 `state`。
 - Ploy 框架（Stage 51 §56）：`firefight_ploy` 新增动作种类（`actorId` 为阵营 id，独立 `ployId`，成本走 `params.ployCostCp`、`cpReason: "firefight_ploy"`）；`GameState.firefightPloysUsed` 为条件写入的可选键（首次使用才写全队键，`enterTurningPoint` / `chooseInitiative` 仅在键存在时清除），旧状态与冻结旧回放哈希不变；Strategy ploy 继续复用 `gambitsUsed`；AI 候选不生成 `firefight_ploy`（界面在既有候选后追加 ploy 候选，AI 顺序与旧回放不变）。
 - 运行时任务规则 `GameState.missionRules` 只在 `mode === "mission"` 且任务定义带 `rules` 时写入；开放对战与旧任务包不写该键 ⇒ 旧状态哈希不变。
@@ -165,7 +167,7 @@
 ### 其它
 
 - 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42）；**Chapter Tactics 8 项全部接入**（Stage 43：AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY + 界面主/副选择；Stage 44：DUELLER / RESOLUTE / MOBILE；Stage 45：STEALTHY），**`Seek Light` 细分与 Light 地形掩体已于 Stage 47（§52）补齐**；**Stage 49（§54）接入 Fight assist 内核（含 SIEGE SPECIALIST 后半「敌方不能 assist」与 Butcher 第一条，AI 同口径）**；ploys / Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎；Stage 46 起 AI 效用估值已计入 Chapter Tactics（§51，期望近似与引擎同口径）；**官方基座 32/40mm 已于 Stage 48（§53）落地**（`baseMm` → `baseRadius`；冻结旧回放显式 1" 保持历史哈希；旧 1" 快照仍可导入）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集；**Stage 50（§55）已补齐界面 `.ros/.rosz` 导入导出入口与浏览器可用 ZIP（纯 TS inflate / stored-block DEFLATE / CRC32）**，导入后作为下一局待用军表，点「新开一局」生效，导出读取 `session.rosters`（快照恢复会话禁用）；仍无军表干员/装备编辑（队伍选择仍为两支已注册队伍的默认军表或导入军表）；`.rosz` 导出用 stored blocks 无压缩率收益、不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`。
-- `unique` 生产能力注册表为空；装备系统、数据卡专属能力（含 Butcher 免费 Charge 后半）尚未接入。**Stage 51（§56）已接入 S2 Ploy 框架与 Legionaries 8 条 ploy 数据/界面入口**，已实现 **Fickle Fates 第一段**（射击 ready 敌方 Balanced / 已有则 Relentless）与 **Blood for the Blood God 第二段**（KHORNE 近战两值 Dmg +1，上限 7）；**Stage 52（§57）新增接入 Implacable 两段**（射击友方 LEGIONARY 时 Piercing 1 → Piercing Crits 1；LEGIONARY NURGLE 无视 Injured 的 Hit/Move 变化）与 **Quicksilver Speed 两段**（本 TP 移动过的友方 LEGIONARY 近战/反击时敌方近战 Hit 变差 1；移动过的 LEGIONARY SLAANESH 被 6" 外射击时敌方武器 Hit 变差 1；均不与 Injured 叠加），4 条 Strategy ploy 均已标记接入；其余 4 条 Firefight ploy 与两 effect 的其余段落、Firefight ploy 触发窗口校验、Command Re-roll 与 Angels of Death ploys 仍缺。
+- `unique` 生产能力注册表为空；装备系统、数据卡专属能力（含 Butcher 免费 Charge 后半）尚未接入。**Stage 51（§56）已接入 S2 Ploy 框架与 Legionaries 8 条 ploy 数据/界面入口**，已实现 **Fickle Fates 第一段**（射击 ready 敌方 Balanced / 已有则 Relentless）与 **Blood for the Blood God 第二段**（KHORNE 近战两值 Dmg +1，上限 7）；**Stage 52（§57）新增接入 Implacable 两段**（射击友方 LEGIONARY 时 Piercing 1 → Piercing Crits 1；LEGIONARY NURGLE 无视 Injured 的 Hit/Move 变化）与 **Quicksilver Speed 两段**（本 TP 移动过的友方 LEGIONARY 近战/反击时敌方近战 Hit 变差 1；移动过的 LEGIONARY SLAANESH 被 6" 外射击时敌方武器 Hit 变差 1；均不与 Injured 叠加）；**Stage 53（§58）补齐 Blood for the Blood God 第一段**（非 KHORNE LEGIONARY 作为攻击方 fighting 时本次序列首次实际 strike +1 伤害、上限 7，Block 不消耗，不含 retaliating）与 **Fickle Fates 第二段**（ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success），并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段（`fickle_fates.text` 现为原文两段）；4 条 Strategy ploy 的全部效果均已接入；剩余 4 条 Firefight ploy、Firefight ploy 触发窗口校验、Command Re-roll 与 Angels of Death ploys 仍缺。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。
 - 3D 棋盘（可选）未做。

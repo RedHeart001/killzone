@@ -21,7 +21,10 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
     ].join("\n"),
     source: "[LG] p.6, p.11",
     implemented: true,
-    effects: ["khorne_melee_dmg_plus_1_cap_7"],
+    effects: [
+      "non_khorne_first_strike_dmg_plus_1_cap_7",
+      "khorne_melee_dmg_plus_1_cap_7",
+    ],
   },
   {
     id: "implacable",
@@ -64,11 +67,13 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
     text: [
       "Whenever a friendly LEGIONARY operative is shooting a ready enemy operative, that friendly operative's ranged weapons have the Balanced weapon rule; if the weapon already has that weapon rule (e.g. reaper chaincannon), it has the Relentless weapon rule.",
       "Whenever an operative is shooting a ready friendly LEGIONARY TZEENTCH operative, in the Roll Defence Dice step, if you retain any critical successes, you can retain one of your fails as a normal success instead of discarding it.",
-      "In all cases for this ploy, this isn't cumulative with being injured.",
     ].join("\n"),
     source: "[LG] p.7, p.11",
     implemented: true,
-    effects: ["grant_balanced_or_relentless_vs_ready"],
+    effects: [
+      "grant_balanced_or_relentless_vs_ready",
+      "tzeentch_retain_fail_as_normal_on_crit",
+    ],
   },
   {
     id: "unending_bloodshed",
