@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-21
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`edef731`（Stage 52）
+> 最新 HEAD：`1432895`（Stage 53）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -97,7 +97,7 @@
 | 50 | `.ros/.rosz` 军表界面导入导出（浏览器可用 ZIP、待用军表 → 新开一局生效、会话军表导出） | `022606d` |
 | 51 | S2 Ploy 框架 + 首批效果（`firefight_ploy`、`firefightPloysUsed`、Legionaries 8 条 ploy 数据、Fickle Fates 第一段 / Blood for the Blood God 第二段） | `15af844` |
 | 52 | Legionaries 其余 Strategy ploy 第一批（Implacable 两段：Piercing 1 → Piercing Crits 1 / LEGIONARY NURGLE 无视 Injured；Quicksilver Speed 两段：移动过后近战与 SLAANESH 远程 Hit 变差 1、不与 Injured 叠加；`movedThisTp`） | `edef731` |
-| 53 | Legionaries Strategy ploy 剩余两段（Blood for the Blood God 第一段：非 KHORNE LEGIONARY 攻击方首次实际 strike +1 伤害、上限 7、Block 不消耗、不含 retaliating；Fickle Fates 第二段：ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success；修正 `fickle_fates.text` 误并入的 Quicksilver Speed 第三段） | 待回填 |
+| 53 | Legionaries Strategy ploy 剩余两段（Blood for the Blood God 第一段：非 KHORNE LEGIONARY 攻击方首次实际 strike +1 伤害、上限 7、Block 不消耗、不含 retaliating；Fickle Fates 第二段：ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success；修正 `fickle_fates.text` 误并入的 Quicksilver Speed 第三段） | `1432895` |
 
 ### Stage 28–49 关键约定
 
