@@ -3135,3 +3135,62 @@
 - Chapter Reliquaries：装备且 Engage → Wrath 0CP、无 CP 台账、仍写 firefightPloysUsed、授予额外动作；未装备仍 1CP；Conceal order 不减免。
 - 快照/重放：含装备与使用记录的状态导出导入哈希一致、逐步 `replayGame` 一致；重复装备/未知阵营字段被拒；旧状态不含新键。
 - `pnpm typecheck`、`pnpm test`（85 文件 833 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 72A. M9 打磨补齐：Obscured + AUSPEX + TILTING SHIELDS + 装备选择 UI（Stage 66 补齐，已实现）
+
+依据：`[LR] p.2–3`（Visibility / Obscured / Intervening / Cover）；`[AOD] p.8, p.10` FACTION EQUIPMENT（AUSPEX、TILTING SHIELDS 原文与勘误时点）。全网检索仅用于交叉核对二手转录（官方中文 v10.1 核心规则摘录、orderofgamers / canishoot.it 对 Core Book p.47/53/55 的摘录）：确认——(1) Obscured = 目标与攻击方之间存在 intervening heavy terrain，且该部分地形不位于任一干员 1″ 内；(2) 被遮蔽：攻击方必须舍弃 1 个成功，全部 critical 按 normal 保留且不能改为 critical（优先于其他规则）；(3) 同一地形特征同时提供掩体与遮蔽时，防御方在选目标时二选一（更新 1.2）；(4) Blast 次要目标「in cover and obscured if the primary target was」；(5) AUSPEX 持续到 activation/counteraction 结束、8″ 内敌方不能被 obscured；(6) TILTING SHIELDS 时点为对手掷 attack dice 之后、rerolls 之前，且 <6 结果不能保留为 critical（Lethal/Rending/Severe 等）。本节补齐 §72.4 的两项缺口，**取代 §72.4「未接入」结论**；§72 的装备框架 / PURITY SEALS / CHAPTER RELIQUARIES 说明继续有效。
+
+### 72A.1 Obscured（[LR] p.2–3）
+
+- 参数：`RuleParams.obscuredExemptIn = 1`（1″ 例外；加入 `assertComplete`；`KT3_PARAMS` 与 Tomb World 派生参数共享）。
+- 判定：`src/engine/engine.ts` 导出 `isObscured(state, attacker, target, params)`：
+  - 重地形来源与既有 `coverProfile` 的 heavy 来源一致：`terrain.kind === "heavy"` / `"blocking"` 的轮廓边 + `accessPointWalls(ap)`（关闭的 access point 与开放的两侧墙；`sideWalls` 也计入）；
+  - 每条轮廓边切成 ≤ `0.5″` 的短段，逐段以与掩体相同的 `visibilityRatio`（从攻击方中心到目标基座 32 点采样）判断是否 intervening；仅当该段到**双方基座边缘**距离都严格 > `obscuredExemptIn` 时才可造成遮蔽；
+  - 同一地形特征若存在「intervening 且在目标 1″ 内」的短段（掩体）同时又有可遮蔽短段，按固定策略**取掩护**（引擎没有防御方二选一交互；见 §72A.5 限制）；不同特征分别提供时掩体与遮蔽同时生效；
+  - `state.auspexEffect` 生效且目标为 AUSPEX 持有者敌方且 `baseGap(auspexOperative, target) <= 8″` 时直接返回 false。
+- 结算：`attackResultFromPool` 对 `pool.obscured === true`：先将全部 critical 按 normal 计（不产生 critical）、跳过 Rending / Severe / Punishing 等转化与 Chapter Tactic 转化；然后攻击方舍弃 1 个成功（固定策略从 normal 成功中弃 1，含 Accurate 保留的成功）；结果带可选 `AttackDiceResult.obscured: true`。`pool.obscured` 同时使 Lethal 分类在初始骰与 Command Re-roll 重掷时停用（`lethal = null` 口径）。
+- Shoot 路径：`resolveShootSequence`（一次性路径）、`resolveShoot` / `resolveShootWithRollWindows`（主目标计算 `primaryObscured`，Blast 次要目标写入 `obscuredOverride` 继承主目标；Torrent 次要目标按各自视线/地形独立计算）；`PendingShootRollWindow` 增必填 `obscured` 字段，`RollWindowPendingTarget` 增可选 `obscuredOverride`，攻击骰池写入 `obscured: true`；防御骰窗口沿用已结算的攻击结果。结果对象可选 `ShootSequenceResult.obscured?: true` 仅在触发时写入（旧结果形状不变）。
+- 快照：`state.pendingRollWindow.obscured`、`remainingTargets[].obscuredOverride`、`RollWindowAttackPool.obscured` / `noCritConversion` 均校验；旧状态不含新键，哈希不变。
+
+### 72A.2 AUSPEX（[AOD] p.8，已接入；每 TP 一次，0CP / 不额外耗 AP）
+
+- 原文：「Once per turning point, when a friendly ANGEL OF DEATH operative performs the Shoot action and you're selecting a valid target, you can use this rule. If you do, until the end of the activation (or counteraction), enemy operatives within 8″ of that friendly operative cannot be obscured.」
+- 数据：`src/engine/equipment.ts` 增 `AUSPEX_RANGE_IN = 8`；`src/data/equipment.ts` 的 `auspex` 置 `implemented: true`、`effects: ["shoot_target_within_8in_cannot_be_obscured_until_activation_or_counteraction_end_once_per_tp"]`，删除 `unimplementedReason`。
+- 状态/动作：`GameState.auspexEffect?: { team, operativeId }`（可选，仅使用时写入）；Shoot 动作可选 `auspex?: true`（`ShootActionOptions.auspex`、`ActionSpec` 条件字段、`actionSpec.ts` 校验/重建）；`auspexTriggerError(state, actorId)` 要求 Firefight、无 guardWindow/pendingMove、`activeOperativeId === actorId`（激活或反制中）、干员含 `ANGEL OF DEATH`、阵营已装备且本 TP 未用；未满足时闸门拒绝（不写入状态）。`shoot.apply` 使用前在克隆状态写 `equipmentUsedThisTp` 与 `auspexEffect`，再进入 Shoot 结算（因此本动作及该激活/反制内后续 Shoot 的 `isObscured` 已生效）。
+- 清理：`advanceTurn`（激活/反制结束、失能交接、cancel counteraction）、`enterTurningPoint`、`endTurningPoint`（game_end）、`chooseInitiative`（Ready step）仅在键存在时删除 `auspexEffect`；`equipmentUsedThisTp` 仍由 `enterTurningPoint` 清除。
+- 交集口径：`auspex` 非 ploy，不写 `firefightPloysUsed`、不扣 CP、不产生 CP 台账；动作描述追加 ` · AUSPEX`；UI `ployCandidates` 为当前激活/反制中的 AOD 干员生成每个敌方目标 × 远程武器的 Shoot 变体（与普通 Shoot 并存）；AI 候选枚举器不生成该变体（AI 不主动用装备）；旧 Shoot/状态/回放不写新键。
+
+### 72A.3 TILTING SHIELDS（[AOD] p.8, p.10，已接入；每 TP 一次，0CP）
+
+- 原文：「Once per turning point, when a friendly ANGEL OF DEATH operative is fighting or retaliating, after your opponent rolls their attack dice, but before re-rolls, you can use this rule. If you do, your opponent cannot retain attack dice results of less than 6 as critical successes during that sequence (e.g. as a result of the Lethal, Rending or Severe weapon rules).」
+- 数据：`src/data/equipment.ts` 的 `tilting_shields` 置 `implemented: true`、`effects: ["fight_opponent_attack_dice_below_6_cannot_be_critical_until_sequence_end_once_per_tp"]`，删除 `unimplementedReason`。
+- 窗口：`GameState.pendingTiltingShields?: PendingTiltingShieldsState`（可选）保存原 Fight 动作收尾元数据、双方武器 id、`shockAssault` / `defenderCannotRetaliate`、双方**初始**（未分类、未自动重掷）攻击骰面、`eligibleTeams` / `resolvedTeams` / `blockedAttackTeams` / `turn`。与 `pendingRollWindow` / `pendingUnendingBloodshed` / `pendingWrathOfVengeance` / `wrathExtraAction` / `pendingMove` / `guardWindow` 互斥（快照校验）。
+- 触发（`tiltingShieldsEligibleTeams`）：Firefight 子阶段；若 `defenderCannotRetaliate` 则无人可触发（对手不掷攻击骰）；AOD 攻击方（fighting）在防守方有攻击骰（`defenderWeapon.atk > 0`）、AOD 防守方（retaliating）在攻击方有攻击骰时分别可触发；各自要求已装备、本 TP 未用。顺序：攻击方阵营优先，其次防守方（双方均 AOD 时依次响应，与前一方使用/放弃无关）。
+- 动作：`use_tilting_shields` / `decline_tilting_shields`（actorId 为阵营，0AP/0CP）。窗口存在时 `activationGate` 只放行 `turn` 阵营的这两个动作，其他动作被拒；使用写 `equipmentUsedThisTp` 并把对手阵营加入 `blockedAttackTeams`；放弃不写使用记录。一方决定后若还有未决定的合格阵营则移交 `turn`，全部决定后清窗口并继续结算。
+- 骰池：`RollWindowAttackPool` 增可选 `noCritConversion: true`（Tilting Shields 封锁）与 `obscured`。被封锁的对手骰池在初始分类与 Command Re-roll 重掷时 Lethal 阈值按 null 处理（结果 <6 即使达到 Lethal 也只按 Hit 判 normal/fail；6 仍为 critical），`attackResultFromPool` 跳过 Rending / Severe 及 Chapter Tactic 的 Rending / Severe 转化（**Punishing 仍可用**——它把 fail 保留为 normal 而非 <6 转 critical；6 的 critical 仍可触发它）。
+- 流程：`resolveFightWithRollWindows` 在满足条件时**先掷双方初始攻击骰并暂停**（重掷前），未触发时完全走原 `rollFightPools` 顺序与随机数消耗（旧回放/旧测试不变）。`resumeFightAfterTiltingShields` 从窗口初始骰面继续自动重掷（Relentless → Ceaseless → Balanced）、标记 `noCritConversion`，随后按原口径可能打开 `pendingRollWindow`（Fight CR 窗口），否则 `finalizeFightAttackResults`（Purity Seals、Marks/Shock Assault）并进入 `resolveFightFromAttackDice`（Strike/Block、Unending Bloodshed、反制收尾）。一次性 `resolveFight` 不暂停、不自动使用该可选装备响应（与 Unending Bloodshed 同口径；实际 Fight 动作走 commit 窗口路径）。
+- 收尾：`commit` 在 `pendingTiltingShields` 仍存在或刚开启其它窗口时延后原动作收尾；最后窗口关闭且无其它窗口时由 `finishTiltingShieldsAction` 补做（含 on_guard_interrupt 分支）。`advanceTurn` / `enterTurningPoint` / `endTurningPoint`（game_end）清理可选键；快照校验窗口形状并拒绝畸形（`turn` 不属于 eligible、初始骰面越界、并列窗口等）。
+- 交互：`pendingTeam` 优先返回 `pendingTiltingShields.turn`；`viewModel` 阶段提示/Ploy 区/焦点干员/动作描述同步；UI `ployCandidates` 生成 `use_tilting_shields`，AI/候选枚举器只生成确定性 `decline_tilting_shields`；`ActionSpec` 校验与重建、`KIND_PRIORITY`/效用 switch 补齐。
+
+### 72A.4 装备选择 UI
+
+- `engineBridge`：`equipmentForTeamUI` / `maxEquipmentSelections` / `equipmentName`（来自 `data/equipment.ts`，仅已接入项可选）。
+- `UiState` 增 `alphaEquipment` / `betaEquipment` 草稿（只存界面状态，不入 GameState/快照/回放），`createInitialUiState` 把它们过滤到当前队伍已接入装备后传入 `createUiGame`（非 AOD 自动忽略但保留草稿，切回 AOD 仍勾选），`resetGame` 保留，`importSnapshotText` 从 `state.equipment` 回填；`toggleGameEquipment` / store `toggleEquipment` 校验队伍白名单与至多 4 项、切换项并写中文日志（「切换装备」/「切换装备被拒绝」）。
+- `viewModel.buildTeamPickerVM(..., alphaEquipment?, betaEquipment?)` 增 `equipment: EquipmentPickerVM`（已接入选项、两侧 enabled/selected、上限、状态摘要）；`GameShell` 在任一侧可用时渲染 `equipment-picker` 复选框（`${side}-equipment-${id}`）与 `equipment-status`，标题含装备原文/来源提示。未选装备时新局仍不写 `state.equipment`（旧行为/旧哈希不变）。
+
+### 72A.5 口径与已知近似
+
+- Obscured 几何沿用引擎既有 2D 俯视与 `visibilityRatio` 32 点采样近似（不建模 3D 高度、Vantage、精确掩护线起点；`coverProfile` 既有口径不变）；轮廓切 ≤0.5″ 短段以尽量贴近「只按位于 1″ 内的那部分地形排除遮蔽」的官方注释，但仍是工程近似，记入后续待核对项。
+- 同一地形特征同时给掩体与遮蔽时，因无防御方二选一交互，固定取「掩护」；不同特征时两者可叠加。
+- Obscured 舍弃的 1 个成功按固定策略从 normal 成功中弃（若池内存在）；全部成功已先由 critical 降为 normal，因此等价于总成功数 −1。
+- AUSPEX 是「可选」规则但引擎未提供单独确认窗口：使用与否体现为是否选择带 `auspex` 的 Shoot 变体；不选则不消耗。UI 生成该变体不要求目标当前确实被遮蔽（规则允许在任意选目标时使用）；AI 不主动选择。
+- TILTING SHIELDS 是可选响应：UI 提供使用/放弃按钮；AI 确定性放弃；非装备或已用时不打开窗口。窗口在双方初始骰都掷出后打开（KT3 Fight 双方同时掷骰，故先展示双方初始骰）；若 AOD 为防守方，引擎仍按攻击方初始骰→防守方初始骰的顺序消耗随机数并在之后暂停，不改变无装备时的旧顺序。
+
+### 72A.6 测试与验收（新增 21 项：`tests/m9EquipmentAuspexTilting.test.ts` 15 + `tests/m9EquipmentAuspexTiltingUi.test.tsx` 3 + `tests/m9EquipmentPickerUi.test.tsx` 3；全量 88 文件 854 项）
+
+- Obscured：重地形墙距双方 >1″ → 遮蔽（弃 1 成功、critical 全 normal、Lethal/Rending/Severe/Punishing 停用）；1″ 例外对目标/攻击方均生效且走 `RuleParams`；Blast 次要目标继承主目标 `obscured` 即使自身不遮蔽。
+- AUSPEX：AOD+装备+未用 → 候选生成、描述含 AUSPEX、使用写 `auspexEffect` 与 `equipmentUsedThisTp`、8″ 内敌人 `isObscured` 为 false、8″ 外仍遮蔽；激活结束/新 TP 清理；纯结算对比无/有 AUSPEX 的成功数与 critical；未装备/非 AOD/非当前激活干员被拒；`ActionSpec` 校验/重建及非法值拒绝。
+- TILTING SHIELDS：`rollAttackDiceWithPool` 口径（Lethal 5+ → normal、Rending/Severe 停用、6 仍 critical、Punishing 照常）；AOD fighting 与 retaliating 两侧窗口归阵营/初始骰/使用与放弃对照（同种子下使用结果与对手武器无 Lethal 基线逐伤一致，放弃则更高伤害）；使用后进入 Fight CR 窗口且对手骰池带 `noCritConversion`；每 TP 一次、新 TP 重置、未装备/非 AOD/不能 retaliate 不打开；双方 AOD 依次响应与抢答拒绝；窗口快照往返、逐步 `replayGame` 一致、畸形窗口字段被拒、旧状态不含新键。
+- 装备选择 UI：默认双方 Legionaries 不显示；切到 AOD 显示 4 项已接入装备，勾选只改草稿并写日志，点「新开一局」写入 `state.equipment`；切回 Legionaries 隐藏且新局不带装备、草稿保留；非法装备被拒；导入快照回填。
+- 既有测试同步：`tests/combat.test.ts` 掩体墙夹具改为整段位于目标 1″ 内（原长墙在正确遮蔽规则下会同时造成遮蔽）；`tests/m9Equipment.test.ts` 4 项均 `implemented`、无 `unimplementedReason`。
+- `pnpm typecheck`、`pnpm test`（88 文件 854 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
