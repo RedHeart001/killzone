@@ -247,6 +247,10 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
         raw.secondaryTargetIds,
         "action.secondaryTargetIds",
       );
+      const malignantAura = raw.malignantAura === undefined ? undefined : raw.malignantAura;
+      if (malignantAura !== undefined && malignantAura !== true) {
+        c.fail("action.malignantAura 只能缺省或为 true");
+      }
       spec = {
         ...spec,
         targetId,
@@ -254,6 +258,7 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
         ...(secondaryTargetIds !== undefined && secondaryTargetIds.length > 0
           ? { secondaryTargetIds }
           : {}),
+        ...(malignantAura === true ? { malignantAura: true } : {}),
       };
       break;
     }
@@ -448,6 +453,7 @@ export function actionFromSpec(
         ...(spec.secondaryTargetIds !== undefined
           ? { secondaryTargetIds: spec.secondaryTargetIds }
           : {}),
+        ...(spec.malignantAura === true ? { malignantAura: true } : {}),
       });
     case "fight":
       return fight(spec.actorId, spec.targetId, params, spec.id, {

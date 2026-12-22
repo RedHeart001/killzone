@@ -2679,3 +2679,31 @@
 - 快照/回放/AI：`checkActionSpec` 合法与非法 `mark`；`actionFromSpec`、快照导出导入、`replayGame` 往返哈希一致；非法 `marksLockedThisTp` 类型与 `infernalPactUsed` 缺阵营/非布尔/未知阵营被 `SnapshotError` 拒绝；旧状态无新键、哈希不变；AI 己方视图带锁、敌方不泄漏且手动注入被 `assertObservationSafe` 拦截；旧观测无键；效用 `infernal_pact` 0CP。
 - 兼容与验收：旧状态/开放对战哈希不变；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（70 文件 741 项）、`pnpm build` 通过。
 
+## 63. M9 打磨切片：Malignant Aura（Stage 58，已实现）
+
+依据：`[LG] p.8` MALIGNANT AURA 原文：「Use this firefight ploy when a friendly LEGIONARY NURGLE operative is performing the Shoot action, when you select a valid target. Until the end of that action, whenever that friendly operative is shooting an enemy operative within 3" of it (i.e. including secondary targets, if any), that friendly operative's ranged weapons have the Piercing 1 weapon rule.」。本阶段只接入该原文效果，不引入新的规则数值来源。
+
+### 63.1 规则口径与动作模型
+
+- **Shoot 可选变体**：不生成独立的 `firefight_ploy("malignant_aura")`；该独立动作被引擎明确拒绝。实际入口为 `shoot(actorId, targetId, params, id, { malignantAura: true, ... })`，`ActionSpec` 的 `malignantAura?: true` 只在使用该变体时写入，`checkActionSpec` 拒绝 `false`、数字、字符串等其他形状，回放经 `actionFromSpec` 调同一工厂重建。
+- **成本与记录**：变体除 Shoot 的 AP 外另付 `params.ployCostCp`（当前 1CP），`cpReason: "firefight_ploy"`；`activationGate` 与 `canExecute` 同口径校验，只有 `apply` 成功后才由 `payCost` 扣 CP、写 CP 流水。`apply` 同时把 `malignant_aura` 写入既有 `GameState.firefightPloysUsed`，首次使用才写全队键；每 TP 每方一次，沿用 Ready step / 新 TP 的既有清理。
+- **触发前提**：Firefight 子阶段，当前 `activeOperativeId` 就是该干员，且同时含 `LEGIONARY` / `NURGLE`；无 `guardWindow` / `pendingMove`，本 TP 尚未使用且 CP 足够。正常激活与 **counteracting 中的 Shoot 均可**（反制仍只付 CP、不扣 AP）；on guard 打断窗口、Strategy 子阶段、非当前激活者、非 NURGLE、已用与 CP 不足均拒绝且不扣成本。
+- **逐目标效果**：仅本次 Shoot 动作内，对每个敌方目标分别判断 `baseGap(attacker, target) <= 3"`；主目标与 Blast / Torrent 次要目标各自测距。主目标不在 3" 内不妨碍符合条件的次要目标获得效果，反之亦然。恰好 3" 生效，超过不生效。
+- **武器规则处理**：符合条件时为该序列构造临时武器副本并追加 `{ type: "piercing", x: 1 }`，再复用 `implacableDefenceMods` 的规则扫描；因此目标方 Implacable 仍把 Piercing 1 转为 Piercing Crits 1（攻击方保有 critical 时才减防御骰）。与武器已有 Piercing 的叠加沿用该扫描器逐项累加的既有口径；原文没有另给本 ploy 的叠加例外。武器数据与干员状态不被永久修改；`ShootSequenceResult.malignantAura?: true` 仅在该序列实际施加时写入。
+
+### 63.2 实现与界面
+
+- `src/engine/types.ts` / `actionSpec.ts`：Shoot spec 增加可选 `malignantAura?: true`，校验、重建与回放元数据沿用既有 Action 单入口。
+- `src/engine/actions.ts` / `engine.ts`：`ShootActionOptions` 增加 `malignantAura`；动作成本、CP 检查、每 TP 记录与结算透传；新增共用的 `malignantAuraTriggerError`，并在 `activationGate` 的正常激活/反制分支执行；`firefightPloyTriggerError` 对独立 Malignant Aura 返回明确拒绝。
+- `src/engine/combat.ts`：`ShootSequenceOptions` / `ShootResolutionOptions` 增加光环选项；`resolveShoot` 把选项传给主目标与每个次要目标，`resolveShootSequence` 逐目标追加 Piercing 1 并走既有防御骰/Implacable 流程。
+- `src/data/ploys.ts`：`malignant_aura` 标为 `implemented: true`，登记 `effects: ["nurgle_shoot_within_3_piercing_1"]`；`unending_bloodshed` 仍是唯一未接入的 Legionaries ploy。
+- `src/ui/engineBridge.ts` / `viewModel.ts`：为当前激活/反制中的 LEGIONARY NURGLE 干员按「目标 × 远程武器」追加带光环 Shoot 候选，与普通 Shoot 并存；不再生成独立 Malignant Aura ploy。`describeAction` 追加由数据层经 `ployDisplayNameForSide` 派生的官方名，成本由动作与 `params` 派生为「1AP + 1CP」。AI `enumerateCandidates` 保持不生成该变体，旧 AI 对局顺序不变。
+
+### 63.3 测试与验收（新增 `tests/m9MalignantAura.test.ts` 9 项；全量 71 文件 750 项）
+
+- 数据、UI 双选项、官方名/成本、独立 ploy 拒绝、AI 不生成；合法提交扣 1CP、写 `firefight_ploy` 台账与 `firefightPloysUsed`、记 Shoot 的 AP/动作/武器台账，原状态不变。
+- 关键词、非当前激活者、Strategy、guardWindow、pendingMove、CP 不足与每 TP 重复均拒绝且哈希不变；反制 Shoot 合法，扣 CP 但不扣 AP。
+- `baseGap` 恰好 3" 与 3" 内减 1 防御骰，3.01" 不生效；Torrent 主目标在 3" 内、次要目标在 3" 外时分别结算；已有 Piercing 累加与 Implacable 的 Piercing Crits 交互均有骰池断言。
+- ActionSpec 非法形状拒绝、旧 Shoot spec 不写新键；快照导出导入与整步 `replayGame` 哈希一致。更新既有 ploy 数据/占位数量断言（`m9Ploys*`、`m9PloysUi`）。
+- `pnpm typecheck`、`pnpm test`（71 文件 750 项）、`pnpm build` 全部通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+

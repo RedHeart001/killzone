@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`86eea0d`（Stage 57）
+> 最新 HEAD：`待回填`（Stage 58）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -10,7 +10,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **70 个测试文件 / 741 项全部通过** |
+| `pnpm test` | **71 个测试文件 / 750 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -102,9 +102,11 @@
 | 55 | Marks of Chaos 静态被动（KHORNE 近战 Severe / TZEENTCH 远程 Severe / SLAANESH Move +1″ 并入 `effectiveMoveIn` / UNDIVIDED 对 6″ 内敌方攻击 Ceaseless，纯读取不改状态；NURGLE 与 Infernal Pact 待后续；保持旧回放哈希） | `228f2d4` |
 | 56 | NURGLE Disgusting Vigour（LEGIONARY NURGLE 受到 Normal Dmg ≥3 时逐枚 normal 命中 / 每次 normal strike 掷 1D6，5+ 该次 −1；critical / Devastating / Hot / Breach 不受影响；射击逐目标含 Blast/Torrent 次要目标、Fight 双方与固定策略同口径；不新增状态字段、保持旧回放哈希） | `0bc66c5` |
 | 57 | Infernal Pact + Mutability WARRIOR 锁（每队每场一次，当前激活 LEGIONARY WARRIOR 在首个动作前可把 Marks of Chaos 关键词改为另一个 Mark，0AP/0CP 非干员动作；Mutability 用于 WARRIOR 时写本 TP 锁并拒绝 Infernal Pact，锁跨激活保留至 TP 清理；新可选字段 `infernalPactUsed` / `marksLockedThisTp` 仅按需写入） | `86eea0d` |
+| 58 | Malignant Aura：LEGIONARY NURGLE 的 Shoot 可选变体额外 1CP，本动作逐目标 3″ 内远程武器 Piercing 1；主目标与 Blast/Torrent 次要目标独立判定，复用 Implacable 扫描；UI 普通/光环 Shoot 双选项，反制可用，AI 不生成 | `待回填` |
 
-### Stage 28–57 关键约定
+### Stage 28–58 关键约定
 
+- Stage 58（§63）：Shoot `ActionSpec` 新增条件可选键 `malignantAura?: true`，独立 `firefight_ploy("malignant_aura")` 明确拒绝；变体正常付 Shoot AP、额外付 `params.ployCostCp`、`cpReason: "firefight_ploy"`，仅 `apply` 成功后扣费并写既有 `firefightPloysUsed`，每 TP 每方一次。触发要求 Firefight、当前激活干员含 LEGIONARY/NURGLE、无 guardWindow/pendingMove、未用且 CP 足够，正常激活与 counteracting 均允许。`resolveShootSequence` 对每个目标按 `baseGap <= 3″` 在临时远程武器副本追加 Piercing 1，主目标与 Blast/Torrent 次要目标分别结算，Implacable 继续把 Piercing 1 转 Piercing Crits 1；`ShootSequenceResult.malignantAura?: true` 仅实际施加时写入。UI 为当前干员按目标 × 远程武器生成与普通 Shoot 并存的光环候选，名称经数据层派生、成本显示 AP + CP；AI 不生成变体。旧 Shoot spec/状态不写新键，旧状态与冻结回放哈希不变。
 - Stage 57（§62）：`src/engine/types.ts` 新增 `infernal_pact` ActionKind/ActionSpec（`actorId` 为激活中干员、`mark` 为新 Mark）与条件可选状态键 `GameState.infernalPactUsed?: Record<TeamId, boolean>`、`Operative.marksLockedThisTp?: boolean`；Infernal Pact 是独立 `infernalPact` 动作（0AP/0CP、非 operative action 不记 AP/动作台账），窗口为 Firefight 激活选定 order 后首个动作前，要求当前激活且同时含 LEGIONARY/WARRIOR、目标 Mark 为 `MARK_OF_CHAOS_KEYWORDS` 之一且不同于当前 Mark，替换全部旧 Mark 并保留其余关键词顺序，每队每场一次，`infernalPactUsed` 首次使用时写全队键；`firefight_ploy("mutability_and_change")` 对关键词含 WARRIOR 的当前激活干员写 `marksLockedThisTp = true`，Infernal Pact 闸门据此拒绝；该锁在新 TP（`enterTurningPoint`）、Ready step（`chooseInitiative`）与 `game_end`（`endTurningPoint`）仅按键存在时清除，**不在** `setOrder`/`endActivation`/`counteract` 清除（规则持续本 TP）；`src/data/ploys.ts` Mutability effects 标签改为 `warrior_marks_of_chaos_lock_this_tp`；UI `ployCandidates` 为当前激活的 LEGIONARY WARRIOR 生成其余 Mark 的 Infernal Pact 候选，`describeAction` 输出 Mark 变更文案；AI 候选枚举器保持不生成新动作（旧 AI 对局与冻结回放不变），`OperativeView` 己方条件带锁、敌方禁止键防泄漏，`scoreAction`/`KIND_PRIORITY` 补 `infernal_pact`；快照校验新可选字段（`infernalPactUsed` 覆盖全队且值为 boolean）；旧状态/开放对战哈希不变。
 - Stage 56（§61）：`src/engine/combat.ts` 导出 `DisgustingVigourRoll` / `DisgustingVigourRecord` / `disgustingVigourApplies`；`resolveShootSequence` 在防御分配后对全部未挡住且 Normal Dmg ≥3 的 normal 命中逐枚经 `stateDiceRoller` 掷 1D6（5+ 该枚 −1），逐目标（含 Blast/Torrent 次要目标）按各自 `markOfChaos` 判定；`resolveFight` 每次 normal strike 对目标判定并掷骰（攻防双方）；减伤在写入 `damageFromAttackDice` / `totalDamageToTarget` / `damageToAttacker/Defender` / `DamageObserver` / `FightStepLog` 之前完成；新可选结果字段 `ShootSequenceResult.disgustingVigour?` 与 `FightStepLog` strike 的 `disgustingVigour?` 仅在触发时写入；Fight 固定策略对 NURGLE 目标的 Normal Dmg ≥3 按 Dmg−1 下限判断「直接击倒 / 必须格挡」；critical / Devastating / Hot / Breach 不触发；不新增 `GameState`/`Operative` 字段、不改 `ActionSpec`/快照/AI/UI 协议；旧状态与冻结旧回放哈希不变。
 - Stage 55（§60）：新增纯函数模块 `src/engine/marks.ts`（`markOfChaos` / `markAttackWeapon` / `markMoveBonusIn`）；KHORNE 近战 Severe 与 TZEENTCH 远程 Severe 通过攻击骰武器临时副本追加且不重复；UNDIVIDED 在每次射击序列（主目标与 Blast/Torrent 次要目标逐个）及 Fight/Retaliate 双方按 `baseGap <= 6"` 判断 Ceaseless；SLAANESH Move +1" 并入 `effectiveMoveIn`（与任务 Move 修正、Injured 叠加，自动影响引擎合法性、AI 候选与 UI `effectiveMoveFor`）；全部纯读取，不新增 `GameState`/`Operative` 字段、不改 `ActionSpec`/快照/UI 协议；既有 KHORNE ploy 测试与 M6 整局移动距离断言按新被动调整；旧状态与冻结旧回放哈希不变。
@@ -176,14 +178,13 @@
 ### 其它
 
 - 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42）；**Chapter Tactics 8 项全部接入**（Stage 43：AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY + 界面主/副选择；Stage 44：DUELLER / RESOLUTE / MOBILE；Stage 45：STEALTHY），**`Seek Light` 细分与 Light 地形掩体已于 Stage 47（§52）补齐**；**Stage 49（§54）接入 Fight assist 内核（含 SIEGE SPECIALIST 后半「敌方不能 assist」与 Butcher 第一条，AI 同口径）**；ploys / Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎；Stage 46 起 AI 效用估值已计入 Chapter Tactics（§51，期望近似与引擎同口径）；**官方基座 32/40mm 已于 Stage 48（§53）落地**（`baseMm` → `baseRadius`；冻结旧回放显式 1" 保持历史哈希；旧 1" 快照仍可导入）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集；**Stage 50（§55）已补齐界面 `.ros/.rosz` 导入导出入口与浏览器可用 ZIP（纯 TS inflate / stored-block DEFLATE / CRC32）**，导入后作为下一局待用军表，点「新开一局」生效，导出读取 `session.rosters`（快照恢复会话禁用）；仍无军表干员/装备编辑（队伍选择仍为两支已注册队伍的默认军表或导入军表）；`.rosz` 导出用 stored blocks 无压缩率收益、不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`。
-- `unique` 生产能力注册表为空；装备系统、数据卡专属能力（含 Butcher 免费 Charge 后半）尚未接入。**Stage 51（§56）已接入 S2 Ploy 框架与 Legionaries 8 条 ploy 数据/界面入口**，已实现 **Fickle Fates 第一段**（射击 ready 敌方 Balanced / 已有则 Relentless）与 **Blood for the Blood God 第二段**（KHORNE 近战两值 Dmg +1，上限 7）；**Stage 52（§57）新增接入 Implacable 两段**（射击友方 LEGIONARY 时 Piercing 1 → Piercing Crits 1；LEGIONARY NURGLE 无视 Injured 的 Hit/Move 变化）与 **Quicksilver Speed 两段**（本 TP 移动过的友方 LEGIONARY 近战/反击时敌方近战 Hit 变差 1；移动过的 LEGIONARY SLAANESH 被 6" 外射击时敌方武器 Hit 变差 1；均不与 Injured 叠加）；**Stage 53（§58）补齐 Blood for the Blood God 第一段**（非 KHORNE LEGIONARY 作为攻击方 fighting 时本次序列首次实际 strike +1 伤害、上限 7，Block 不消耗，不含 retaliating）与 **Fickle Fates 第二段**（ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success），并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段（`fickle_fates.text` 现为原文两段）；**Stage 54（§59）接入 Mutability and Change**（TZEENTCH 激活开始前：APL +1、不能重复同一动作；WARRIOR 的 Marks of Chaos 关键词保护挂起待 S5）与 **Sickening Captivation**（SLAANESH 激活中动作前后：选 4″ 内可见敌方，其下次激活结束前 APL −1），并为两条 ploy 补触发窗口/目标校验与 `targetId`；4 条 Strategy ploy 与 2 条 Firefight ploy 的全部已登记效果均已接入；剩余 Unending Bloodshed、Malignant Aura 两条 Firefight ploy 效果及其触发窗口校验、Command Re-roll 与 Angels of Death ploys 仍缺。**Stage 55（§60）已接入 Marks of Chaos 的四条静态被动**（KHORNE/TZEENTCH Severe、SLAANESH Move +1"、UNDIVIDED 6" 内 Ceaseless）；**Stage 56（§61）补齐 NURGLE Disgusting Vigour**（Normal Dmg ≥3 的未挡住 normal 命中 / normal strike 逐枚掷 1D6，5+ 该次 −1，固定策略按 Dmg−1 下限判断）；Marks of Chaos 五条被动全部接入；**Stage 57（§62）接入 Infernal Pact 与 Mutability 的 WARRIOR 本 TP Mark 锁**（每队每场一次、首个动作前改 Mark、WARRIOR 锁拒绝 Infernal Pact；新可选字段按需写入）；Legionaries Firefight ploy 仅剩 Unending Bloodshed 与 Malignant Aura 两条效果待 Stage 58/59。
+- `unique` 生产能力注册表为空；装备系统、数据卡专属能力（含 Butcher 免费 Charge 后半）尚未接入。**Stage 51（§56）已接入 S2 Ploy 框架与 Legionaries 8 条 ploy 数据/界面入口**，已实现 **Fickle Fates 第一段**（射击 ready 敌方 Balanced / 已有则 Relentless）与 **Blood for the Blood God 第二段**（KHORNE 近战两值 Dmg +1，上限 7）；**Stage 52（§57）新增接入 Implacable 两段**（射击友方 LEGIONARY 时 Piercing 1 → Piercing Crits 1；LEGIONARY NURGLE 无视 Injured 的 Hit/Move 变化）与 **Quicksilver Speed 两段**（本 TP 移动过的友方 LEGIONARY 近战/反击时敌方近战 Hit 变差 1；移动过的 LEGIONARY SLAANESH 被 6" 外射击时敌方武器 Hit 变差 1；均不与 Injured 叠加）；**Stage 53（§58）补齐 Blood for the Blood God 第一段**（非 KHORNE LEGIONARY 作为攻击方 fighting 时本次序列首次实际 strike +1 伤害、上限 7，Block 不消耗，不含 retaliating）与 **Fickle Fates 第二段**（ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success），并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段（`fickle_fates.text` 现为原文两段）；**Stage 54（§59）接入 Mutability and Change**（TZEENTCH 激活开始前：APL +1、不能重复同一动作；WARRIOR 的 Marks of Chaos 关键词保护挂起待 S5）与 **Sickening Captivation**（SLAANESH 激活中动作前后：选 4″ 内可见敌方，其下次激活结束前 APL −1），并为两条 ploy 补触发窗口/目标校验与 `targetId`；4 条 Strategy ploy 与 2 条 Firefight ploy 的全部已登记效果均已接入；剩余 Unending Bloodshed、Malignant Aura 两条 Firefight ploy 效果及其触发窗口校验、Command Re-roll 与 Angels of Death ploys 仍缺。**Stage 55（§60）已接入 Marks of Chaos 的四条静态被动**（KHORNE/TZEENTCH Severe、SLAANESH Move +1"、UNDIVIDED 6" 内 Ceaseless）；**Stage 56（§61）补齐 NURGLE Disgusting Vigour**（Normal Dmg ≥3 的未挡住 normal 命中 / normal strike 逐枚掷 1D6，5+ 该次 −1，固定策略按 Dmg−1 下限判断）；Marks of Chaos 五条被动全部接入；**Stage 57（§62）接入 Infernal Pact 与 Mutability 的 WARRIOR 本 TP Mark 锁**（每队每场一次、首个动作前改 Mark、WARRIOR 锁拒绝 Infernal Pact；新可选字段按需写入）；**Stage 58（§63）接入 Malignant Aura**（NURGLE Shoot 可选变体额外 1CP，本动作逐目标 3″ 内远程武器 Piercing 1，含次要目标、反制与 UI 双选项）；Legionaries Firefight ploy 仅剩 Unending Bloodshed 待 Stage 59。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。
 - 3D 棋盘（可选）未做。
 
-### 后续推进顺序（Stage 57 后）
+### 后续推进顺序（Stage 58 后）
 
-- **Stage 58**：Malignant Aura（Shoot 可选变体，3″ 内目标获得 Piercing 1，额外 1CP）。
 - **Stage 59**：Unending Bloodshed（需单独设计失能前响应窗口）。
 - **随后按归档推进**：S3 任务模式开局入口与首张任务地图 → S4 数据卡专属能力（分批；`abilities` 键导致的哈希口径待确认）→ S6 杂项（Angels of Death ploys / Command Re-roll / contest 几何校准等）。
 

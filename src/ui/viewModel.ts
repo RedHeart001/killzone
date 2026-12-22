@@ -564,8 +564,13 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `完成剩余移动 ${actor} → ${pointText(spec.to)}${moveDistanceText(findOp(state, action.actorId), spec.to)}`;
     case "deploy":
       return `部署 ${actor} → ${pointText(spec.to)}（Conceal）`;
-    case "shoot":
-      return `射击：${actor} → ${targetDisplay(state, spec.targetId)}（${weaponName(state, action.actorId, spec.weaponId)}）`;
+    case "shoot": {
+      const aura =
+        spec.malignantAura === true
+          ? ` · ${ployDisplayNameForSide(state, findOp(state, action.actorId)?.team ?? action.actorId, "malignant_aura")}`
+          : "";
+      return `射击：${actor} → ${targetDisplay(state, spec.targetId)}（${weaponName(state, action.actorId, spec.weaponId)}）${aura}`;
+    }
     case "fight":
       return `近战：${actor} → ${targetDisplay(state, spec.targetId)}（${weaponName(
         state,

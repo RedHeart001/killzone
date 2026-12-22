@@ -705,8 +705,11 @@ export function actionCost(action: Action, state: GameState, params: RuleParams)
 }
 
 /**
- * 已接入规则的两条 Legionaries Firefight ploy 的触发窗口/目标校验（[LG] p.7–8）。
- * 其余 firefight ploy 仍是 Stage 51 的框架占位（未接入效果），维持任意 Firefight 时点可用。
+ * Legionaries Firefight ploy 的触发窗口/目标校验（[LG] p.7–8）。
+ * - Mutability and Change / Sickening Captivation：触发窗口与（后者）目标校验；
+ * - Malignant Aura（Stage 58 §63）：只能作为 LEGIONARY NURGLE 干员 Shoot 动作的变体使用，
+ *   独立的 firefight_ploy 一律拒绝（由 malignantAuraTriggerError 校验 Shoot 变体）；
+ * - 其余未接入效果的框架占位（如 Unending Bloodshed）维持任意 Firefight 时点可用。
  * 供 activationGate 与 actions.firefightPloy.canExecute 共用，保证闸门/动作/UI 同口径。
  */
 export function firefightPloyTriggerError(
@@ -715,6 +718,9 @@ export function firefightPloyTriggerError(
   ployId: string,
   targetId?: string,
 ): string | null {
+  if (ployId === "malignant_aura") {
+    return "Malignant Aura 只能作为友方 LEGIONARY NURGLE 干员 Shoot 动作的变体使用";
+  }
   if (ployId !== "mutability_and_change" && ployId !== "sickening_captivation") return null;
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
     return `${ployId} 只在 Firefight 子阶段合法`;
@@ -758,6 +764,38 @@ export function firefightPloyTriggerError(
   if (target.woundsCurrent <= 0) return `目标 ${target.id} 已失能`;
   if (!isVisible(state, active, target)) return `目标 ${target.id} 对 ${active.id} 不可见`;
   if (baseGap(active, target) > 4) return `目标 ${target.id} 不在 ${active.id} 的 4″ 内`;
+  return null;
+}
+
+/**
+ * MALIGNANT AURA（[LG] p.8，Stage 58 §63）Shoot 变体的触发校验：
+ * 原文「when a friendly LEGIONARY NURGLE operative is performing the Shoot action,
+ * when you select a valid target」。口径：
+ * - 仅 Firefight 子阶段，且当前 `activeOperativeId` 为该干员（正常激活或反制中的 Shoot 均可）；
+ * - 无 guardWindow / pendingMove（on guard 打断窗口与剩余移动期间不可用）；
+ * - 当前干员关键词须同时含 LEGIONARY 与 NURGLE；
+ * - 该阵营本 TP 尚未使用过 Malignant Aura（`firefightPloysUsed` 记录）。
+ * 每目标 3″ 内 Piercing 1 由 combat.ts 逐序列判定；CP 由动作 canExecute 校验。
+ */
+export function malignantAuraTriggerError(state: GameState, attackerId: string): string | null {
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+    return "Malignant Aura 只在 Firefight 子阶段合法";
+  }
+  if (state.guardWindow !== null) return `等待 ${state.guardWindow} 处理 on guard 打断窗口`;
+  if (state.pendingMove !== null) {
+    return `必须先完成 ${state.pendingMove.actorId} 的剩余移动（finish_move）`;
+  }
+  if (state.activeOperativeId === null || state.activeOperativeId !== attackerId) {
+    return "Malignant Aura 需要由当前激活或反制中的干员使用";
+  }
+  const active = findOperative(state, attackerId);
+  if (!active) return `找不到当前激活干员 ${attackerId}`;
+  if (!active.keywords.includes("LEGIONARY") || !active.keywords.includes("NURGLE")) {
+    return "Malignant Aura 只能用于友方 LEGIONARY NURGLE 干员";
+  }
+  if ((state.firefightPloysUsed?.[active.team] ?? []).includes("malignant_aura")) {
+    return `${active.team} 本 TP 已经使用过 Malignant Aura`;
+  }
   return null;
 }
 
@@ -965,12 +1003,19 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     return `${op.id} 带 Shockwave token，须等所有不带 Shockwave token 的友方 expended 后才能行动（[HG] p.2）`;
   }
   const cost = actionCost(action, state, params);
+  const auraError =
+    action.kind === "shoot" &&
+    action.spec?.kind === "shoot" &&
+    action.spec.malignantAura === true
+      ? malignantAuraTriggerError(state, op.id)
+      : null;
   if (state.counteracting) {
     if (state.activeOperativeId !== op.id) return `${op.id} 不是当前反制中的干员`;
     if (action.kind === "guard") return `${op.id} 反制时不能做 Guard（[UL] p.3）`;
     if (cost.ap !== 1) {
       return `${op.id} 反制只能做 1AP 动作（${action.kind} 需 ${cost.ap}AP，[UL] p.3）`;
     }
+    if (auraError) return auraError;
     return null;
   }
   if (state.activeOperativeId !== op.id) return `${op.id} 不是当前激活中的干员`;
@@ -993,6 +1038,7 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (action.kind === "hatchway_fight" && !canRepeat(op, "fight")) {
     return `${op.id} 本次激活已做过 Fight（Hatchway Fight 视为 Fight 动作，[TW] p.7）`;
   }
+  if (auraError) return auraError;
   return null;
 }
 

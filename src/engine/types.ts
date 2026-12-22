@@ -657,6 +657,11 @@ export type ActionSpec =
       targetId: string;
       weaponId?: string;
       secondaryTargetIds?: string[];
+      /**
+       * MALIGNANT AURA（[LG] p.8）Shoot 变体：仅当作为该 ploy 变体使用时写 `true`；
+       * 旧动作缺省不写该键。
+       */
+      malignantAura?: true;
     }
   | {
       id: string;

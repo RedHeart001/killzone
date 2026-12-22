@@ -41,6 +41,7 @@ import {
   firefightPloy,
   infernalPact,
   reposition,
+  shoot,
   strategicGambit,
 } from "../engine/actions";
 import { circleFitsOnBoard, pointOnBoard } from "../engine/board";
@@ -464,7 +465,8 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
 /**
  * 数据层已登记的 ploy 候选（UI 用；AI 候选枚举器保持不生成 ploy 动作，旧 AI 对局不变）。
  * - Strategy 轮次：activeTeam 的未用 strategy ploy（每个 STRATEGIC GAMBIT 每 TP 限一次）；
- * - Firefight 子阶段：双方未用的 firefight ploy（除 Command Re-roll 外每种每 TP 限一次）。
+ * - Firefight 子阶段：双方未用的 firefight ploy（除 Command Re-roll 外每种每 TP 限一次）；
+ *   MALIGNANT AURA 不生成独立 ploy，而为当前激活的 LEGIONARY NURGLE 干员追加 Shoot 变体。
  * 是否合法（CP、阶段、轮次）仍交给引擎 `legalActions` 的同一套闸门判定。
  */
 function ployCandidates(state: GameState, params: RuleParams): Action[] {
@@ -486,6 +488,8 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
       const used = state.firefightPloysUsed?.[team] ?? [];
       for (const ploy of ploysForTeam(teamDefOf(team))) {
         if (ploy.kind !== "firefight" || used.includes(ploy.id)) continue;
+        // Malignant Aura 的原文时点是 Shoot 选目标时：只生成 Shoot 变体，不生成独立 ploy。
+        if (ploy.id === "malignant_aura") continue;
         if (ploy.id === "sickening_captivation") {
           // 每个可能的敌方目标一个候选；可见性、4″ 距离与 SLAANESH 激活窗口由引擎过滤。
           const targets = state.operatives
@@ -499,10 +503,36 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
         }
       }
     }
-    // Infernal Pact（[LG] p.3, p.11）：当前激活的 LEGIONARY WARRIOR 可改 Mark。
-    // 激活开始窗口、每队每场一次与 Mutability 的 WARRIOR 本 TP 锁交给引擎闸门过滤。
     const active =
       state.activeOperativeId !== null ? findOperative(state, state.activeOperativeId) : undefined;
+    // MALIGNANT AURA（[LG] p.8, Stage 58 §63）：为当前激活/反制中的 NURGLE 干员
+    // 追加与普通 Shoot 并存的带光环选项（每个目标 × 每件远程武器各一条）。
+    // 是否可 Shoot、可见性、反制 AP、CP 与每 TP 一次仍由引擎同一套闸门过滤。
+    if (
+      active &&
+      state.guardWindow === null &&
+      state.pendingMove === null &&
+      active.keywords.includes("LEGIONARY") &&
+      active.keywords.includes("NURGLE") &&
+      !(state.firefightPloysUsed?.[active.team] ?? []).includes("malignant_aura")
+    ) {
+      const targets = state.operatives
+        .filter((o) => o.team !== active.team && o.deployed && o.woundsCurrent > 0)
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      for (const target of targets) {
+        for (const weapon of active.weapons) {
+          if (weapon.kind !== "ranged") continue;
+          out.push(
+            shoot(active.id, target.id, params, `rule:malignantAura:${active.id}:${target.id}:${weapon.id}`, {
+              weaponId: weapon.id,
+              malignantAura: true,
+            }),
+          );
+        }
+      }
+    }
+    // Infernal Pact（[LG] p.3, p.11）：当前激活的 LEGIONARY WARRIOR 可改 Mark。
+    // 激活开始窗口、每队每场一次与 Mutability 的 WARRIOR 本 TP 锁交给引擎闸门过滤。
     if (
       active &&
       active.keywords.includes("LEGIONARY") &&

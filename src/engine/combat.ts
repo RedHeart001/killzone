@@ -673,6 +673,8 @@ export interface ShootSequenceResult {
   totalDamageToTarget: number;
   /** NURGLE Disgusting Vigour 逐枚 Normal Dmg 掷骰；仅触发时存在。 */
   disgustingVigour?: DisgustingVigourRecord;
+  /** MALIGNANT AURA 对本次序列目标实际施加 Piercing 1 时写 true；否则不写键。 */
+  malignantAura?: true;
   incapacitated: Incapacitated[];
 }
 
@@ -697,6 +699,8 @@ export interface ShootSequenceOptions {
   coverOverride?: boolean;
   /** 本动作内 Hit stat 变差（Point-blank shot +1，[TW] p.7；Injured 之外的额外修正）。 */
   hitWorsen?: number;
+  /** MALIGNANT AURA（[LG] p.8）：本序列目标距攻击方 `baseGap <= 3"` 时临时获得 Piercing 1。 */
+  malignantAura?: boolean;
 }
 
 /**
@@ -719,9 +723,20 @@ export function resolveShootSequence(
   if (!attacker || !target) throw new Error("resolveShootSequence：攻击方或目标不存在");
 
   const cover = opts.coverOverride ?? inCover(state, attacker, target, params);
+  // MALIGNANT AURA（[LG] p.8, Stage 58 §63）：逐个目标判断，只有距攻击方 baseGap ≤ 3" 的
+  // 敌方目标（含 Blast/Torrent 次要目标）在本序列获得 Piercing 1。追加临时武器规则副本，
+  // 让 Implacable 等既有防御修正按同一武器规则口径处理（Piercing 1 → Piercing Crits 1）。
+  const auraApplied =
+    opts.malignantAura === true &&
+    weapon.kind === "ranged" &&
+    target.team !== attacker.team &&
+    baseGap(attacker, target) <= 3;
+  const auraWeapon: Weapon = auraApplied
+    ? { ...weapon, rules: [...weapon.rules, { type: "piercing", x: 1 }] }
+    : weapon;
   const attackWeapon = markAttackWeapon(
     attacker,
-    fickleFatesAttackWeapon(state, attacker, target, weapon),
+    fickleFatesAttackWeapon(state, attacker, target, auraWeapon),
     target,
   );
   // QUICKSILVER SPEED 第二段：移动过的友方 LEGIONARY SLAANESH 被 6" 外射击时，敌方武器 Hit 变差 1；
@@ -729,10 +744,10 @@ export function resolveShootSequence(
   const hitWorsen = (opts.hitWorsen ?? 0) + quicksilverShootWorsen(state, attacker, target);
   const attack = rollAttackDice(attacker, attackWeapon, params, roller, hitWorsen, 0, state);
 
-  const dev = applyDevastating(state, attackerId, targetId, weapon, attack.criticals, observer);
+  const dev = applyDevastating(state, attackerId, targetId, auraWeapon, attack.criticals, observer);
 
   let stunnedTarget = false;
-  if (hasRule(weapon, "stun") && attack.criticals > 0) {
+  if (hasRule(auraWeapon, "stun") && attack.criticals > 0) {
     stunnedTarget = applyStun(state, targetId);
   }
 
@@ -744,15 +759,15 @@ export function resolveShootSequence(
 
   const stillAlive = findOperative(state, targetId);
   if (stillAlive && stillAlive.woundsCurrent > 0) {
-    const defenceMods = implacableDefenceMods(state, attacker, target, weapon);
+    const defenceMods = implacableDefenceMods(state, attacker, target, auraWeapon);
     defence = rollDefenceDice(
       stillAlive,
       params,
       {
         inCover: cover,
         // Chapter Tactic SIEGE SPECIALIST：远程武器视为带 Saturate（[AOD] p.5）。
-        saturate: hasRule(weapon, "saturate") || tacticGrantsSaturate(attacker, weapon),
-        brutal: hasRule(weapon, "brutal"),
+        saturate: hasRule(auraWeapon, "saturate") || tacticGrantsSaturate(attacker, auraWeapon),
+        brutal: hasRule(auraWeapon, "brutal"),
         piercing: defenceMods.piercing,
         piercingCrits: defenceMods.piercingCrits,
         attackerCriticals: attack.criticals,
@@ -761,9 +776,9 @@ export function resolveShootSequence(
       state,
     );
     const alloc = allocateDefence(attack.normals, attack.criticals, defence.normals, defence.criticals, {
-      dmgNormal: weapon.dmgNormal,
-      dmgCrit: weapon.dmgCrit,
-      brutal: hasRule(weapon, "brutal"),
+      dmgNormal: auraWeapon.dmgNormal,
+      dmgCrit: auraWeapon.dmgCrit,
+      brutal: hasRule(auraWeapon, "brutal"),
     });
     blocked = { normals: alloc.blockedNormals, criticals: alloc.blockedCriticals };
     unblocked = { normals: alloc.unblockedNormals, criticals: alloc.unblockedCriticals };
@@ -813,6 +828,7 @@ export function resolveShootSequence(
     damageFromAttackDice,
     totalDamageToTarget: dev.toTarget + damageFromAttackDice,
     ...(vigour ? { disgustingVigour: vigour } : {}),
+    ...(auraApplied ? { malignantAura: true as const } : {}),
     incapacitated,
   };
 }
@@ -822,6 +838,8 @@ export interface ShootResolutionOptions {
   secondaryTargetIds?: string[];
   /** 本动作内 Hit stat 变差（Point-blank shot +1，[TW] p.7）。同样作用于 Hot 判定的生效 Hit。 */
   hitWorsen?: number;
+  /** MALIGNANT AURA（[LG] p.8）：对主目标与每个次要目标分别按其与攻击方距离判定 Piercing 1。 */
+  malignantAura?: boolean;
 }
 
 export interface ShootResolution {
@@ -873,6 +891,7 @@ export function resolveShoot(
 
   const hitWorsen = opts.hitWorsen ?? 0;
   const hotQuicksilverWorsen = quicksilverShootWorsen(state, attacker, primary);
+  const malignantAura = opts.malignantAura === true;
   const primaryResult = resolveShootSequence(
     state,
     attackerId,
@@ -883,6 +902,7 @@ export function resolveShoot(
     {
       coverOverride: primaryCover,
       hitWorsen,
+      ...(malignantAura ? { malignantAura: true } : {}),
     },
     observer,
   );
@@ -901,6 +921,7 @@ export function resolveShoot(
       {
         coverOverride: sec.coverOverride,
         hitWorsen,
+        ...(malignantAura ? { malignantAura: true } : {}),
       },
       observer,
     );

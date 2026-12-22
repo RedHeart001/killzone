@@ -37,6 +37,7 @@ import {
   expireStunOnActivationEnd,
   findOperative,
   firefightPloyTriggerError,
+  malignantAuraTriggerError,
   inControlRange,
   isInjured,
   openGuardWindowAfterAction,
@@ -600,6 +601,11 @@ export interface ShootActionOptions {
   weaponId?: string;
   /** Torrent x 的次要目标（攻击方选择，顺序即结算顺序）；Blast 次要目标自动产生。 */
   secondaryTargetIds?: string[];
+  /**
+   * MALIGNANT AURA（[LG] p.8，Stage 58 §63）：Shoot 变体，额外 +1CP（`cpReason: firefight_ploy`），
+   * 本动作内对每个距攻击方 `baseGap <= 3"` 的敌方目标（含次要目标）远程武器获得 Piercing 1。
+   */
+  malignantAura?: boolean;
 }
 
 /**
@@ -727,6 +733,7 @@ export function shoot(
   opts: ShootActionOptions = {},
 ): Action {
   const ap = params.apCost.shoot;
+  const malignantAura = opts.malignantAura === true;
   const spec: ActionSpec = {
     id,
     kind: "shoot",
@@ -736,12 +743,14 @@ export function shoot(
     ...(opts.secondaryTargetIds && opts.secondaryTargetIds.length > 0
       ? { secondaryTargetIds: [...opts.secondaryTargetIds] }
       : {}),
+    ...(malignantAura ? { malignantAura: true } : {}),
   };
   return {
     id,
     kind: "shoot",
     actorId,
-    cost: { ap },
+    cost: { ap, ...(malignantAura ? { cp: params.ployCostCp } : {}) },
+    ...(malignantAura ? { cpReason: "firefight_ploy" as const } : {}),
     spec,
     /**
      * Astartes（[AOD] p.5）：两次 Shoot 都用 bolt sniper rifle / heavy bolter 时第二次多花 1AP。
@@ -758,6 +767,10 @@ export function shoot(
       const op = activeOp(state, actorId);
       if (!op) return false;
       if (op.breachAtReducedCost) return false; // 减费 Breach 后不能 Shoot（[TW] p.4「or vice versa」）
+      if (malignantAura) {
+        if (malignantAuraTriggerError(state, actorId) !== null) return false;
+        if ((state.cp[op.team] ?? 0) < params.ployCostCp) return false;
+      }
       const weapon = chooseShootWeapon(op, opts, state.counteracting);
       if (!weapon) return false;
       // Astartes（[AOD] p.5）：两次 Shoot 时至少一次必须用 bolt 武器。
@@ -783,9 +796,18 @@ export function shoot(
       const op = findOperative(next, actorId);
       const weapon = op ? chooseShootWeapon(op, opts, next.counteracting) : null;
       if (!op || !weapon) return { aborted: true, reason: "找不到可用的远程武器" };
+      const team = op.team;
       // 武器使用记录在结算前写入：Limited 整次动作只计一次（即使 Blast/Torrent 打多个目标，[LR] p.3）
       op.weaponsUsed = [...op.weaponsUsed, weapon.id];
       op.weaponUses = { ...op.weaponUses, [weapon.id]: (op.weaponUses[weapon.id] ?? 0) + 1 };
+      if (malignantAura) {
+        // 与 firefight_ploy 同口径登记本 TP 已用；首次使用时写全队键。
+        const previous = next.firefightPloysUsed;
+        const updated: Record<string, string[]> = {};
+        for (const t of next.teams) updated[t] = [...(previous?.[t] ?? [])];
+        updated[team] = [...(updated[team] ?? []), "malignant_aura"];
+        next.firefightPloysUsed = updated;
+      }
       resolveShoot(
         next,
         actorId,
@@ -793,7 +815,10 @@ export function shoot(
         weapon,
         params,
         stateDiceRoller(next),
-        { secondaryTargetIds: opts.secondaryTargetIds ?? [] },
+        {
+          secondaryTargetIds: opts.secondaryTargetIds ?? [],
+          ...(malignantAura ? { malignantAura: true } : {}),
+        },
         ctx2.damageObserver,
       );
       return next;

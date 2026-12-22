@@ -115,8 +115,8 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
     phase: "firefight:shoot_target",
     text: "Use this firefight ploy when a friendly LEGIONARY NURGLE operative is performing the Shoot action, when you select a valid target. Until the end of that action, whenever that friendly operative is shooting an enemy operative within 3\" of it (i.e. including secondary targets, if any), that friendly operative's ranged weapons have the Piercing 1 weapon rule.",
     source: "[LG] p.8",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["nurgle_shoot_within_3_piercing_1"],
   },
   {
     id: "sickening_captivation",

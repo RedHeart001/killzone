@@ -162,6 +162,7 @@ describe("Stage 51 ploy 数据模型与校验（§56）", () => {
       "quicksilver_speed",
       "fickle_fates",
       "mutability_and_change",
+      "malignant_aura",
       "sickening_captivation",
     ]);
 
@@ -569,27 +570,19 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
     expect(again).toMatchObject({ ok: false, reason: "illegal" });
     if (!again.ok) expect(again.hash).toBe(stateHash(first.state));
 
-    // 同一方可以使用另一个 firefight ploy
-    const second = commitOk(first.state, firefightPloy("alpha", "malignant_aura", KT3_PARAMS));
-    expect(second.state.cp.alpha).toBe(1);
-    expect(second.state.firefightPloysUsed).toEqual({
-      alpha: ["unending_bloodshed", "malignant_aura"],
-      beta: [],
-    });
-
     // 对方使用同一 ploy 独立计次（不因 alpha 用过而被拒）
-    const beta = commitOk(second.state, firefightPloy("beta", "unending_bloodshed", KT3_PARAMS));
-    expect(beta.state.cp).toEqual({ alpha: 1, beta: 2 });
+    const beta = commitOk(first.state, firefightPloy("beta", "unending_bloodshed", KT3_PARAMS));
+    expect(beta.state.cp).toEqual({ alpha: 2, beta: 2 });
     expect(beta.state.firefightPloysUsed).toEqual({
-      alpha: ["unending_bloodshed", "malignant_aura"],
+      alpha: ["unending_bloodshed"],
       beta: ["unending_bloodshed"],
     });
   });
 
-  it("Firefight 子阶段：legalActionsFor 列出双方未用的框架 firefight ploy（2+2），CP/已用/阶段过滤", () => {
+  it("Firefight 子阶段：legalActionsFor 列出双方未用的框架 firefight ploy（1+1），CP/已用/阶段过滤", () => {
     // Stage 54 起 Mutability and Change / Sickening Captivation 按触发窗口与关键词收窄；
-    // 默认夹具 a1 不带 TZEENTCH / SLAANESH，仅剩两条仍在框架占位放行的 ploy。
-    const FRAMEWORK_PLOYS = ["unending_bloodshed", "malignant_aura"];
+    // Stage 58 起 Malignant Aura 只作为 Shoot 变体；默认夹具仅剩 Unending Bloodshed 框架占位。
+    const FRAMEWORK_PLOYS = ["unending_bloodshed"];
     const state = makeDeployedState({ cp: { alpha: 2, beta: 2 } });
     const legal = legalActionsFor(state, KT3_PARAMS);
     const fire = legal.filter((a) => a.kind === "firefight_ploy");
@@ -813,8 +806,8 @@ describe("Stage 51 桥接与视图派生（§56）", () => {
     const bar = buildActionBar(state, KT3_PARAMS, legal, null, null);
     const ploySection = bar.sections.find((s) => s.id === "ploy")!;
     expect(ploySection.hint).toContain("Firefight ploy");
-    // 默认夹具仅两条框架占位 ploy 可在双方行动（Stage 54 收窄后的合法集见 §59 测试）
-    expect(ploySection.options).toHaveLength(4);
+    // Stage 58 后默认夹具仅 Unending Bloodshed 一条框架占位 ploy 可在双方行动。
+    expect(ploySection.options).toHaveLength(2);
     expect(ploySection.options.every((o) => o.kind === "firefight_ploy")).toBe(true);
     expect(ploySection.options.every((o) => o.costText === `${KT3_PARAMS.ployCostCp}CP`)).toBe(
       true,

@@ -576,7 +576,7 @@ function sickeningEnemyActive(): GameState {
 }
 
 describe("Stage 54 数据、桥接、动作参数、快照与 AI 观测（§59）", () => {
-  it("数据：两条 ploy 标 implemented 并登记 effects；其余两条仍显式未接入", () => {
+  it("数据：两条 ploy 标 implemented 并登记 effects；Stage 58 后仅 Unending Bloodshed 未接入", () => {
     const mutability = LEGIONARY_PLOYS.find((p) => p.id === "mutability_and_change")!;
     expect(mutability.implemented).toBe(true);
     expect(mutability.effects).toEqual([
@@ -587,7 +587,10 @@ describe("Stage 54 数据、桥接、动作参数、快照与 AI 观测（§59�
     const sickening = LEGIONARY_PLOYS.find((p) => p.id === "sickening_captivation")!;
     expect(sickening.implemented).toBe(true);
     expect(sickening.effects).toEqual(["slaanesh_enemy_visible_within_4_apl_minus_1"]);
-    for (const id of ["unending_bloodshed", "malignant_aura"]) {
+    const malignant = LEGIONARY_PLOYS.find((p) => p.id === "malignant_aura")!;
+    expect(malignant.implemented).toBe(true);
+    expect(malignant.effects).toEqual(["nurgle_shoot_within_3_piercing_1"]);
+    for (const id of ["unending_bloodshed"]) {
       const ploy = LEGIONARY_PLOYS.find((p) => p.id === id)!;
       expect(ploy.implemented).toBe(false);
       expect(ploy.effects).toEqual([]);

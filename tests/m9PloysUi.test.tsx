@@ -88,9 +88,9 @@ describe("Stage 51 Ploy 按钮（jsdom，§56）", () => {
     render(<ActionPanel view={selectView(ui)} />);
 
     const buttons = screen.getAllByTestId("action-firefight_ploy");
-    // 默认夹具不带 TZEENTCH / SLAANESH 且当前激活 a1 无对应关键词：
-    // Stage 54 收窄后仅剩双方各 2 条框架占位 ploy（Unending Bloodshed / Malignant Aura）。
-    expect(buttons).toHaveLength(4);
+    // 默认夹具不带 TZEENTCH / SLAANESH / NURGLE 且当前激活 a1 无对应关键词：
+    // Stage 58 后 Malignant Aura 只作为 Shoot 变体出现，独立 ploy 仅剩双方各 1 条框架占位。
+    expect(buttons).toHaveLength(2);
     const target = buttons.find(
       (b) =>
         b.textContent?.includes("Alpha") &&
