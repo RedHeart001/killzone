@@ -76,6 +76,8 @@ const WEAPON_RULE_TYPES = [
   "stun",
   "torrent",
   "psychic",
+  // Siphon Life（[LG] 数据卡，Stage 68 §75）：Life Siphon / Fell Dagger 的回复武器规则。
+  "siphon_life",
 ] as const;
 const MOVE_ACTION_KINDS = ["reposition", "dash", "fall_back", "charge"] as const;
 const OBJECTIVE_KINDS = ["primary", "secondary"] as const;
@@ -431,6 +433,10 @@ function validateOperative(raw: unknown, path: string, teams: readonly string[])
   }
   if ("aplBonusThisActivation" in op && op.aplBonusThisActivation !== undefined) {
     integerAt(op.aplBonusThisActivation, `${path}.aplBonusThisActivation`, 1);
+  }
+  // IN THE EYES OF THE GODS（Stage 68 §75，可选键）：+1 APL 直到本 TP 结束。
+  if ("aplBonusThisTp" in op && op.aplBonusThisTp !== undefined) {
+    integerAt(op.aplBonusThisTp, `${path}.aplBonusThisTp`, 1);
   }
   if ("repeatLockedThisActivation" in op && op.repeatLockedThisActivation !== undefined) {
     booleanAt(op.repeatLockedThisActivation, `${path}.repeatLockedThisActivation`);
@@ -1125,6 +1131,47 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     for (const [team, value] of Object.entries(record)) {
       if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${team}`);
       booleanAt(value, `${path}.${team}`);
+    }
+  }
+
+  // Stage 68 §75：LEGIONARIES 数据卡能力启用门（可选键，仅新对局以 true 写入）
+  if (state.legionaryAbilities !== undefined && state.legionaryAbilities !== true) {
+    throw new SnapshotError(`快照字段 state.legionaryAbilities 只能为 true`);
+  }
+
+  // IN THE EYES OF THE GODS 本 TP 使用记录（Stage 68 §75，可选键）
+  if (state.eyesOfTheGodsUsed !== undefined) {
+    const path = "state.eyesOfTheGodsUsed";
+    const record = recordAt(state.eyesOfTheGodsUsed, path);
+    for (const [team, value] of Object.entries(record)) {
+      if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${team}`);
+      booleanAt(value, `${path}.${team}`);
+    }
+  }
+
+  // SIPHON LIFE 本 TP 使用记录（Stage 68 §75，可选键）
+  if (state.siphonLifeUsedThisTp !== undefined) {
+    const path = "state.siphonLifeUsedThisTp";
+    const record = recordAt(state.siphonLifeUsedThisTp, path);
+    for (const [team, value] of Object.entries(record)) {
+      if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${team}`);
+      booleanAt(value, `${path}.${team}`);
+    }
+  }
+
+  // UNLEASH DAEMON 使用记录与持续效果（Stage 68 §75，可选键；按干员 id）
+  for (const key of ["unleashDaemonUsed", "unleashDaemonActive"] as const) {
+    if (state[key] === undefined) continue;
+    const path = `state.${key}`;
+    const record = recordAt(state[key], path);
+    if (Object.keys(record).length === 0) {
+      throw new SnapshotError(`快照字段 ${path} 不能为空对象`);
+    }
+    for (const [operativeId, value] of Object.entries(record)) {
+      if (!operativeIds.has(operativeId)) {
+        throw new SnapshotError(`快照字段 ${path} 引用了不存在的干员 ${operativeId}`);
+      }
+      booleanAt(value, `${path}.${operativeId}`);
     }
   }
 

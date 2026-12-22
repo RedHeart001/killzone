@@ -75,6 +75,7 @@ import { MARK_OF_CHAOS_KEYWORDS, markMoveBonusIn } from "./marks";
 import {
   OPTICS_AP_COST,
   addOpticsEffect,
+  hasLegionaryAbility,
   clearOpticsEffectForOperative,
   hasAodAbility,
   heroicLeaderUsedThisTp,
@@ -541,6 +542,33 @@ export function fallBack(
         .every((o) => !inControlRange({ ...state, operatives: [moved, o] }, moved, o, params.controlRangeIn));
     },
     apply(state) {
+      // DAEMONIC AURA（[LG] 数据卡，Stage 68 §75）：敌方 CHOSEN 在场且 Fall Back 者在其
+      // control range 内时掷 1D6，3+ 则该动作无法执行（AP 不消耗）。
+      // 固定策略：总是使用该规则（对 CHOSEN 一方严格有利、无成本）。
+      // 口径：abort 回滚意味着「本次尝试不落任何状态」，掷骰消耗随克隆状态一并丢弃；
+      // 确定性引擎下同一局面重试会得到同一掷点（见 rules-notes §75）。
+      // Stage 68 §75 门控：旧状态/冻结回放不含 `legionaryAbilities` 键 ⇒ 不触发（哈希不变）。
+      if (state.legionaryAbilities === true) {
+        const runner = findOperative(state, actorId)!;
+        const auraBlocker = state.operatives.find(
+          (o) =>
+            o.team !== runner.team &&
+            o.deployed &&
+            o.woundsCurrent > 0 &&
+            hasLegionaryAbility(o, "daemonic_aura") &&
+            inControlRange(state, o, runner, params.controlRangeIn),
+        );
+        if (auraBlocker) {
+          const next0 = cloneState(state);
+          const [auraRoll] = stateDiceRoller(next0)(1);
+          if (auraRoll! >= 3) {
+            return {
+              aborted: true,
+              reason: `DAEMONIC AURA：${auraBlocker.id}（Chosen）掷出 ${auraRoll}（3+），Fall Back 无法执行（AP 不消耗）`,
+            };
+          }
+        }
+      }
       if (opts.teleport) {
         const next = cloneState(state);
         const plan = planTeleport(next, actorId, params);
@@ -1965,6 +1993,12 @@ export function chooseInitiative(
       if (next.movedThisTp !== undefined) delete next.movedThisTp;
       // AUSPEX 持续到本次激活/反制结束；Ready step 进入新 TP 时清掉任何残留效果。
       if (next.auspexEffect !== undefined) delete next.auspexEffect;
+      // Stage 68 §75：LEGIONARIES 数据卡能力的 TP 级记录随新 TP 重置（仅键存在时删除）。
+      if (next.eyesOfTheGodsUsed !== undefined) delete next.eyesOfTheGodsUsed;
+      if (next.siphonLifeUsedThisTp !== undefined) delete next.siphonLifeUsedThisTp;
+      for (const op of next.operatives) {
+        if (op.aplBonusThisTp !== undefined) delete op.aplBonusThisTp;
+      }
 
       // TP3 任务规则 Ready step 效果（[HG] p.2 Devastating Report；§36）：
       // 先按 operative id 升序逐个掷 D3+1 伤害（D3 = ceil(D6/2)，分别掷骰），移除失能者；
@@ -2617,6 +2651,45 @@ export function declineTiltingShields(
       const finished = window;
       delete next.pendingTiltingShields;
       resumeFightAfterTiltingShields(next, finished, ctx2.params, ctx2.damageObserver);
+      return next;
+    },
+  };
+}
+
+/**
+ * UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：ANOINTED 每场一次的 0AP 激活规则。
+ * 原文（Update 1.0 后）：「Once per battle, when this operative is activated, you can use this
+ * rule. If you do, until the end of the battle: this operative cannot perform the Pick Up Marker
+ * or mission actions (excluding Operate Hatch); Normal and Critical Dmg of 4 or more inflicts
+ * 1 less damage on this operative (NURGLE：单枚攻击骰伤害合计至多 −1)；its daemonic claw has
+ * the Ceaseless and Lethal 5+ weapon rules.」
+ * 规范：Firefight 子阶段、当前激活中的 ANOINTED 干员（本激活任意时点；反制中不可用）；
+ * 使用写 `unleashDaemonUsed` 与 `unleashDaemonActive`（整场保留）。任务 marker 相关禁令
+ * 在开放对战引擎无效果（见 rules-notes §75 口径）。
+ */
+export function unleashDaemon(actorId: string, id = `unleash_daemon:${actorId}`): Action {
+  const spec: ActionSpec = { id, kind: "unleash_daemon", actorId };
+  return {
+    id,
+    kind: "unleash_daemon",
+    actorId,
+    cost: { ap: 0 },
+    spec,
+    canExecute(state) {
+      if (state.legionaryAbilities !== true) return false;
+      const op = activeOp(state, actorId);
+      if (!op) return false;
+      if (!hasLegionaryAbility(op, "unleash_daemon")) return false;
+      if (!op.deployed || op.woundsCurrent <= 0) return false;
+      if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
+      if (state.counteracting) return false;
+      if (state.unleashDaemonUsed?.[actorId]) return false;
+      return true;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      next.unleashDaemonUsed = { ...(next.unleashDaemonUsed ?? {}), [actorId]: true };
+      next.unleashDaemonActive = { ...(next.unleashDaemonActive ?? {}), [actorId]: true };
       return next;
     },
   };

@@ -3,12 +3,14 @@ import { countAssistingOperatives } from "./assist";
 import {
   camoCloakDoublesStealthyCoverSave,
   camoCloakIgnoresSaturate,
+  hasLegionaryAbility,
   ironHaloAvailable,
   markIronHaloUsed,
   pruneOpticsEffects,
 } from "./abilities";
 import { applyPuritySealsToAttackPool, equipmentUsedThisTp, teamHasEquipment } from "./equipment";
 import {
+  applyAplPenalty,
   applyStun,
   coverProfile,
   findOperative,
@@ -701,6 +703,48 @@ export function applyDamage(state: GameState, opId: string, amount: number): num
  * 扣伤并可选地通知伤害观察者（战报统计用）。observer 缺省时行为与 applyDamage 完全一致。
  * 只记录实际扣除 > 0 的伤口；失能移除发生在此之前，故目标队伍仍可从 state 读取。
  */
+/**
+ * Stage 68 §75：击杀触发的 LEGIONARIES 数据卡能力（中央钩子，任何伤害来源共用；目标刚扣到 0 伤
+ * 且尚未被 removeIncapacitated 移除时调用，双方位姿仍可读）。
+ * - IN THE EYES OF THE GODS（Aspiring Champion，每 TP 一次）：+1 APL 直到本 TP 结束（任何来源）。
+ * - HORRIFYING DISMEMBERMENT（Shrivetalon，仅 fighting/retaliating 即 kind==="fight"）：
+ *   选另一名「可见且距 Shrivetalon 或被失能者 3″ 内」的敌方干员 APL −1（到其下次激活结束）。
+ *   固定策略：候选按 id 升序取第一个；无候选则不触发。
+ */
+function handleKillTriggers(
+  state: GameState,
+  killerId: string,
+  victimId: string,
+  kind: DamageKind,
+): void {
+  // Stage 68 §75 门控：旧状态/冻结回放不含 `legionaryAbilities` 键 ⇒ 能力不触发（哈希不变）。
+  if (state.legionaryAbilities !== true) return;
+  const killer = findOperative(state, killerId);
+  if (!killer || killer.woundsCurrent <= 0) return;
+  if (
+    hasLegionaryAbility(killer, "in_the_eyes_of_the_gods") &&
+    !state.eyesOfTheGodsUsed?.[killer.team]
+  ) {
+    state.eyesOfTheGodsUsed = { ...(state.eyesOfTheGodsUsed ?? {}), [killer.team]: true };
+    killer.aplBonusThisTp = (killer.aplBonusThisTp ?? 0) + 1;
+  }
+  if (kind !== "fight" || !hasLegionaryAbility(killer, "horrifying_dismemberment")) return;
+  const victim = findOperative(state, victimId);
+  if (!victim) return;
+  const candidate = state.operatives
+    .filter(
+      (o) =>
+        o.id !== victimId &&
+        o.team !== killer.team &&
+        o.deployed &&
+        o.woundsCurrent > 0 &&
+        (baseGap(killer, o) <= 3 || baseGap(victim, o) <= 3) &&
+        (isVisible(state, killer, o) || isVisible(state, victim, o)),
+    )
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
+  if (candidate) applyAplPenalty(state, candidate.id, 1);
+}
+
 function recordDamage(
   state: GameState,
   observer: DamageObserver | undefined,
@@ -710,22 +754,150 @@ function recordDamage(
   kind: DamageKind,
   weaponId?: string,
 ): number {
-  if (!observer) return applyDamage(state, targetId, rawAmount);
   const target = findOperative(state, targetId);
   const actual = applyDamage(state, targetId, rawAmount);
   if (actual > 0 && target) {
-    observer({
-      kind,
-      sourceOperativeId: source.operativeId,
-      sourceTeam: source.team,
-      targetOperativeId: targetId,
-      targetTeam: target.team,
-      amount: actual,
-      rawAmount,
-      ...(weaponId !== undefined ? { weaponId } : {}),
-    });
+    // 目标刚被击倒：先触发击杀类能力，再通知观察者（战报统计）。
+    if (target.woundsCurrent === 0) handleKillTriggers(state, source.operativeId, targetId, kind);
+    if (observer) {
+      observer({
+        kind,
+        sourceOperativeId: source.operativeId,
+        sourceTeam: source.team,
+        targetOperativeId: targetId,
+        targetTeam: target.team,
+        amount: actual,
+        rawAmount,
+        ...(weaponId !== undefined ? { weaponId } : {}),
+      });
+    }
   }
   return actual;
+}
+
+/**
+ * UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：对已「释放恶魔」的 ANOINTED，
+ * Normal / Critical Dmg ≥4 的伤害 −1。NURGLE 口径：单枚攻击骰的伤害合计至多 −1，
+ * 因此 Disgusting Vigour 已把该枚骰伤害 −1 时不再叠加。
+ */
+function unleashDaemonReduceDamage(
+  state: GameState,
+  targetId: string,
+  damage: number,
+  vigourReduced: boolean,
+): number {
+  if (damage < 4 || state.legionaryAbilities !== true) return damage;
+  const target = findOperative(state, targetId);
+  if (!target || !state.unleashDaemonActive?.[target.id]) return damage;
+  if (target.keywords.some((k) => k.toUpperCase() === "NURGLE") && vigourReduced) return damage;
+  return damage - 1;
+}
+
+/**
+ * UNLEASH DAEMON：释放恶魔的 ANOINTED 的 Daemonic Claw 获得 Ceaseless 与 Lethal 5+
+ * （掷骰阶段的骰池武器使用；结果/伤害武器不受影响）。
+ */
+function withDaemonClawRules(state: GameState, op: Operative, weapon: Weapon): Weapon {
+  if (state.legionaryAbilities !== true || !state.unleashDaemonActive?.[op.id]) return weapon;
+  if (!hasLegionaryAbility(op, "unleash_daemon") || weapon.id !== "daemonic_claw") return weapon;
+  const rules = [...weapon.rules];
+  if (!rules.some((r) => r.type === "ceaseless")) rules.push({ type: "ceaseless" });
+  if (!rules.some((r) => r.type === "lethal")) rules.push({ type: "lethal", x: 5 });
+  return { ...weapon, rules };
+}
+
+/** KT3 D3 = ceil(D6 / 2)。 */
+function rollD3(roller: DiceRoller): number {
+  const [roll] = roller(1);
+  return Math.ceil(roll! / 2);
+}
+
+/**
+ * SOUL GORGE（[LG] 数据卡 p.2 + Update 1.0，Stage 68 §75）：Fight 序列完全结束后结算。
+ * Chosen 未失能，且在该序列中失能了一名敌方干员（其打击所致——对对手的全部伤害都来自
+ * 对手的战斗打击，故「对手在失能名单中」即 Chosen 击杀）或造成过 Critical Dmg
+ * （Update 1.0）时，回复至多 D3+1 点已损失伤口（固定策略：按掷点尽量回满）。
+ */
+function maybeSoulGorge(
+  state: GameState,
+  suspension: FightSuspension,
+  dead: readonly Incapacitated[],
+  roller: DiceRoller,
+): void {
+  if (state.legionaryAbilities !== true) return;
+  for (const side of ["attacker", "defender"] as const) {
+    const selfId = side === "attacker" ? suspension.attackerId : suspension.defenderId;
+    const oppId = side === "attacker" ? suspension.defenderId : suspension.attackerId;
+    const self = findOperative(state, selfId);
+    if (!self || self.woundsCurrent <= 0) continue;
+    if (!hasLegionaryAbility(self, "soul_gorge")) continue;
+    const killedOpponent = dead.some((d) => d.id === oppId);
+    const inflictedCriticalDmg = suspension.log.some(
+      (entry) => entry.actor === side && entry.action === "strike" && entry.die === "critical",
+    );
+    if (!killedOpponent && !inflictedCriticalDmg) continue;
+    const missing = self.woundsMax - self.woundsCurrent;
+    if (missing <= 0) continue;
+    const heal = Math.min(missing, rollD3(roller) + 1);
+    self.woundsCurrent = Math.min(self.woundsMax, self.woundsCurrent + heal);
+  }
+}
+
+/**
+ * SIPHON LIFE（[LG] 数据卡，Stage 68 §75）：能力按 BALEFIRE ACOLYTE 关键词推导并限定
+ * Life Siphon / Fell Dagger 两件武器（与 BUTCHER 的关键词推导同口径；不写数据武器档案，
+ * 冻结旧回放的武器哈希不变）。旧状态不含 `legionaryAbilities` 键时不生效。
+ */
+function isSiphonLifeWeapon(state: GameState, op: Operative, weapon: Weapon): boolean {
+  return (
+    state.legionaryAbilities === true &&
+    hasLegionaryAbility(op, "siphon_life") &&
+    (weapon.id === "life_siphon" || weapon.id === "fell_dagger")
+  );
+}
+
+/**
+ * SIPHON LIFE（[LG] 数据卡，Stage 68 §75）目标选择（固定策略）：
+ * 可见且 6″ 内、伤口未满的友方 LEGIONARY（含 Balefire Acolyte 自己），缺得最多者优先，
+ * 并列取 id 最小；无候选返回 null。
+ */
+function siphonLifeTarget(state: GameState, actor: Operative): Operative | null {
+  let best: Operative | null = null;
+  for (const o of state.operatives) {
+    if (o.team !== actor.team || !o.deployed) continue;
+    if (o.woundsCurrent <= 0 || o.woundsCurrent >= o.woundsMax) continue;
+    if (!o.keywords.some((k) => k.toUpperCase() === "LEGIONARY")) continue;
+    if (baseGap(actor, o) > 6 || !isVisible(state, actor, o)) continue;
+    const missing = o.woundsMax - o.woundsCurrent;
+    const bestMissing = best ? best.woundsMax - best.woundsCurrent : -1;
+    if (!best || missing > bestMissing || (missing === bestMissing && o.id < best.id)) best = o;
+  }
+  return best;
+}
+
+/**
+ * SIPHON LIFE 结算（固定策略）：本 TP 未用、且本次 Resolve Attack Dice 步骤中至少 1 枚攻击骰
+ * 造成伤害、且存在候选目标时才使用（避免无意义消耗每 TP 一次）。normal 骰各回 1 伤口，
+ * critical 骰各回 D3 伤口（逐骰掷 D3）。
+ */
+function maybeSiphonLifeHeal(
+  state: GameState,
+  actor: Operative,
+  weapon: Weapon,
+  roller: DiceRoller,
+  dice: { normal: number; critical: number },
+): void {
+  // Stage 68 §75 门控：旧状态/冻结回放不含 `legionaryAbilities` 键 ⇒ 不触发（哈希不变）。
+  if (state.legionaryAbilities !== true) return;
+  if (dice.normal + dice.critical <= 0) return;
+  if (!isSiphonLifeWeapon(state, actor, weapon)) return;
+  if (state.siphonLifeUsedThisTp?.[actor.team]) return;
+  const target = siphonLifeTarget(state, actor);
+  if (!target) return;
+  state.siphonLifeUsedThisTp = { ...(state.siphonLifeUsedThisTp ?? {}), [actor.team]: true };
+  let heal = dice.normal;
+  for (let i = 0; i < dice.critical; i++) heal += rollD3(roller);
+  target.woundsCurrent = Math.min(target.woundsMax, target.woundsCurrent + heal);
 }
 
 /**
@@ -873,7 +1045,9 @@ function applyDevastating(
   const perCrit = rules.reduce((sum, r) => sum + r.x, 0);
   const amount = perCrit * criticals;
   const source = { operativeId: userId, team: user.team };
-  recordDamage(state, observer, source, targetId, amount, "devastating", weapon.id);
+  // UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：Devastating 伤害同样对已释放恶魔的 ANOINTED −1。
+  const reducedAmount = unleashDaemonReduceDamage(state, targetId, amount, false);
+  recordDamage(state, observer, source, targetId, reducedAmount, "devastating", weapon.id);
 
   const distances = rules
     .map((r) => r.distanceIn)
@@ -884,8 +1058,9 @@ function applyDevastating(
       if (other.id === targetId || other.id === userId) continue;
       if (other.woundsCurrent <= 0) continue;
       if (baseGap(target, other) <= distance && isVisible(state, user, other)) {
-        recordDamage(state, observer, source, other.id, amount, "devastating", weapon.id);
-        toOthers[other.id] = (toOthers[other.id] ?? 0) + amount;
+        const otherDamage = unleashDaemonReduceDamage(state, other.id, amount, false);
+        recordDamage(state, observer, source, other.id, otherDamage, "devastating", weapon.id);
+        toOthers[other.id] = (toOthers[other.id] ?? 0) + otherDamage;
       }
     }
   }
@@ -1092,6 +1267,14 @@ export function resolveShootSequence(
       damageFromAttackDice = Math.max(0, damage);
       vigour = { rolls, reduced: rolls.filter((r) => r.reduced).length };
     }
+    // UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：目标为已释放恶魔的 ANOINTED 时 Dmg ≥4 −1
+    // （多骰 Vigour 与 Daemon 的 NURGLE 合计口径按整段近似，见 rules-notes §75）。
+    damageFromAttackDice = unleashDaemonReduceDamage(
+      state,
+      targetId,
+      damageFromAttackDice,
+      (vigour?.reduced ?? 0) > 0,
+    );
     recordDamage(
       state,
       observer,
@@ -1101,6 +1284,12 @@ export function resolveShootSequence(
       "shoot",
       weapon.id,
     );
+    // SIPHON LIFE（[LG] 数据卡，Stage 68 §75）：Acolyte 以 Life Siphon 射击时，每枚造成伤害
+    // 的攻击骰使一名可见且 6″ 内的友方 LEGIONARY 回复 1 伤口（critical 回 D3，逐骰掷 D3）。
+    maybeSiphonLifeHeal(state, attacker, weapon, roller, {
+      normal: unblocked.normals,
+      critical: unblocked.criticals,
+    });
   }
 
   const incapacitated = removeIncapacitated(state);
@@ -1602,14 +1791,25 @@ function finishShootDefenceStage(
     auraWeapon.dmgNormal,
   );
   if (halo.ignored) damageFromAttackDice = halo.damage;
+  let vigourReducedCount = 0;
   if (disgustingVigourApplies(target, baseWeapon.dmgNormal) && alloc.unblockedNormals > 0) {
     let damage = damageFromAttackDice;
     for (let i = 0; i < alloc.unblockedNormals; i++) {
       const [roll] = ensureRoll(roller(1), 1);
-      if (roll! >= 5) damage -= 1;
+      if (roll! >= 5) {
+        damage -= 1;
+        vigourReducedCount += 1;
+      }
     }
     damageFromAttackDice = Math.max(0, damage);
   }
+  // UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：目标为已释放恶魔的 ANOINTED 时 Dmg ≥4 −1。
+  damageFromAttackDice = unleashDaemonReduceDamage(
+    state,
+    target.id,
+    damageFromAttackDice,
+    vigourReducedCount > 0,
+  );
   recordDamage(
     state,
     observer,
@@ -1619,6 +1819,11 @@ function finishShootDefenceStage(
     "shoot",
     baseWeapon.id,
   );
+  // SIPHON LIFE（[LG] 数据卡，Stage 68 §75）：与 resolveShootSequence 同口径。
+  maybeSiphonLifeHeal(state, attacker, baseWeapon, roller, {
+    normal: alloc.unblockedNormals,
+    critical: alloc.unblockedCriticals,
+  });
   removeIncapacitated(state);
   continueShootAfterSequence(state, plan, remaining, params, roller, observer);
 }
@@ -2133,6 +2338,8 @@ export function settleUnendingBloodshed(
       if (reduced) damage -= 1;
       vigourRoll = { roll: roll!, reduced };
     }
+    // UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：受伤方为已释放恶魔的 ANOINTED 时 Dmg ≥4 −1。
+    damage = unleashDaemonReduceDamage(state, enemy.id, damage, vigourRoll?.reduced === true);
     recordDamage(
       state,
       observer,
@@ -2163,7 +2370,9 @@ export function settleUnendingBloodshed(
   if (openUnendingBloodshedResponse(state, suspension, pending.operativeId)) {
     return fightResultFromSuspension(suspension, []);
   }
-  return fightResultFromSuspension(suspension, removeIncapacitated(state));
+  const dead = removeIncapacitated(state);
+  maybeSoulGorge(state, suspension, dead, stateDiceRoller(state));
+  return fightResultFromSuspension(suspension, dead);
 }
 
 /**
@@ -2254,7 +2463,12 @@ function resolveFightFromAttackDice(
   let ac = attackerAttack.criticals;
   let dn = defenderAttack.normals;
   let dc = defenderAttack.criticals;
-  let turn: FightActor = "attacker";
+  // VICIOUS REFLEXES（[LG] 数据卡，Stage 68 §75）：Shrivetalon 反击（retaliating，即本引擎
+  // 的防守方）时由防守方先结算第一枚攻击骰（交替顺序从防守方开始）。
+  let turn: FightActor =
+    state.legionaryAbilities === true && hasLegionaryAbility(defender, "vicious_reflexes")
+      ? "defender"
+      : "attacker";
   const shockUsed = { attacker: false, defender: false };
   const wounds = (id: string): number => findOperative(state, id)!.woundsCurrent;
 
@@ -2373,6 +2587,9 @@ function resolveFightFromAttackDice(
         firstStrikePending = false;
         shockAssaultPending = false;
       }
+      // UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：受伤方为已释放恶魔的 ANOINTED 时
+      // Dmg ≥4 −1（NURGLE 与 Vigour 合计至多 −1）。
+      dmg = unleashDaemonReduceDamage(state, oppId, dmg, vigourRoll?.reduced === true);
       recordDamage(
         state,
         observer,
@@ -2382,6 +2599,14 @@ function resolveFightFromAttackDice(
         "fight",
         selfWeapon.id,
       );
+      // SIPHON LIFE（[LG] 数据卡，Stage 68 §75）：Acolyte 以 Life Siphon / Fell Dagger 造成伤害时，
+      // 每枚造成伤害的攻击骰使一名可见且 6″ 内的友方 LEGIONARY 回复 1 伤口（critical 回 D3）。
+      if (dmg > 0 && isSiphonLifeWeapon(state, selfOp, selfWeapon)) {
+        maybeSiphonLifeHeal(state, selfOp, selfWeapon, roller, {
+          normal: choice.die === "normal" ? 1 : 0,
+          critical: choice.die === "critical" ? 1 : 0,
+        });
+      }
       if (attackerTurn) damageToDefender += dmg;
       else damageToAttacker += dmg;
       log.push({
@@ -2446,7 +2671,9 @@ function resolveFightFromAttackDice(
   if (opts.pauseForUnendingBloodshed && openUnendingBloodshedResponse(state, suspension)) {
     return fightResultFromSuspension(suspension, []);
   }
-  return fightResultFromSuspension(suspension, removeIncapacitated(state));
+  const dead = removeIncapacitated(state);
+  maybeSoulGorge(state, suspension, dead, roller);
+  return fightResultFromSuspension(suspension, dead);
 }
 
 
@@ -2508,15 +2735,15 @@ function prepareFightRolls(
     quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !attackerInjured ? 1 : 0;
   const defenderHitWorsen =
     quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !defenderInjured ? 1 : 0;
-  const attackerRollWeapon = markAttackWeapon(
+  const attackerRollWeapon = withDaemonClawRules(
+    state,
     attacker,
-    aodDoctrineFightWeapon(state, attacker, attackerFightWeapon),
-    defender,
+    markAttackWeapon(attacker, aodDoctrineFightWeapon(state, attacker, attackerFightWeapon), defender),
   );
-  const defenderRollWeapon = markAttackWeapon(
+  const defenderRollWeapon = withDaemonClawRules(
+    state,
     defender,
-    aodDoctrineFightWeapon(state, defender, defenderWeapon),
-    attacker,
+    markAttackWeapon(defender, aodDoctrineFightWeapon(state, defender, defenderWeapon), attacker),
   );
   return {
     attacker,

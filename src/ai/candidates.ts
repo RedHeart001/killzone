@@ -20,6 +20,7 @@ import {
   operateHatch,
   opticsAction,
   passCommandReroll,
+  unleashDaemon,
   passGambit,
   reposition,
   rollInitiative,
@@ -31,7 +32,7 @@ import {
   skipWrathOfVengeance,
   startDeployment,
 } from "../engine/actions";
-import { hasAodAbility, opticsActiveFor } from "../engine/abilities";
+import { hasAodAbility, hasLegionaryAbility, opticsActiveFor } from "../engine/abilities";
 import { findOperative, isCounteractWindow, otherTeam, overlapsAt } from "../engine/engine";
 import { BOARD_EDGES, type BoardEdge } from "../engine/dropZone";
 import type { RuleParams } from "../engine/params";
@@ -282,6 +283,11 @@ function addOperativeActions(
   // 尚未生效等）交给引擎闸门过滤。AI 候选与界面共用本枚举器。
   if (hasAodAbility(op, "optics") && !opticsActiveFor(state, op.id)) {
     out.push(opticsAction(op.id, id(`optics:${op.id}`)));
+  }
+  // UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：ANOINTED 每场一次的 0AP 激活规则；
+  // 合法性（当前激活、Firefight 等）交给引擎闸门与 canExecute 过滤。
+  if (hasLegionaryAbility(op, "unleash_daemon") && !state.unleashDaemonUsed?.[op.id]) {
+    out.push(unleashDaemon(op.id, id(`unleashDaemon:${op.id}`)));
   }
 
   for (const ap of state.accessPoints) {

@@ -34,6 +34,14 @@ export interface OpenPlaySetup<R extends string = string> {
   teams?: TeamRegistry;
   /** 战前装备选择（Stage 66 §72；每队至多 4 项，按队伍可用的 Faction Equipment 校验）。 */
   equipment?: { alpha?: readonly string[]; beta?: readonly string[] };
+  /**
+   * Stage 68 §75：LEGIONARIES 数据卡专属能力的启用门。缺省启用（新对局一致写入；
+   * UI / 任务 / AI 对局 / playGame 等新对局构建器同口径）。冻结旧回放等历史口径
+   * 显式传 false 时不写键 ⇒ 被动能力不触发、旧哈希不变（与 baseRadiusIn 的显式
+   * 历史覆盖同惯例）。导入 Stage 68 之前的旧快照不含该键 ⇒ 能力不生效（initial
+   * 重建哈希不一致时按既有口径退化，见 rules-notes §75）。
+   */
+  legionaryAbilities?: boolean;
 }
 
 export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySetup<R>): GameState {
@@ -99,6 +107,9 @@ export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySet
     cp: { alpha: params.startCp, beta: params.startCp },
     cpLedger: [],
     rng: { seed: setup.seed, drawn: 0 },
+    // Stage 68 §75：LEGIONARIES 数据卡专属能力的启用门（缺省启用；显式 false 时不写键，
+    // 冻结旧回放等历史口径保持哈希不变）。
+    ...(setup.legionaryAbilities === false ? {} : { legionaryAbilities: true as const }),
     ...(equipmentSelected
       ? { equipment: { alpha: alphaEquipment, beta: betaEquipment } }
       : {}),

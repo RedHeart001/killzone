@@ -793,6 +793,8 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `${actor} 使用 Infernal Pact：Mark → ${spec.mark}`;
     case "optics":
       return `${actor} 使用 OPTICS（至其下次激活开始前，射击时敌方不能被遮蔽）`;
+    case "unleash_daemon":
+      return `${actor} 释放恶魔（至战斗结束：受伤 4+ −1；Daemonic Claw 获得 Ceaseless / Lethal 5+）`;
     case "heroic_leader_combat_doctrine":
       return `${teamLabel(action.actorId)} 以 Heroic Leader 使用 Combat Doctrine（选择 ${doctrineLabel(spec.doctrine)}）`;
   }
@@ -1526,6 +1528,7 @@ export function buildActionBar(
     if (
       action.kind === "strategic_gambit" ||
       action.kind === "heroic_leader_combat_doctrine" ||
+      action.kind === "unleash_daemon" ||
       action.kind === "firefight_ploy" ||
       action.kind === "skip_unending_bloodshed" ||
       action.kind === "skip_wrath_of_vengeance" ||

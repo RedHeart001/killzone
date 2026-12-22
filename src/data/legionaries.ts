@@ -91,6 +91,8 @@ export const LEGIONARY_WEAPONS: Record<string, Weapon> = {
   life_siphon: ranged("life_siphon", "Life siphon", 5, 3, 3, 3, null, [
     { type: "psychic" },
     { type: "saturate" },
+    // Siphon Life（[LG] 数据卡，Stage 68 §75）：武器规则不改数据武器档案（冻结旧回放的
+    // 武器哈希不变），引擎按「BALEFIRE ACOLYTE 关键词 + 固定武器 id」推导（见 combat.ts）。
   ]),
   fell_dagger: melee("fell_dagger", "Fell dagger", 5, 3, 3, 4, [{ type: "psychic" }, { type: "rending" }]),
 
@@ -424,3 +426,146 @@ export const LEGIONARY_ARCHETYPES = ["SECURITY", "SEEK & DESTROY"] as const;
 
 /** 阵营规则标识（[LG] p.4–6）：原文见 rules-notes §8.3，未接入引擎。 */
 export const LEGIONARY_FACTION_RULES = ["marks_of_chaos", "astartes"] as const;
+
+// ---------------------------------------------------------------------------
+// 数据卡专属能力登记（Stage 68 §75）
+// ---------------------------------------------------------------------------
+
+export interface LegionaryAbilityRule {
+  id: string;
+  name: string;
+  /** [LG] 数据卡印刷原文（官方 PDF 该字段字形乱码，经 Warhammer Community / BattleScribe 转录校对，待官方卡包核对）。 */
+  text: string;
+  source: string;
+  implemented: boolean;
+  /** 未接入原因（implemented=false 时必填）。 */
+  unimplementedReason?: string;
+  effects: string[];
+}
+
+/**
+ * LEGIONARIES 数据卡专属能力 11 项（[LG] 数据卡 p.1–3）。
+ *
+ * 来源说明：本地官方 PDF `data/sources/official/teams/legionaries.pdf`（gitignored）的数据卡
+ * 能力文本框使用自定义字体，`data/parsed/legionaries*.txt` 抽出为乱码；能力原文经
+ * Warhammer Community 官方团队规则页（eng_kt_teamrules_legionaries_jan25，含 Update 1.0）
+ * 与 BattleScribe 数据（newrecruit / ktdash）交叉转录，标注为二手转录、待官方卡包核对。
+ * 引擎按数据卡关键词推导能力归属（`src/engine/abilities.ts` hasLegionaryAbility），
+ * 不新增 `Operative.abilities` 状态键。
+ */
+export const LEGIONARY_ABILITY_RULES: readonly LegionaryAbilityRule[] = [
+  {
+    id: "in_the_eyes_of_the_gods",
+    name: "In the Eyes of the Gods",
+    text: "Once per Turning Point, if this operative incapacitates an enemy operative, add 1 to its APL stat until the end of the Turning Point.",
+    source: "[LG] 数据卡 p.1（二手转录，官方 Jan-25 团队规则页口径；待官方卡包核对）",
+    implemented: true,
+    effects: ["once_per_tp_apl_plus_1_until_tp_end_on_incapacitation"],
+  },
+  {
+    id: "daemonic_aura",
+    name: "Daemonic Aura",
+    text: "Whenever an enemy operative performs the Fall Back action while within control range of this operative, you can use this rule. If you do, roll one D6: on a 3+, that enemy operative cannot perform that action during that activation/counteraction (the AP spent on it is refunded).",
+    source: "[LG] 数据卡 p.2（官方团队规则页转录）",
+    implemented: true,
+    effects: ["fall_back_within_control_range_d6_3plus_action_cancelled_ap_refunded"],
+  },
+  {
+    id: "soul_gorge",
+    name: "Soul Gorge",
+    text: "After this operative fights or retaliates, if it isn't incapacitated, but it incapacitated an enemy operative or inflicted Critical Dmg during that sequence, it regains up to D3+1 lost wounds.",
+    source: "[LG] 数据卡 p.2 + Update 1.0（官方勘误文本）",
+    implemented: true,
+    effects: ["after_fight_if_incapped_enemy_or_inflicted_critical_dmg_regains_up_to_d3_plus_1"],
+  },
+  {
+    id: "unleash_daemon",
+    name: "Unleash Daemon",
+    text: "Once per battle, when this operative is activated, you can use this rule. If you do, until the end of the battle: this operative cannot perform the Pick Up Marker or mission actions (excluding Operate Hatch); Normal and Critical Dmg of 4 or more inflicts 1 less damage on this operative (with NURGLE, an attack dice's damage cannot be reduced by more than 1 in total); its daemonic claw has the Ceaseless and Lethal 5+ weapon rules.",
+    source: "[LG] 数据卡 p.2 + Update 1.0 附加文字（转录）",
+    implemented: true,
+    effects: [
+      "once_per_battle_0ap_on_activation_until_battle_end",
+      "dmg_4plus_inflicts_1_less_nurgle_total_reduction_capped_1",
+      "daemonic_claw_gains_ceaseless_and_lethal_5plus",
+      "mission_marker_actions_restriction_not_modeled",
+    ],
+  },
+  {
+    id: "siphon_life",
+    name: "Siphon Life",
+    text: "When you select this weapon, you can use this rule. If you do, at the start of the Resolve Attack Dice step, select one friendly LEGIONARY operative visible to and within 6\" of this operative. For each attack die you resolve during that step that inflicts damage, that friendly operative regains 1 lost wound, or D3 lost wounds if it was a critical success. You cannot use this weapon rule more than once per Turning Point.",
+    source: "[LG] 数据卡 p.3（转录）",
+    implemented: true,
+    effects: ["life_siphon_and_fell_dagger_heal_friendly_legionary_per_damage_die_once_per_tp"],
+  },
+  {
+    id: "devastating_onslaught",
+    name: "Devastating Onslaught",
+    text: "Whenever this operative is fighting or retaliating, enemy operatives cannot assist. At the end of each enemy operative's activation or counteraction, you can select an enemy operative within 2\" of this operative. This operative can perform a free Charge action (you can change its order to Engage to do so), but it cannot move more than 2\" and must end that move within control range of that selected operative.",
+    source: "[LG] 数据卡 p.2（BattleScribe 数据转录；官方 PDF 字形乱码，待官方卡包核对）",
+    implemented: false,
+    unimplementedReason:
+      "第一条（敌方不能 assist）已由 Stage 49 §54 经 BUTCHER 关键词接入；第二条需要「敌方激活/反制结束」响应窗口与 0AP 自由 Charge（≤2″、必须以所选敌方 control range 内结束）——属于新窗口机制，登记待后续接入",
+    effects: ["enemy_cannot_assist_while_fighting_or_retaliating"],
+  },
+  {
+    id: "icon_bearer",
+    name: "Icon Bearer",
+    text: "Whenever determining control of a marker, treat this operative's APL stat as 1 higher. Note this is not a change to its APL stat, so any changes are cumulative with this.",
+    source: "[LG] 数据卡 p.3（转录）",
+    implemented: false,
+    unimplementedReason:
+      "objective marker / 控制判定属于任务系统（S3 线），开放对战引擎未建模 marker，无法接入",
+    effects: [],
+  },
+  {
+    id: "favoured_of_the_dark_gods",
+    name: "Favoured of the Dark Gods",
+    text: "In the Ready step of each Strategy phase, if this operative controls an objective marker that isn't tainted, that objective marker is tainted for the battle and you gain 1CP. Note that if any operative (including enemy operatives) has tainted an objective marker, you cannot taint that objective marker.",
+    source: "[LG] 数据卡 p.3（转录）",
+    implemented: false,
+    unimplementedReason:
+      "objective marker / taint / Ready step 得 CP 属于任务系统（S3 线），开放对战引擎未建模 marker，无法接入",
+    effects: [],
+  },
+  {
+    id: "vicious_reflexes",
+    name: "Vicious Reflexes",
+    text: "Whenever this operative is retaliating, you resolve the first attack dice (i.e. defender instead of attacker).",
+    source: "[LG] 数据卡 p.3（转录）",
+    implemented: true,
+    effects: ["when_retaliating_defender_resolves_first_attack_dice"],
+  },
+  {
+    id: "horrifying_dismemberment",
+    name: "Horrifying Dismemberment",
+    text: "Whenever this operative incapacitates an enemy operative while fighting or retaliating, select one other enemy operative visible to and within 3\" of either this operative or the incapacitated enemy operative. Subtract 1 from that enemy operative's APL stat until the end of its next activation.",
+    source: "[LG] 数据卡 p.3（转录）",
+    implemented: true,
+    effects: ["on_fight_kill_select_other_enemy_visible_within_3in_apl_minus_1_until_next_activation_end"],
+  },
+  {
+    id: "grisly_mark",
+    name: "Grisly Mark",
+    text: "2AP: Place your Grisly marker within this operative's control range. Whenever an enemy operative is within 3\" of your Grisly marker, your opponent must spend 1 additional AP for that enemy operative to perform the Pick Up Marker and mission actions. Whenever determining control of a marker, treat the total APL stat of enemy operatives that contest it as 1 lower if at least one of those enemy operatives is within 3\" of your Grisly marker. This operative cannot perform this action while within control range of an enemy operative.",
+    source: "[LG] 数据卡 p.3（转录）",
+    implemented: false,
+    unimplementedReason:
+      "Grisly marker 与 objective marker / Pick Up Marker / 控制判定属于任务系统（S3 线），开放对战引擎未建模 marker，无法接入",
+    effects: [],
+  },
+  {
+    id: "infernal_pact",
+    name: "Infernal Pact",
+    text: "Once per battle, when a friendly LEGIONARY WARRIOR operative is activated, you can use this rule. If you do, change that operative's Marks of Chaos keyword.",
+    source: "[LG] 数据卡 p.1 / p.11（原文）",
+    implemented: true,
+    effects: ["once_per_battle_change_warrior_mark_on_activation"],
+  },
+];
+
+/** 是否已接入引擎的 LEGIONARIES 数据卡能力 id 列表（界面/测试用）。 */
+export const LEGIONARY_IMPLEMENTED_ABILITY_IDS: readonly string[] = LEGIONARY_ABILITY_RULES.filter(
+  (rule) => rule.implemented,
+).map((rule) => rule.id);

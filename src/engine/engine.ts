@@ -5,6 +5,7 @@ import {
   doctrineWarfareDoctrines,
   doctrineWarfareUsed,
   hasAodAbility,
+  hasLegionaryAbility,
   heroicLeaderUsedThisTp,
   opticsActiveFor,
 } from "./abilities";
@@ -81,7 +82,7 @@ export function isInjured(op: Operative): boolean {
  */
 export function effectiveApl(op: Operative): number {
   if (tacticIgnoresAplChanges(op)) return Math.max(0, op.aplBase);
-  const bonus = op.aplBonusThisActivation ?? 0;
+  const bonus = (op.aplBonusThisActivation ?? 0) + (op.aplBonusThisTp ?? 0);
   const penalty = op.aplPenalties.reduce((sum, p) => sum + p.amount, 0);
   return Math.max(0, op.aplBase + bonus - (op.statuses.has("stunned") ? 1 : 0) - penalty);
 }
@@ -378,6 +379,9 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   if (state.wrathExtraAction !== undefined) delete state.wrathExtraAction;
   if (state.pendingTiltingShields !== undefined) delete state.pendingTiltingShields;
   if (state.auspexEffect !== undefined) delete state.auspexEffect;
+  // Stage 68 §75：LEGIONARIES 数据卡能力的 TP 级记录随新 TP 重置（仅键存在时删除）。
+  if (state.eyesOfTheGodsUsed !== undefined) delete state.eyesOfTheGodsUsed;
+  if (state.siphonLifeUsedThisTp !== undefined) delete state.siphonLifeUsedThisTp;
   // QUICKSILVER SPEED 的「本 TP 移动过」记录随新 TP 重置（仅键存在时删除）。
   if (state.movedThisTp !== undefined) delete state.movedThisTp;
   if (state.equipmentUsedThisTp !== undefined) delete state.equipmentUsedThisTp;
@@ -390,6 +394,8 @@ export function enterTurningPoint(state: GameState, tp: number): void {
     op.onGuard = false;
     op.cannotCounteractThisTp = false;
     op.cannotRetaliate = false;
+    // IN THE EYES OF THE GODS 的 +1 APL 持续到本 TP 结束（enterTurningPoint 清除）。
+    if (op.aplBonusThisTp !== undefined) delete op.aplBonusThisTp;
     op.teleportedThisActivation = false;
     // Mutability and Change 只持续到本次激活结束；跨 TP 清理（仅字段存在时才删除）。
     if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
@@ -505,12 +511,15 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
     if (state.auspexEffect !== undefined) delete state.auspexEffect;
     if (state.opticsEffects !== undefined) delete state.opticsEffects;
     if (state.heroicLeaderUsedThisTp !== undefined) delete state.heroicLeaderUsedThisTp;
+    if (state.eyesOfTheGodsUsed !== undefined) delete state.eyesOfTheGodsUsed;
+    if (state.siphonLifeUsedThisTp !== undefined) delete state.siphonLifeUsedThisTp;
     for (const op of state.operatives) {
       op.onGuard = false;
       op.cannotCounteractThisTp = false;
       op.cannotRetaliate = false;
       op.teleportedThisActivation = false;
       if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
+      if (op.aplBonusThisTp !== undefined) delete op.aplBonusThisTp;
       if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
       if (op.marksLockedThisTp !== undefined) delete op.marksLockedThisTp;
     }
@@ -1390,6 +1399,18 @@ export function activationGate(state: GameState, action: Action, params: RulePar
       spec?.success,
       spec?.doctrine,
     );
+  }
+  if (action.kind === "unleash_daemon") {
+    // UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：当前激活中的 ANOINTED 干员的 0AP 规则；
+    // 细节合法性（每场一次、关键词、门控）由动作 canExecute 判定。
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "UNLEASH DAEMON 只在 Firefight 子阶段合法";
+    }
+    if (state.counteracting) return "反制中不能使用 UNLEASH DAEMON";
+    if (state.activeOperativeId !== action.actorId) {
+      return "UNLEASH DAEMON 只能由当前激活中的干员使用";
+    }
+    return null;
   }
   if (action.kind === "heroic_leader_combat_doctrine") {
     if (state.phase !== "turning_point" || state.subPhase !== "firefight") {

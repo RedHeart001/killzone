@@ -212,3 +212,45 @@ export function markIronHaloUsed(state: GameState, team: TeamId): void {
 export function ironHaloAvailable(state: GameState, subject: AodAbilitySubject & { team: TeamId }): boolean {
   return hasAodAbility(subject, "iron_halo") && !ironHaloUsed(state, subject.team);
 }
+
+// ---------------------------------------------------------------------------
+// LEGIONARIES 数据卡专属能力（[LG] 数据卡，Stage 68 §75）
+// ---------------------------------------------------------------------------
+//
+// 与 AOD 能力同口径：按数据卡印刷关键词推导归属（不新增 Operative.abilities 状态键，
+// 冻结旧回放的军表不受影响）。关键词映射（9 张数据卡唯一确定角色）：
+// - ASPIRING CHAMPION → IN THE EYES OF THE GODS
+// - CHOSEN → DAEMONIC AURA / SOUL GORGE
+// - ANOINTED → UNLEASH DAEMON
+// - BALEFIRE ACOLYTE → SIPHON LIFE（武器规则挂在 Life Siphon / Fell Dagger 上）
+// - BUTCHER → DEVASTATING ONSLAUGHT（第一条已在 assist.ts 经 BUTCHER 关键词接入）
+// - ICON BEARER → ICON BEARER / FAVOURED OF THE DARK GODS（依赖 objective marker，未接入）
+// - SHRIVETALON → VICIOUS REFLEXES / HORRIFYING DISMEMBERMENT / GRISLY MARK（2AP 任务动作，
+//   依赖 objective marker，未接入）
+// - WARRIOR → INFERNAL PACT（Stage 57 §62 已单独接入）
+
+/** LEGIONARIES 数据卡能力 id → 数据卡关键词（全部出现即拥有该能力）。 */
+const LEGIONARY_ABILITY_KEYWORDS: Record<string, readonly string[]> = {
+  in_the_eyes_of_the_gods: ["ASPIRING CHAMPION"],
+  daemonic_aura: ["CHOSEN"],
+  soul_gorge: ["CHOSEN"],
+  unleash_daemon: ["ANOINTED"],
+  siphon_life: ["BALEFIRE ACOLYTE"],
+  devastating_onslaught: ["BUTCHER"],
+  icon_bearer: ["ICON BEARER"],
+  favoured_of_the_dark_gods: ["ICON BEARER"],
+  vicious_reflexes: ["SHRIVETALON"],
+  horrifying_dismemberment: ["SHRIVETALON"],
+  grisly_mark: ["SHRIVETALON"],
+  infernal_pact: ["WARRIOR"],
+};
+
+/** 该干员是否拥有某项 LEGIONARIES 数据卡能力（按印刷关键词推导）。 */
+export function hasLegionaryAbility(
+  subject: { keywords?: readonly string[] },
+  abilityId: string,
+): boolean {
+  const required = LEGIONARY_ABILITY_KEYWORDS[abilityId];
+  if (!required) return false;
+  return required.every((k) => subject.keywords?.some((kw) => kw.toUpperCase() === k) === true);
+}

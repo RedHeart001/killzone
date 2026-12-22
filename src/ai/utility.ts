@@ -1078,6 +1078,7 @@ const KIND_PRIORITY: Record<ActionKind, number> = {
   infernal_pact: 1,
   unique: 1,
   optics: 6,
+  unleash_daemon: 6,
 };
 
 export interface RankedAction {

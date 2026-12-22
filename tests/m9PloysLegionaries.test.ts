@@ -578,6 +578,8 @@ describe("Stage 52 数据与兼容性（§57）", () => {
       alpha: alphaRoster(),
       beta: betaRoster(),
       baseRadiusIn: 1,
+      // Stage 68 §75：冻结回放为历史口径，显式关闭 LEGIONARIES 数据卡专属能力（不写键）。
+      legionaryAbilities: false,
     });
     const log = parse(JSON.stringify(fixture.log), KT3_PARAMS.edition);
     const first = replayGame(initial, log, KT3_PARAMS);

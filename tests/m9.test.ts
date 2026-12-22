@@ -451,6 +451,8 @@ describe("旧回放不破：冻结的 Stage 11–15 Legionaries 完整回放", (
       // 冻结回放录制于「全员 1" 半径占位基座」的历史几何（Stage 48 §53 之前）：
       // 显式固定 1" 以保持旧回放的初始状态、合法性与终局哈希不变。
       baseRadiusIn: 1,
+      // Stage 68 §75：冻结回放为历史口径，显式关闭 LEGIONARIES 数据卡专属能力（不写键）。
+      legionaryAbilities: false,
     });
     const log = parse(JSON.stringify(fixture.log), KT3_PARAMS.edition);
     const first = replayGame(initial, log, KT3_PARAMS);

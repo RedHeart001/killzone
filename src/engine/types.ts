@@ -72,6 +72,7 @@ export const ACTION_KINDS = [
   "decline_tilting_shields", // 放弃 TILTING SHIELDS 响应窗口
   "optics", // OPTICS：ELIMINATOR SNIPER 专属 1AP 动作（[AOD] p.3，Stage 67）
   "heroic_leader_combat_doctrine", // Heroic Leader：激活 AOD 干员时使用 Combat Doctrine（[AOD] p.1, p.10，Stage 67）
+  "unleash_daemon", // UNLEASH DAEMON：ANOINTED 每场一次的 0AP 激活规则（[LG] 数据卡，Stage 68 §75）
   "spend_cp",
   "end_activation",
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
@@ -114,6 +115,13 @@ export type WeaponRule =
   | { type: "rending" }
   | { type: "saturate" }
   | { type: "seek" }
+  /**
+   * Siphon Life（[LG] 数据卡，Stage 68 §75）：Balefire Acolyte 的 Life Siphon / Fell Dagger
+   * 武器规则。选择该武器时（每 TP 一次），在 Resolve Attack Dice 步骤开始时选择一名
+   * 可见且 6″ 内的友方 LEGIONARY；该步骤中每枚造成伤害的攻击骰使其回复 1 点已损失伤口
+   * （critical success 则回复 D3 点）。
+   */
+  | { type: "siphon_life" }
   /**
    * Seek Light（[LR] p.3，Stage 47）：选择合法目标时，带 Conceal 的目标不能使用 **Light 地形** 作为掩体
    * （仍有 Heavy / Blocking 来源掩体时不能选中；不取消其 cover save）。旧数据/旧快照的 `seek` 保持原义。
@@ -253,6 +261,12 @@ export interface Operative {
    * 旧状态/旧快照不写该键 ⇒ 状态哈希不变。
    */
   aplBonusThisActivation?: number;
+  /**
+   * IN THE EYES OF THE GODS（[LG] 数据卡，Stage 68 §75）：Aspiring Champion 每 TP 一次
+   * 失能敌方后 +1 APL，直到本 Turning Point 结束（enterTurningPoint / Ready step 清除）。
+   * 可选键：仅触发时写入；旧状态不含该键，哈希不变。
+   */
+  aplBonusThisTp?: number;
   /**
    * Mutability and Change（[LG] p.7, p.11）：本次激活不能重复同一动作（优先于 repeatExceptions
    * 与 Astartes 的 Shoot/Fight 例外）。与 aplBonusThisActivation 同生命周期，仅使用时写入。
@@ -829,6 +843,32 @@ export interface GameState {
    */
   ironHaloUsed?: Partial<Record<TeamId, boolean>>;
   /**
+   * Stage 68 §75：LEGIONARIES 数据卡专属能力的启用门。新对局（openPlay / mission 开局工厂）
+   * 写入 true；旧状态、旧快照与冻结旧回放不含该键 ⇒ 所有被动能力不触发、动作不可用，
+   * 保证旧状态/旧回放哈希不变（与 Stage 66 `equipment` 的可选键门控同口径）。
+   */
+  legionaryAbilities?: true;
+  /**
+   * IN THE EYES OF THE GODS（[LG] 数据卡，Stage 68 §75）：本 TP 该阵营 Aspiring Champion
+   * 已用掉的一次「失能敌方后 +1 APL」。进入下一 TP / Ready step 时清除。可选键。
+   */
+  eyesOfTheGodsUsed?: Partial<Record<TeamId, true>>;
+  /**
+   * Siphon Life（[LG] 数据卡，Stage 68 §75）：本 TP 该阵营 Balefire Acolyte 已用掉的一次
+   * 武器规则（Life Siphon / Fell Dagger）。进入下一 TP / Ready step 时清除。可选键。
+   */
+  siphonLifeUsedThisTp?: Partial<Record<TeamId, true>>;
+  /**
+   * UNLEASH DAEMON（[LG] 数据卡，Stage 68 §75）：每场一次记录（按干员 id；Anointed 唯一）。
+   * 整场保留。可选键，按需写入。
+   */
+  unleashDaemonUsed?: Record<string, true>;
+  /**
+   * UNLEASH DAEMON 持续效果（[LG] 数据卡，Stage 68 §75）：使用后至战斗结束生效
+   * （受伤 4+ −1、Daemonic Claw 获得 Ceaseless / Lethal 5+）。可选键，按需写入。
+   */
+  unleashDaemonActive?: Record<string, true>;
+  /**
    * Infernal Pact（[LG] p.3, p.11）：每队每场一次的使用记录。
    * 可选键：只在某队首次使用后写入（覆盖本局所有阵营的 boolean key）；
    * 旧状态/旧快照不含该键 ⇒ 状态哈希不变。
@@ -1105,6 +1145,7 @@ export type ActionSpec =
         | "use_tilting_shields"
         | "decline_tilting_shields"
         | "optics"
+        | "unleash_daemon"
         | "skip_counteract"
         | "pass_gambit"
         | "start_deployment"

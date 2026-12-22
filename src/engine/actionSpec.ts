@@ -33,6 +33,7 @@ import {
   startDeployment,
   heroicLeaderCombatDoctrine,
   opticsAction,
+  unleashDaemon,
   strategicGambit,
   useTiltingShields,
 } from "./actions";
@@ -97,6 +98,7 @@ const SPEC_KINDS = [
   "use_tilting_shields",
   "decline_tilting_shields",
   "optics",
+  "unleash_daemon",
   "heroic_leader_combat_doctrine",
   "skip_counteract",
   "pass_gambit",
@@ -481,6 +483,7 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       break;
     }
     case "optics":
+    case "unleash_daemon":
     case "guard":
     case "end_activation":
     case "counteract":
@@ -636,6 +639,8 @@ export function actionFromSpec(
       return skipWrathOfVengeance(spec.actorId, spec.id);
     case "optics":
       return opticsAction(spec.actorId, spec.id);
+    case "unleash_daemon":
+      return unleashDaemon(spec.actorId, spec.id);
     case "heroic_leader_combat_doctrine":
       return heroicLeaderCombatDoctrine(spec.actorId, spec.doctrine, params, spec.id);
     case "use_tilting_shields":
