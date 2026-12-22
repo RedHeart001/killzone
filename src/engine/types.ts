@@ -70,6 +70,8 @@ export const ACTION_KINDS = [
   "skip_wrath_of_vengeance", // 放弃 Wrath of Vengeance 额外免费动作窗口（[AOD] p.7）
   "use_tilting_shields", // TILTING SHIELDS：对手掷攻击骰后、重掷前响应（[AOD] p.8, p.10）
   "decline_tilting_shields", // 放弃 TILTING SHIELDS 响应窗口
+  "optics", // OPTICS：ELIMINATOR SNIPER 专属 1AP 动作（[AOD] p.3，Stage 67）
+  "heroic_leader_combat_doctrine", // Heroic Leader：激活 AOD 干员时使用 Combat Doctrine（[AOD] p.1, p.10，Stage 67）
   "spend_cp",
   "end_activation",
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
@@ -709,6 +711,18 @@ export interface AuspexEffectState {
   operativeId: string;
 }
 
+/** Heroic Leader（[AOD] p.1, p.10）每 TP 三选一的效果来源（Stage 67）。 */
+export type HeroicLeaderOption = "firefight_ploy" | "combat_doctrine" | "adjust_doctrine";
+
+/**
+ * OPTICS 持续效果（[AOD] p.3，Stage 67）：Eliminator Sniper 使用 OPTICS 后，
+ * 直到其下次激活开始，该干员射击时敌方干员不能被遮蔽。可选状态键。
+ */
+export interface OpticsEffectState {
+  team: TeamId;
+  operativeId: string;
+}
+
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
   edition: string;
@@ -795,6 +809,25 @@ export interface GameState {
    * 敌方干员不能被遮蔽。可选键，仅使用后写入。
    */
   auspexEffect?: AuspexEffectState;
+  /**
+   * OPTICS 持续效果（[AOD] p.3，Stage 67）：可同时有多名 Eliminator Sniper（双方各一）生效；
+   * 在该干员下次激活开始时（setOrder）清除。可选键，仅使用后写入。
+   */
+  opticsEffects?: OpticsEffectState[];
+  /**
+   * Heroic Leader（[AOD] p.1, p.10，Stage 67）：本 TP 该阵营已用掉的选项（每 TP 三选一）。
+   * 进入下一 TP / Ready step 时清除。可选键，按需写入。
+   */
+  heroicLeaderUsedThisTp?: Partial<Record<TeamId, HeroicLeaderOption>>;
+  /**
+   * Doctrine Warfare（[AOD] p.1–2, p.10，Stage 67）：每场战斗各 Doctrine 的 0CP 使用记录
+   * （每项每场一次）。可选键，按需写入；整场保留。
+   */
+  doctrineWarfareUsed?: Partial<Record<TeamId, CombatDoctrineId[]>>;
+  /**
+   * Iron Halo（[AOD] p.1，Stage 67）：每场战斗一次的无视 Normal Dmg 记录。可选键，按需写入。
+   */
+  ironHaloUsed?: Partial<Record<TeamId, boolean>>;
   /**
    * Infernal Pact（[LG] p.3, p.11）：每队每场一次的使用记录。
    * 可选键：只在某队首次使用后写入（覆盖本局所有阵营的 boolean key）；
@@ -1020,6 +1053,16 @@ export type ActionSpec =
     }
   | {
       /**
+       * Heroic Leader（[AOD] p.1, p.10，Stage 67）：Space Marine Captain 每次 TP 一次，
+       * 在激活友方 AOD 干员时使用 Combat Doctrine strategy ploy（正常付 CP）。
+       */
+      id: string;
+      kind: "heroic_leader_combat_doctrine";
+      actorId: string;
+      doctrine: CombatDoctrineId;
+    }
+  | {
+      /**
        * Infernal Pact（[LG] p.3, p.11）：激活开始时把友方 LEGIONARY WARRIOR 的
        * Marks of Chaos 关键词改为 `mark`；0AP/0CP，每队每场一次。
        */
@@ -1061,6 +1104,7 @@ export type ActionSpec =
         | "skip_wrath_of_vengeance"
         | "use_tilting_shields"
         | "decline_tilting_shields"
+        | "optics"
         | "skip_counteract"
         | "pass_gambit"
         | "start_deployment"

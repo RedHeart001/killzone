@@ -1,6 +1,10 @@
 import { baseGap, pointInPolygon, visibilityRatio, type Obstacle } from "../geometry";
 import { accessPointWalls } from "../engine/access";
 import { countAssistingOperatives } from "../engine/assist";
+import {
+  camoCloakDoublesStealthyCoverSave,
+  camoCloakIgnoresSaturate,
+} from "../engine/abilities";
 import type { RuleParams } from "../engine/params";
 import {
   tacticGrantsDueller,
@@ -299,7 +303,10 @@ export function defenceExpectation(
   const reduction = Math.max(0, piercing + (attackerCriticals > 1e-9 ? piercingCrits : 0));
   const pool = Math.max(0, params.defenceDiceCount - reduction);
   // Chapter Tactic SIEGE SPECIALIST（[AOD] p.5）：远程武器视为带 Saturate。
-  const saturate = hasRule(weapon, "saturate") || (attacker !== undefined && tacticGrantsSaturate(attacker, weapon));
+  // CAMO CLOAK（[AOD] p.3，Stage 67）：射击带该能力的干员时忽略 Saturate。
+  const saturate =
+    (hasRule(weapon, "saturate") || (attacker !== undefined && tacticGrantsSaturate(attacker, weapon))) &&
+    !camoCloakIgnoresSaturate(target);
   const brutal = hasRule(weapon, "brutal");
   const hardy = tacticHardyCritOnFive(target);
   const stealthy = tacticStealthyCoverSave(target);
@@ -311,6 +318,11 @@ export function defenceExpectation(
       // STEALTHY（[AOD] p.5）：保留 1 枚 cover save 为 critical success（与 combat.ts 同口径）。
       coverCriticals = 1;
       toRoll = pool - 1;
+      // CAMO CLOAK + STEALTHY：同时可保留 1 枚 normal cover save（Brutal 下 normal 无用；池不足 2 枚不保留）。
+      if (camoCloakDoublesStealthyCoverSave(target) && !brutal && pool >= 2) {
+        coverNormals = 1;
+        toRoll = pool - 2;
+      }
     } else if (!brutal) {
       coverNormals = 1;
       toRoll = pool - 1;
@@ -1061,9 +1073,11 @@ const KIND_PRIORITY: Record<ActionKind, number> = {
   spend_cp: 1,
   command_re_roll: 1,
   strategic_gambit: 1,
+  heroic_leader_combat_doctrine: 1,
   firefight_ploy: 1,
   infernal_pact: 1,
   unique: 1,
+  optics: 6,
 };
 
 export interface RankedAction {

@@ -94,6 +94,9 @@ export function GameShell() {
   const alphaEquipment = useGameStore((s) => s.alphaEquipment);
   const betaEquipment = useGameStore((s) => s.betaEquipment);
   const toggleEquipment = useGameStore((s) => s.toggleEquipment);
+  const alphaVeteranTactic = useGameStore((s) => s.alphaVeteranTactic);
+  const betaVeteranTactic = useGameStore((s) => s.betaVeteranTactic);
+  const setVeteranTactic = useGameStore((s) => s.setVeteranTactic);
   const alphaCustomRoster = useGameStore((s) => s.alphaCustomRoster);
   const betaCustomRoster = useGameStore((s) => s.betaCustomRoster);
   const importRosterFile = useGameStore((s) => s.importRosterFile);
@@ -109,6 +112,8 @@ export function GameShell() {
         betaChapterTactics,
         alphaEquipment,
         betaEquipment,
+        alphaVeteranTactic,
+        betaVeteranTactic,
       ),
     [
       session.state,
@@ -118,6 +123,8 @@ export function GameShell() {
       betaChapterTactics,
       alphaEquipment,
       betaEquipment,
+      alphaVeteranTactic,
+      betaVeteranTactic,
     ],
   );
   const rosterPicker = useMemo(
@@ -315,6 +322,36 @@ export function GameShell() {
                 ) : null}
               </div>
             )}
+            {teamPicker.chapterTactics.alpha.veteranEnabled ||
+            teamPicker.chapterTactics.beta.veteranEnabled ? (
+              <div className="new-game-row team-picker-row" data-testid="veteran-tactic-picker">
+                {(["alpha", "beta"] as const).map((side) => {
+                  const vm =
+                    side === "alpha"
+                      ? teamPicker.chapterTactics.alpha
+                      : teamPicker.chapterTactics.beta;
+                  if (!vm.veteranEnabled) return null;
+                  const label = side === "alpha" ? "Alpha" : "Beta";
+                  return (
+                    <label key={side}>
+                      {label} Chapter Veteran 额外战规
+                      <select
+                        data-testid={`${side}-veteran-tactic`}
+                        value={vm.veteran}
+                        onChange={(e) => setVeteranTactic(side, e.target.value)}
+                      >
+                        <option value="">（未选）</option>
+                        {teamPicker.chapterTactics.options.map((tactic) => (
+                          <option key={tactic.id} value={tactic.id}>
+                            {tactic.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : null}
             {teamPicker.chapterTactics.statusText !== null && (
               <p className="panel-hint" data-testid="chapter-tactics-status">
                 {teamPicker.chapterTactics.statusText}

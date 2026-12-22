@@ -18,6 +18,7 @@ import {
   initiateTransmission,
   onGuardInterrupt,
   operateHatch,
+  opticsAction,
   passCommandReroll,
   passGambit,
   reposition,
@@ -30,6 +31,7 @@ import {
   skipWrathOfVengeance,
   startDeployment,
 } from "../engine/actions";
+import { hasAodAbility, opticsActiveFor } from "../engine/abilities";
 import { findOperative, isCounteractWindow, otherTeam, overlapsAt } from "../engine/engine";
 import { BOARD_EDGES, type BoardEdge } from "../engine/dropZone";
 import type { RuleParams } from "../engine/params";
@@ -276,6 +278,11 @@ function addOperativeActions(
   }
 
   out.push(guard(op.id, params, id(`guard:${op.id}`)));
+  // OPTICS（[AOD] p.3，Stage 67）：ELIMINATOR SNIPER 的 1AP 专属动作；合法性（不在敌方 control range、
+  // 尚未生效等）交给引擎闸门过滤。AI 候选与界面共用本枚举器。
+  if (hasAodAbility(op, "optics") && !opticsActiveFor(state, op.id)) {
+    out.push(opticsAction(op.id, id(`optics:${op.id}`)));
+  }
 
   for (const ap of state.accessPoints) {
     if (ap.kind === "hatchway") {

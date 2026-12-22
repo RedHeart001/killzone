@@ -31,6 +31,8 @@ import {
   skipWrathOfVengeance,
   spendCp,
   startDeployment,
+  heroicLeaderCombatDoctrine,
+  opticsAction,
   strategicGambit,
   useTiltingShields,
 } from "./actions";
@@ -94,6 +96,8 @@ const SPEC_KINDS = [
   "skip_wrath_of_vengeance",
   "use_tilting_shields",
   "decline_tilting_shields",
+  "optics",
+  "heroic_leader_combat_doctrine",
   "skip_counteract",
   "pass_gambit",
   "start_deployment",
@@ -471,6 +475,12 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       spec = { ...spec, pool: pool ?? "attack", dieIndex };
       break;
     }
+    case "heroic_leader_combat_doctrine": {
+      const doctrine = c.oneOf(raw.doctrine, COMBAT_DOCTRINE_IDS, "action.doctrine");
+      spec = { ...spec, doctrine: doctrine ?? "devastator" };
+      break;
+    }
+    case "optics":
     case "guard":
     case "end_activation":
     case "counteract":
@@ -624,6 +634,10 @@ export function actionFromSpec(
       return passCommandReroll(spec.actorId, spec.id);
     case "skip_wrath_of_vengeance":
       return skipWrathOfVengeance(spec.actorId, spec.id);
+    case "optics":
+      return opticsAction(spec.actorId, spec.id);
+    case "heroic_leader_combat_doctrine":
+      return heroicLeaderCombatDoctrine(spec.actorId, spec.doctrine, params, spec.id);
     case "use_tilting_shields":
       return useTiltingShields(spec.actorId, spec.id);
     case "decline_tilting_shields":

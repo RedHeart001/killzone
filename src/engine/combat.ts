@@ -1,5 +1,12 @@
 import { baseGap } from "../geometry";
 import { countAssistingOperatives } from "./assist";
+import {
+  camoCloakDoublesStealthyCoverSave,
+  camoCloakIgnoresSaturate,
+  ironHaloAvailable,
+  markIronHaloUsed,
+  pruneOpticsEffects,
+} from "./abilities";
 import { applyPuritySealsToAttackPool, equipmentUsedThisTp, teamHasEquipment } from "./equipment";
 import {
   applyStun,
@@ -566,6 +573,12 @@ export function rollDefenceDiceWithPool(
     if (tacticStealthyCoverSave(target)) {
       coverCriticals = 1;
       toRoll = poolCount - 1;
+      // CAMO CLOAK（[AOD] p.3，Stage 67）：同时选了 STEALTHY 时可两项都用——额外保留 1 枚 normal cover save。
+      // 固定策略：Brutal 下 normal 不能格挡，不保留；骰池不足 2 枚时只保留 critical。
+      if (camoCloakDoublesStealthyCoverSave(target) && !mods.brutal && poolCount >= 2) {
+        coverNormals = 1;
+        toRoll = poolCount - 2;
+      }
     } else if (!mods.brutal) {
       coverNormals = 1;
       toRoll = poolCount - 1;
@@ -715,11 +728,32 @@ function recordDamage(
   return actual;
 }
 
+/**
+ * IRON HALO（[AOD] p.1，Stage 67 §73）：若目标本场尚未用过 Iron Halo 且有至少 1 枚未挡住的
+ * normal 攻击骰，则无视其中一枚的 Normal Dmg（伤害减去该武器 dmgNormal），并记录已用。
+ * 返回新伤害与是否触发。
+ */
+function applyIronHaloToShootDamage(
+  state: GameState,
+  target: Operative,
+  damage: number,
+  unblockedNormals: number,
+  dmgNormal: number,
+): { damage: number; ignored: boolean } {
+  if (unblockedNormals <= 0 || !ironHaloAvailable(state, target)) {
+    return { damage, ignored: false };
+  }
+  markIronHaloUsed(state, target.team);
+  return { damage: Math.max(0, damage - dmgNormal), ignored: true };
+}
+
 /** 扣除伤口并把失能者移出 operatives、记入 casualties。返回本次新失能名单。 */
 export function removeIncapacitated(state: GameState): Incapacitated[] {
   const dead = state.operatives.filter((o) => o.woundsCurrent <= 0);
   if (dead.length === 0) return [];
   state.operatives = state.operatives.filter((o) => o.woundsCurrent > 0);
+  // 失能者的 OPTICS 持续效果一并清除（避免残留到快照/后续激活）。
+  pruneOpticsEffects(state, new Set(state.operatives.map((o) => o.id)));
   state.casualties = [...state.casualties, ...dead.map((o) => o.id)];
   return dead.map((o) => ({ id: o.id, team: o.team }));
 }
@@ -901,6 +935,8 @@ export interface ShootSequenceResult {
   malignantAura?: true;
   /** 目标被遮蔽（Obscured）时写 true；否则不写键。 */
   obscured?: true;
+  /** IRON HALO（[AOD] p.1）无视了一枚 normal 攻击骰伤害时写 true；否则不写键。 */
+  ironHalo?: true;
   incapacitated: Incapacitated[];
 }
 
@@ -995,6 +1031,7 @@ export function resolveShootSequence(
   let unblocked = { normals: 0, criticals: 0 };
   let damageFromAttackDice = 0;
   let vigour: DisgustingVigourRecord | undefined;
+  let ironHaloIgnored = false;
 
   const stillAlive = findOperative(state, targetId);
   if (stillAlive && stillAlive.woundsCurrent > 0) {
@@ -1005,7 +1042,10 @@ export function resolveShootSequence(
       {
         inCover: cover,
         // Chapter Tactic SIEGE SPECIALIST：远程武器视为带 Saturate（[AOD] p.5）。
-        saturate: hasRule(auraWeapon, "saturate") || tacticGrantsSaturate(attacker, auraWeapon),
+        // CAMO CLOAK（[AOD] p.3，Stage 67）：射击带该能力的干员时忽略 Saturate。
+        saturate:
+          (hasRule(auraWeapon, "saturate") || tacticGrantsSaturate(attacker, auraWeapon)) &&
+          !camoCloakIgnoresSaturate(stillAlive),
         brutal: hasRule(auraWeapon, "brutal"),
         piercing: defenceMods.piercing,
         piercingCrits: defenceMods.piercingCrits,
@@ -1022,6 +1062,18 @@ export function resolveShootSequence(
     blocked = { normals: alloc.blockedNormals, criticals: alloc.blockedCriticals };
     unblocked = { normals: alloc.unblockedNormals, criticals: alloc.unblockedCriticals };
     damageFromAttackDice = alloc.damage;
+    // IRON HALO（[AOD] p.1，Stage 67）：第一枚造成 Normal Dmg 的攻击骰伤害被无视（每场一次，自动口径）。
+    const halo = applyIronHaloToShootDamage(
+      state,
+      stillAlive,
+      damageFromAttackDice,
+      alloc.unblockedNormals,
+      auraWeapon.dmgNormal,
+    );
+    if (halo.ignored) {
+      damageFromAttackDice = halo.damage;
+      ironHaloIgnored = true;
+    }
     // NURGLE Disgusting Vigour（[LG] p.5）：每枚未挡住的 Normal Dmg ≥3 的命中各掷 1D6，5+ 该枚伤害 −1。
     // 一次射击序列内的全部未挡住 normal 命中同时结算，因此即使目标会因此失能，也为每枚 normal 命中掷骰；
     // critical 伤害不受影响（Devastating / Hot / Breach 也不是 Normal Dmg，不触发）。
@@ -1030,7 +1082,7 @@ export function resolveShootSequence(
       alloc.unblockedNormals > 0
     ) {
       const rolls: DisgustingVigourRoll[] = [];
-      let damage = alloc.damage;
+      let damage = damageFromAttackDice;
       for (let i = 0; i < alloc.unblockedNormals; i++) {
         const [roll] = ensureRoll(roller(1), 1);
         const reduced = roll! >= 5;
@@ -1069,6 +1121,7 @@ export function resolveShootSequence(
     ...(vigour ? { disgustingVigour: vigour } : {}),
     ...(auraApplied ? { malignantAura: true as const } : {}),
     ...(obscured ? { obscured: true as const } : {}),
+    ...(ironHaloIgnored ? { ironHalo: true as const } : {}),
     incapacitated,
   };
 }
@@ -1540,8 +1593,17 @@ function finishShootDefenceStage(
     brutal: hasRule(auraWeapon, "brutal"),
   });
   let damageFromAttackDice = alloc.damage;
+  // IRON HALO（[AOD] p.1，Stage 67）：第一枚造成 Normal Dmg 的攻击骰伤害被无视（每场一次，自动口径）。
+  const halo = applyIronHaloToShootDamage(
+    state,
+    target,
+    damageFromAttackDice,
+    alloc.unblockedNormals,
+    auraWeapon.dmgNormal,
+  );
+  if (halo.ignored) damageFromAttackDice = halo.damage;
   if (disgustingVigourApplies(target, baseWeapon.dmgNormal) && alloc.unblockedNormals > 0) {
-    let damage = alloc.damage;
+    let damage = damageFromAttackDice;
     for (let i = 0; i < alloc.unblockedNormals; i++) {
       const [roll] = ensureRoll(roller(1), 1);
       if (roll! >= 5) damage -= 1;
@@ -1593,7 +1655,10 @@ function finishShootAttackStage(
     params,
     {
       inCover,
-      saturate: hasRule(auraWeapon, "saturate") || tacticGrantsSaturate(attacker, auraWeapon),
+      // CAMO CLOAK（[AOD] p.3，Stage 67）：射击带该能力的干员时忽略 Saturate。
+      saturate:
+        (hasRule(auraWeapon, "saturate") || tacticGrantsSaturate(attacker, auraWeapon)) &&
+        !camoCloakIgnoresSaturate(stillAlive),
       brutal: hasRule(auraWeapon, "brutal"),
       piercing: defenceMods.piercing,
       piercingCrits: defenceMods.piercingCrits,
@@ -1894,6 +1959,8 @@ export type FightStepLog =
       shockDiscard?: "normal" | "critical";
       /** NURGLE Disgusting Vigour：仅 normal 命中触发时存在。 */
       disgustingVigour?: DisgustingVigourRoll;
+      /** IRON HALO（[AOD] p.1）：本次 normal strike 的伤害被无视时写 true。 */
+      ironHaloIgnored?: true;
     }
   | {
       actor: FightActor;
@@ -2054,7 +2121,13 @@ export function settleUnendingBloodshed(
     const baseDamage = fightWeaponDamage(state, self, weapon);
     let damage = success === "critical" ? baseDamage.dmgCrit : baseDamage.dmgNormal;
     let vigourRoll: DisgustingVigourRoll | undefined;
-    if (success === "normal" && disgustingVigourApplies(enemy, damage)) {
+    let ironHaloIgnored = false;
+    // IRON HALO（[AOD] p.1，Stage 67）：normal strike 的 Normal Dmg 被无视（每场一次，自动口径）。
+    if (success === "normal" && ironHaloAvailable(state, enemy)) {
+      markIronHaloUsed(state, enemy.team);
+      damage = 0;
+      ironHaloIgnored = true;
+    } else if (success === "normal" && disgustingVigourApplies(enemy, damage)) {
       const [roll] = ensureRoll(stateDiceRoller(state)(1), 1);
       const reduced = roll! >= 5;
       if (reduced) damage -= 1;
@@ -2080,6 +2153,7 @@ export function settleUnendingBloodshed(
         damage,
         ...(shockDiscard ? { shockDiscard } : {}),
         ...(vigourRoll ? { disgustingVigour: vigourRoll } : {}),
+        ...(ironHaloIgnored ? { ironHaloIgnored: true as const } : {}),
       },
     ];
   }
@@ -2282,8 +2356,14 @@ function resolveFightFromAttackDice(
 
       let dmg = choice.die === "critical" ? selfDamage.dmgCrit : selfDamage.dmgNormal;
       let vigourRoll: DisgustingVigourRoll | undefined;
-      // NURGLE Disgusting Vigour（[LG] p.5）：仅对 normal strike 且 Normal Dmg ≥3 逐次掷 1D6，5+ 该次伤害 −1。
-      if (choice.die === "normal" && disgustingVigourApplies(oppOp, dmg)) {
+      let ironHaloIgnored = false;
+      // IRON HALO（[AOD] p.1，Stage 67）：normal strike 的 Normal Dmg 被无视（每场一次，自动口径）。
+      if (choice.die === "normal" && ironHaloAvailable(state, oppOp)) {
+        markIronHaloUsed(state, oppOp.team);
+        dmg = 0;
+        ironHaloIgnored = true;
+      } else if (choice.die === "normal" && disgustingVigourApplies(oppOp, dmg)) {
+        // NURGLE Disgusting Vigour（[LG] p.5）：仅对 normal strike 且 Normal Dmg ≥3 逐次掷 1D6，5+ 该次伤害 −1。
         const [roll] = ensureRoll(roller(1), 1);
         const reduced = roll! >= 5;
         if (reduced) dmg -= 1;
@@ -2311,6 +2391,7 @@ function resolveFightFromAttackDice(
         damage: dmg,
         ...(shockDiscard ? { shockDiscard } : {}),
         ...(vigourRoll ? { disgustingVigour: vigourRoll } : {}),
+        ...(ironHaloIgnored ? { ironHaloIgnored: true as const } : {}),
       });
     } else {
       if (choice.die === "critical") {

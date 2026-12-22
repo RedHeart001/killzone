@@ -1,3 +1,4 @@
+import { camoCloakGrantsStealthy } from "./abilities";
 import type { ActionKind, Weapon } from "./types";
 
 /**
@@ -36,6 +37,8 @@ export function isChapterTacticId(value: unknown): value is ChapterTacticId {
 export interface ChapterTacticSubject {
   chapterTactics?: readonly string[];
   actionsUsed?: ReadonlySet<ActionKind> | readonly ActionKind[];
+  /** 数据卡关键词（Stage 67 §73：CAMO CLOAK 视为拥有 STEALTHY Chapter Tactic）。 */
+  keywords?: readonly string[];
 }
 
 function hasUsedAction(actionsUsed: ChapterTacticSubject["actionsUsed"], kind: ActionKind): boolean {
@@ -101,9 +104,12 @@ export function tacticIgnoresAplChanges(op: ChapterTacticSubject): boolean {
  * saves, you can retain one additional cover save, or you can retain one cover save as a critical
  * success instead. This isn't cumulative with improved cover saves from Vantage terrain.」
  * 引擎固定策略：保留 1 枚 cover save 作为 critical success（见 combat.ts rollDefenceDice）。
+ *
+ * Stage 67 §73：CAMO CLOAK（[AOD] p.3）视为「This operative has the Stealthy CHAPTER TACTIC」，
+ * 因此即使未手动选择 STEALTHY 也按本判定生效（是否两项同时用见 camoCloakDoublesStealthyCoverSave）。
  */
 export function tacticStealthyCoverSave(op: ChapterTacticSubject): boolean {
-  return hasChapterTactic(op, "stealthy");
+  return hasChapterTactic(op, "stealthy") || camoCloakGrantsStealthy(op);
 }
 
 /** [AOD] p.5 MOBILE 前半：Fall Back 少花 1AP。 */

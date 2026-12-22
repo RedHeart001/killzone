@@ -1,9 +1,16 @@
 import { baseGap, distancePointToSegment, pointInPolygon, visibilityRatio } from "../geometry";
 import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
+import {
+  doctrineWarfareDoctrines,
+  doctrineWarfareUsed,
+  hasAodAbility,
+  heroicLeaderUsedThisTp,
+  opticsActiveFor,
+} from "./abilities";
 import { stateHash } from "./canonical";
 import { tacticIgnoresAplChanges } from "./chapterTactics";
-import { AUSPEX_RANGE_IN, equipmentUsedThisTp, teamHasEquipment } from "./equipment";
+import { AUSPEX_RANGE_IN, equipmentUsedThisTp, teamHasEquipment, wrathOfVengeanceCpCost } from "./equipment";
 import { MARK_OF_CHAOS_KEYWORDS, markOfChaos } from "./marks";
 import type { RuleParams } from "./params";
 import { adaptiveTacticsError, markMovedThisTp, revertAdaptiveTactics } from "./ploys";
@@ -13,9 +20,11 @@ import type {
   ActionCost,
   ActionKind,
   BattleResult,
+  CombatDoctrineId,
   Context,
   CpReason,
   GameState,
+  HeroicLeaderOption,
   ObjectiveState,
   Operative,
   Point,
@@ -372,6 +381,7 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   // QUICKSILVER SPEED 的「本 TP 移动过」记录随新 TP 重置（仅键存在时删除）。
   if (state.movedThisTp !== undefined) delete state.movedThisTp;
   if (state.equipmentUsedThisTp !== undefined) delete state.equipmentUsedThisTp;
+  if (state.heroicLeaderUsedThisTp !== undefined) delete state.heroicLeaderUsedThisTp;
   // ADAPTIVE TACTICS 的临时副战规在 TP 结束还原；COMBAT DOCTRINE 随本 TP 结束失效（Stage 64 §70）。
   revertAdaptiveTactics(state);
   if (state.combatDoctrine !== undefined) delete state.combatDoctrine;
@@ -493,6 +503,8 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
     if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
     if (state.pendingTiltingShields !== undefined) delete state.pendingTiltingShields;
     if (state.auspexEffect !== undefined) delete state.auspexEffect;
+    if (state.opticsEffects !== undefined) delete state.opticsEffects;
+    if (state.heroicLeaderUsedThisTp !== undefined) delete state.heroicLeaderUsedThisTp;
     for (const op of state.operatives) {
       op.onGuard = false;
       op.cannotCounteractThisTp = false;
@@ -727,6 +739,8 @@ export function isObscured(
   target: Operative,
   params: RuleParams,
 ): boolean {
+  // OPTICS（[AOD] p.3，Stage 67）：该干员使用 OPTICS 后至其下次激活开始前，射击时敌方不能被遮蔽。
+  if (opticsActiveFor(state, attacker.id)) return false;
   const effect = state.auspexEffect;
   if (effect) {
     const user = findOperative(state, effect.operativeId);
@@ -791,6 +805,7 @@ const OPERATIVE_ACTIONS: readonly ActionKind[] = [
   "breach",
   "initiate_transmission",
   "unique",
+  "optics",
 ];
 
 export function isOperativeAction(kind: ActionKind): boolean {
@@ -1074,6 +1089,95 @@ export function auspexTriggerError(state: GameState, attackerId: string): string
   return null;
 }
 
+/**
+ * Heroic Leader（[AOD] p.1, p.10，Stage 67）：某阵营在战场上（已部署且未失能）的
+ * SPACE MARINE CAPTAIN。其能力由关键词推导（`abilities.ts`）。
+ */
+export function aodCaptainInKillzone(state: GameState, team: TeamId): Operative | undefined {
+  return state.operatives.find(
+    (o) => o.team === team && o.deployed && o.woundsCurrent > 0 && hasAodAbility(o, "heroic_leader"),
+  );
+}
+
+/**
+ * Combat Doctrine strategy ploy 的 CP 成本（[AOD] p.1–2, p.6, p.10，Stage 67）：
+ * - Doctrine Warfare：该阵营在场军士可用某 Doctrine 时该 Doctrine 首次 0CP（每项每场一次）；
+ * - 否则正常 `params.ployCostCp`。
+ * `doctrineWarfare: true` 表示本次 0CP 来自 Doctrine Warfare，apply 时须登记已用。
+ */
+export function combatDoctrineCpCost(
+  state: GameState,
+  team: TeamId,
+  doctrine: CombatDoctrineId,
+  params: RuleParams,
+): { cp: number; doctrineWarfare: boolean } {
+  const soldier = state.operatives.find(
+    (o) =>
+      o.team === team &&
+      o.deployed &&
+      o.woundsCurrent > 0 &&
+      hasAodAbility(o, "doctrine_warfare") &&
+      doctrineWarfareDoctrines(o).includes(doctrine) &&
+      !doctrineWarfareUsed(state, team, doctrine),
+  );
+  if (soldier) return { cp: 0, doctrineWarfare: true };
+  return { cp: params.ployCostCp, doctrineWarfare: false };
+}
+
+/**
+ * Heroic Leader（[AOD] p.1, p.10）选项 1 / 3：某 firefight ploy 能否由 Captain 免费使用。
+ * 返回需登记的选项名；不适用返回 null（不消耗 Heroic Leader）。
+ * - 选项 1「specified ANGEL OF DEATH operative 即 Captain」：Wrath of Vengeance 的反制者 /
+ *   Transhuman Physiology 的被射击者 / Adjust Doctrine 或 Shock Assault 的当前激活者；
+ * - 选项 3「Adjust Doctrine」：Captain 在战场且不在敌方 control range 内（由任意友方 AOD 激活中使用）。
+ */
+export function heroicLeaderFirefightDiscount(
+  state: GameState,
+  team: TeamId,
+  ployId: string,
+  params: RuleParams,
+): HeroicLeaderOption | null {
+  if (heroicLeaderUsedThisTp(state, team) !== undefined) return null;
+  const captain = aodCaptainInKillzone(state, team);
+  if (!captain) return null;
+  if (ployId === "adjust_doctrine") {
+    if (state.activeOperativeId === captain.id) return "firefight_ploy";
+    const active = state.activeOperativeId ? findOperative(state, state.activeOperativeId) : undefined;
+    if (!active || active.team !== team || !active.keywords.includes("ANGEL OF DEATH")) return null;
+    return enemiesInControlRange(state, captain, params.controlRangeIn).length === 0
+      ? "adjust_doctrine"
+      : null;
+  }
+  if (ployId === "wrath_of_vengeance") {
+    return state.pendingWrathOfVengeance?.operativeId === captain.id ? "firefight_ploy" : null;
+  }
+  if (ployId === "transhuman_physiology") {
+    const window = state.pendingRollWindow;
+    return window && window.kind === "shoot_defence" && window.targetId === captain.id
+      ? "firefight_ploy"
+      : null;
+  }
+  return null;
+}
+
+/**
+ * firefight ploy 的 CP 成本（Stage 67）：先看既有装备折扣（CHAPTER RELIQUARIES 使 Wrath 0CP，
+ * 不消耗 Heroic Leader），再看 HEROIC LEADER 选项 1 / 3。
+ */
+export function firefightPloyCpCost(
+  state: GameState,
+  team: TeamId,
+  ployId: string,
+  params: RuleParams,
+): { cp: number; heroicLeaderOption?: HeroicLeaderOption } {
+  if (ployId === "wrath_of_vengeance" && wrathOfVengeanceCpCost(state, params) === 0) {
+    return { cp: 0 };
+  }
+  const option = heroicLeaderFirefightDiscount(state, team, ployId, params);
+  if (option !== null) return { cp: 0, heroicLeaderOption: option };
+  return { cp: params.ployCostCp };
+}
+
 export function shockAssaultTriggerError(state: GameState, attackerId: string): string | null {
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
     return "Shock Assault 只在 Firefight 子阶段合法";
@@ -1286,6 +1390,13 @@ export function activationGate(state: GameState, action: Action, params: RulePar
       spec?.success,
       spec?.doctrine,
     );
+  }
+  if (action.kind === "heroic_leader_combat_doctrine") {
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "Heroic Leader 使用 Combat Doctrine 只在 Firefight 子阶段合法";
+    }
+    if (!state.teams.includes(action.actorId)) return `未知阵营 ${action.actorId}`;
+    return null;
   }
   if (action.kind === "counteract") {
     if (state.phase !== "turning_point" || state.subPhase !== "firefight") {

@@ -1065,6 +1065,69 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     }
   }
 
+  // OPTICS 持续效果（[AOD] p.3，Stage 67，可选键）
+  if (state.opticsEffects !== undefined) {
+    const path = "state.opticsEffects";
+    const list = arrayAt(state.opticsEffects, path);
+    if (list.length === 0) throw new SnapshotError(`快照字段 ${path} 不能为空数组`);
+    const seenOps = new Set<string>();
+    list.forEach((rawEffect, index) => {
+      const itemPath = `${path}[${index}]`;
+      const effect = recordAt(rawEffect, itemPath);
+      const team = oneOfAt(effect.team, teams, `${itemPath}.team`);
+      const operativeId = nonEmptyStringAt(effect.operativeId, `${itemPath}.operativeId`);
+      if (!operativeIds.has(operativeId)) {
+        throw new SnapshotError(`快照字段 ${itemPath}.operativeId 引用了不存在的干员 ${operativeId}`);
+      }
+      if (teamOfRaw(operativesRaw, operativeId) !== team) {
+        throw new SnapshotError(`快照字段 ${itemPath}.team 与干员 ${operativeId} 的阵营不一致`);
+      }
+      if (seenOps.has(operativeId)) {
+        throw new SnapshotError(`快照字段 ${path} 含重复干员 ${operativeId}`);
+      }
+      seenOps.add(operativeId);
+    });
+  }
+  // HEROIC LEADER 本 TP 使用记录（Stage 67，可选键）
+  if (state.heroicLeaderUsedThisTp !== undefined) {
+    const path = "state.heroicLeaderUsedThisTp";
+    const record = recordAt(state.heroicLeaderUsedThisTp, path);
+    for (const [team, value] of Object.entries(record)) {
+      if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${team}`);
+      oneOfAt(
+        value,
+        ["firefight_ploy", "combat_doctrine", "adjust_doctrine"] as const,
+        `${path}.${team}`,
+      );
+    }
+  }
+  // DOCTRINE WARFARE 每场战斗使用记录（Stage 67，可选键）
+  if (state.doctrineWarfareUsed !== undefined) {
+    const path = "state.doctrineWarfareUsed";
+    const record = recordAt(state.doctrineWarfareUsed, path);
+    for (const [team, value] of Object.entries(record)) {
+      if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${team}`);
+      const list = stringArrayAt(value, `${path}.${team}`);
+      const seen = new Set<string>();
+      for (const doctrine of list) {
+        oneOfAt(doctrine, ["devastator", "tactical", "assault"] as const, `${path}.${team}`);
+        if (seen.has(doctrine)) {
+          throw new SnapshotError(`快照字段 ${path}.${team} 含重复 Doctrine：${doctrine}`);
+        }
+        seen.add(doctrine);
+      }
+    }
+  }
+  // IRON HALO 每场战斗使用记录（Stage 67，可选键）
+  if (state.ironHaloUsed !== undefined) {
+    const path = "state.ironHaloUsed";
+    const record = recordAt(state.ironHaloUsed, path);
+    for (const [team, value] of Object.entries(record)) {
+      if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${team}`);
+      booleanAt(value, `${path}.${team}`);
+    }
+  }
+
   // TILTING SHIELDS 响应窗口（Stage 66 补齐，可选键）
   if (state.pendingTiltingShields !== undefined) {
     const path = "state.pendingTiltingShields";

@@ -41,6 +41,7 @@ import {
   restoreSessionSnapshot,
   rosterSummaryText,
   summarizeRoster,
+  teamDefaultHasChapterVeteran,
   teamDisplayName,
   type Action,
   type ActionSpec,
@@ -136,6 +137,12 @@ export interface UiState {
   alphaEquipment: string[];
   betaEquipment: string[];
   /**
+   * 选定给下一局使用的 Chapter Veteran 额外战规（[AOD] p.1–2，Stage 67 §73）："" = 未选；
+   * 只存界面状态，点「新开一局」时写入默认 AOD 军表的 `veteranChapterTactic`（仅对该干员生效）。
+   */
+  alphaVeteranTactic: string;
+  betaVeteranTactic: string;
+  /**
    * 选定给下一局使用的自定义军表（Stage 50，§55）：`.ros/.rosz` 导入成功后保存，只存界面状态，
    * 不写入 GameState/快照/回放；点「新开一局」时由 `resetGame` 传入 `createUiGame` 生效。
    * null = 使用对应队伍默认军表。
@@ -225,10 +232,29 @@ export interface InitialUiOptions {
   alphaEquipment?: readonly string[];
   /** Beta 侧 Faction Equipment（Stage 66 补齐；缺省 = 未选）。 */
   betaEquipment?: readonly string[];
+  /** Alpha 侧 Chapter Veteran 额外战规（Stage 67 §73；缺省 = 未选）。 */
+  alphaVeteranTactic?: string;
+  /** Beta 侧 Chapter Veteran 额外战规（Stage 67 §73；缺省 = 未选）。 */
+  betaVeteranTactic?: string;
   /** Alpha 侧自定义军表（Stage 50；缺省 = 默认军表）。 */
   alphaRoster?: Roster<string>;
   /** Beta 侧自定义军表（Stage 50；缺省 = 默认军表）。 */
   betaRoster?: Roster<string>;
+}
+
+/** 校验并规范化 Chapter Veteran 额外战规（无效 / 队伍不支持 / 与主副重复 ⇒ ""）。 */
+function sanitizeVeteranTactic(
+  raw: string | undefined,
+  teamId: string,
+  side: "alpha" | "beta",
+  tactics: ChapterTacticSelection,
+): string {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (value === "") return "";
+  if (!teamDefaultHasChapterVeteran(teamId, side)) return "";
+  if (!implementedChapterTacticIds().includes(value)) return "";
+  if (value === tactics.primary || value === tactics.secondary) return "";
+  return value;
 }
 
 export function createInitialUiState(
@@ -249,6 +275,18 @@ export function createInitialUiState(
   const betaEquipmentIds = new Set(equipmentForTeamUI(betaTeam).filter((e) => e.implemented).map((e) => e.id));
   const alphaEquipment = alphaEquipmentDraft.filter((id) => alphaEquipmentIds.has(id));
   const betaEquipment = betaEquipmentDraft.filter((id) => betaEquipmentIds.has(id));
+  const alphaVeteranTactic = sanitizeVeteranTactic(
+    teams?.alphaVeteranTactic,
+    alphaTeam,
+    "alpha",
+    alphaChapterTactics,
+  );
+  const betaVeteranTactic = sanitizeVeteranTactic(
+    teams?.betaVeteranTactic,
+    betaTeam,
+    "beta",
+    betaChapterTactics,
+  );
   const session = createUiGame({
     seed: trimmed,
     alphaTeam,
@@ -257,6 +295,8 @@ export function createInitialUiState(
     betaChapterTactics: tacticListFromSelection(betaChapterTactics),
     ...(alphaEquipment.length > 0 ? { alphaEquipment } : {}),
     ...(betaEquipment.length > 0 ? { betaEquipment } : {}),
+    ...(alphaVeteranTactic !== "" ? { alphaVeteranTactic } : {}),
+    ...(betaVeteranTactic !== "" ? { betaVeteranTactic } : {}),
     ...(alphaCustomRoster ? { alphaRoster: alphaCustomRoster } : {}),
     ...(betaCustomRoster ? { betaRoster: betaCustomRoster } : {}),
   });
@@ -270,6 +310,8 @@ export function createInitialUiState(
     betaCustomRoster,
     alphaEquipmentDraft,
     betaEquipmentDraft,
+    alphaVeteranTactic,
+    betaVeteranTactic,
   );
 }
 
@@ -283,6 +325,8 @@ function uiStateForSession(
   betaCustomRoster: Roster<string> | null = null,
   alphaEquipment: readonly string[] = [],
   betaEquipment: readonly string[] = [],
+  alphaVeteranTactic = "",
+  betaVeteranTactic = "",
 ): UiState {
   const matchText = matchTeamsLabel(teams.alphaTeam, teams.betaTeam);
   return {
@@ -317,6 +361,8 @@ function uiStateForSession(
     betaChapterTactics: { ...betaChapterTactics },
     alphaEquipment: [...alphaEquipment],
     betaEquipment: [...betaEquipment],
+    alphaVeteranTactic,
+    betaVeteranTactic,
     alphaCustomRoster,
     betaCustomRoster,
   };
@@ -1332,6 +1378,7 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
     const { alphaChapterTactics, betaChapterTactics } = inferChapterTacticsFromState(session.state);
     const alphaEquipment = [...(session.state.equipment?.alpha ?? [])];
     const betaEquipment = [...(session.state.equipment?.beta ?? [])];
+    const veteranTactics = inferVeteranTacticsFromState(session.state);
     return {
       ...state,
       ...patch,
@@ -1343,6 +1390,8 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       betaChapterTactics: tacticSelectionFromList(betaChapterTactics),
       alphaEquipment,
       betaEquipment,
+      alphaVeteranTactic: veteranTactics.alpha,
+      betaVeteranTactic: veteranTactics.beta,
       alphaCustomRoster:
         state.alphaCustomRoster && state.alphaCustomRoster.team === alphaTeam
           ? state.alphaCustomRoster
@@ -1378,6 +1427,30 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
   }
 }
 
+/**
+ * 从快照状态推断 Chapter Veteran 额外战规（Stage 67 §73）：队伍主/副战规写在全队 AOD 干员上，
+ * 军士的 `chapterTactics` 多出的那一项即额外战规。
+ */
+function inferVeteranTacticsFromState(state: GameState): { alpha: string; beta: string } {
+  const out = { alpha: "", beta: "" };
+  for (const team of state.teams) {
+    const aod = state.operatives.filter(
+      (o) => o.team === team && o.keywords.includes("ANGEL OF DEATH"),
+    );
+    if (aod.length === 0) continue;
+    const veteran = aod.find((o) => (o.chapterTactics?.length ?? 0) >= 3);
+    if (!veteran?.chapterTactics) continue;
+    const shared = (aod[0]!.chapterTactics ?? []).filter((t) =>
+      aod.every((o) => (o.chapterTactics ?? []).includes(t)),
+    );
+    const extra = veteran.chapterTactics.find((t) => !shared.includes(t));
+    if (!extra) continue;
+    if (team === "alpha") out.alpha = extra;
+    else if (team === "beta") out.beta = extra;
+  }
+  return out;
+}
+
 export function resetGame(state: UiState, seed?: string): UiState {
   const raw = seed === undefined ? state.seedDraft : seed;
   const trimmed = raw.trim();
@@ -1398,6 +1471,8 @@ export function resetGame(state: UiState, seed?: string): UiState {
       betaChapterTactics: tacticListFromSelection(state.betaChapterTactics),
       ...(state.alphaEquipment.length > 0 ? { alphaEquipment: state.alphaEquipment } : {}),
       ...(state.betaEquipment.length > 0 ? { betaEquipment: state.betaEquipment } : {}),
+      ...(state.alphaVeteranTactic !== "" ? { alphaVeteranTactic: state.alphaVeteranTactic } : {}),
+      ...(state.betaVeteranTactic !== "" ? { betaVeteranTactic: state.betaVeteranTactic } : {}),
       ...(state.alphaCustomRoster ? { alphaRoster: state.alphaCustomRoster } : {}),
       ...(state.betaCustomRoster ? { betaRoster: state.betaCustomRoster } : {}),
     });
@@ -1486,11 +1561,69 @@ export function setGameChapterTactics(
   const sideLabel = side === "alpha" ? "Alpha" : "Beta";
   const slotLabel = slot === "primary" ? "主" : "副";
   const label = tacticId === "" ? "（未选）" : chapterTacticName(tacticId);
-  const detail = `${sideLabel} ${slotLabel} CHAPTER TACTIC：${label}；点「新开一局」后生效（当前对局不受影响）`;
+  // 主/副与 Chapter Veteran 额外战规冲突时自动清除后者（保持三项互不重复）。
+  const veteranKey = side === "alpha" ? "alphaVeteranTactic" : "betaVeteranTactic";
+  const clearVeteran = tacticId !== "" && state[veteranKey] === tacticId;
+  const clearedText = clearVeteran
+    ? `；已清除与原 Chapter Veteran 额外战规重复的 ${chapterTacticName(tacticId)}`
+    : "";
+  const detail = `${sideLabel} ${slotLabel} CHAPTER TACTIC：${label}；点「新开一局」后生效（当前对局不受影响）${clearedText}`;
   const patch = appendLog(state, "info", "切换 CHAPTER TACTIC", detail);
+  const base = {
+    ...state,
+    ...patch,
+    error: null as string | null,
+    notice: detail,
+    ...(clearVeteran ? { [veteranKey]: "" } : {}),
+  };
   return side === "alpha"
-    ? { ...state, ...patch, alphaChapterTactics: next, error: null, notice: detail }
-    : { ...state, ...patch, betaChapterTactics: next, error: null, notice: detail };
+    ? { ...base, alphaChapterTactics: next }
+    : { ...base, betaChapterTactics: next };
+}
+
+/**
+ * 切换 Chapter Veteran 额外战规（[AOD] p.1–2，Stage 67 §73）：只改界面选择，点「新开一局」后
+ * 由默认 AOD 军表的 `veteranChapterTactic` 生效（仅追加给拥有该能力的军士）。
+ * 校验：该侧须为含 Chapter Veteran 干员的 Angels of Death 军表、白名单、不得与主/副重复；"" = 清空。
+ */
+export function setGameVeteranTactic(
+  state: UiState,
+  side: "alpha" | "beta",
+  tacticId: string,
+): UiState {
+  const teamId = side === "alpha" ? state.alphaTeam : state.betaTeam;
+  const slotKey = side === "alpha" ? "alphaVeteranTactic" : "betaVeteranTactic";
+  const tactics = side === "alpha" ? state.alphaChapterTactics : state.betaChapterTactics;
+  if (tacticId !== "") {
+    if (!teamDefaultHasChapterVeteran(teamId, side)) {
+      return rejectWithLog(
+        state,
+        "切换 CHAPTER VETERAN 被拒绝",
+        `${side === "alpha" ? "Alpha" : "Beta"} 军表没有 Chapter Veteran 干员（ASSAULT / INTERCESSOR SERGEANT）`,
+      );
+    }
+    const allowed = implementedChapterTacticIds();
+    if (!allowed.includes(tacticId)) {
+      return rejectWithLog(
+        state,
+        "切换 CHAPTER VETERAN 被拒绝",
+        `未知或未接入的 CHAPTER TACTIC：${tacticId}（可选：${allowed.join(", ")}）`,
+      );
+    }
+    if (tacticId === tactics.primary || tacticId === tactics.secondary) {
+      return rejectWithLog(
+        state,
+        "切换 CHAPTER VETERAN 被拒绝",
+        `Chapter Veteran 的额外战规不能与主/副 CHAPTER TACTIC 重复（${chapterTacticName(tacticId)}）`,
+      );
+    }
+  }
+  if (state[slotKey] === tacticId) return state;
+  const sideLabel = side === "alpha" ? "Alpha" : "Beta";
+  const label = tacticId === "" ? "（未选）" : chapterTacticName(tacticId);
+  const detail = `${sideLabel} Chapter Veteran 额外战规：${label}；点「新开一局」后生效（当前对局不受影响）`;
+  const patch = appendLog(state, "info", "切换 CHAPTER VETERAN", detail);
+  return { ...state, ...patch, [slotKey]: tacticId, error: null, notice: detail };
 }
 
 /**

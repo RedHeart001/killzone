@@ -15,10 +15,10 @@ import type { Weapon, WeaponRule } from "../engine/types";
  *   删除「ELIMINATOR SNIPER 与 HEAVY INTERCESSOR GUNNER 不能同时编入」的限制；
  * - 无阵营选项系统（operativeChoice = null）：本队无需每名干员选 Mark。
  *
- * 规则原文见 rules-notes §45/§48/§49/§50，不在代码中复述。数据卡专属能力只登记标识，未接入引擎；
- * Astartes（重复 Shoot/Fight，Stage 42）与 Chapter Tactics 8 项（Stage 43–45：AGGRESSIVE / SHARPSHOOTER /
- * SIEGE SPECIALIST 前半 / HARDY / DUELLER / RESOLUTE / MOBILE / STEALTHY）已接入引擎；
- * Stage 49（§54）接入 SIEGE SPECIALIST 后半「敌方不能 assist」；ploys、专属能力未接入。
+ * 规则原文见 rules-notes §45/§48/§49/§50/§73，不在代码中复述。
+ * Astartes（重复 Shoot/Fight，Stage 42）、Chapter Tactics 8 项（Stage 43–45）、
+ * SIEGE SPECIALIST 后半（Stage 49 §54）、8 条 ploy（Stage 60–65）与 Faction Equipment 4 项
+ * （Stage 66 + §72A）均已接入；数据卡专属能力 7 项（Stage 67 §73：`AOD_ABILITY_RULES`）亦已接入。
  */
 
 export type AngelOfDeathRole =
@@ -503,7 +503,7 @@ export const AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS: readonly ChapterTacticId[] = AO
   (t) => t.implemented,
 ).map((t) => t.id);
 
-/** 数据卡专属能力标识 → 原文名（[AOD] p.1–3；仅登记，未接入引擎）。 */
+/** 数据卡专属能力标识 → 原文名（[AOD] p.1–3）。 */
 export const AOD_ABILITY_NAMES: Record<string, string> = {
   heroic_leader: "Heroic Leader",
   iron_halo: "Iron Halo",
@@ -513,3 +513,94 @@ export const AOD_ABILITY_NAMES: Record<string, string> = {
   camo_cloak: "Camo Cloak",
   optics: "OPTICS",
 };
+
+export interface AodAbilityRule {
+  id: string;
+  name: string;
+  /** [AOD] p.1–3 印刷原文（p.10 勘误版已并入）。 */
+  text: string;
+  source: string;
+  implemented: boolean;
+  effects: string[];
+}
+
+/**
+ * Angels of Death 数据卡专属能力 7 项（[AOD] p.1–3；p.10 勘误更新 Heroic Leader / Doctrine Warfare）。
+ * 原文由 `data/parsed/aod-pdfjs.txt` 与 p.10 勘误人工核对转录（本地 PDF 不入库）。
+ * 引擎按数据卡关键词推导能力归属（`src/engine/abilities.ts`），不新增 `Operative.abilities` 状态键。
+ */
+export const AOD_ABILITY_RULES: readonly AodAbilityRule[] = [
+  {
+    id: "heroic_leader",
+    name: "Heroic Leader",
+    text: "Once per turning point, you can do one of the following: • Use a firefight ploy for 0CP if this is the specified ANGEL OF DEATH operative (excluding Command Re-roll). • Use the Combat Doctrine strategy ploy when you activate a friendly ANGEL OF DEATH operative if this operative is in the killzone and isn't within control range of enemy operatives (pay its CP cost as normal). Note that you cannot do so if you've already used that ploy during this turning point. • Use the Adjust Doctrine firefight ploy for 0CP if this operative is in the killzone and isn't within control range of enemy operatives.",
+    source: "[AOD] p.1, p.10",
+    implemented: true,
+    effects: [
+      "once_per_tp_one_of_three_options",
+      "firefight_ploy_0cp_when_specified_operative",
+      "combat_doctrine_at_activation_when_in_killzone_and_outside_enemy_control_range",
+      "adjust_doctrine_0cp_when_in_killzone_and_outside_enemy_control_range",
+    ],
+  },
+  {
+    id: "iron_halo",
+    name: "Iron Halo",
+    text: "Once per battle, when an attack dice inflicts Normal Dmg on this operative, you can ignore that inflicted damage.",
+    source: "[AOD] p.1",
+    implemented: true,
+    effects: ["once_per_battle_ignore_one_normal_dmg_attack_die"],
+  },
+  {
+    id: "doctrine_warfare",
+    name: "Doctrine Warfare",
+    text: "You can do each of the following once per battle: • When you would use the Combat Doctrine strategy ploy and then select Assault, if this operative is in the killzone, it costs you 0CP (Assault Intercessor Sergeant). • When you would use the Combat Doctrine strategy ploy and then select Devastator, if this operative is in the killzone, it costs you 0CP (Intercessor Sergeant). • When you would use the Combat Doctrine strategy ploy and then select Tactical, if this operative is in the killzone, it costs you 0CP.",
+    source: "[AOD] p.1–2, p.10",
+    implemented: true,
+    effects: [
+      "combat_doctrine_assault_or_devastator_0cp_once_per_battle_if_in_killzone",
+      "combat_doctrine_tactical_0cp_once_per_battle_if_in_killzone",
+    ],
+  },
+  {
+    id: "chapter_veteran",
+    name: "Chapter Veteran",
+    text: "At the end of the Select Operatives step, if this operative is selected for deployment, select one additional CHAPTER TACTIC for it to have for the battle. Unlike primary and secondary CHAPTER TACTICS, you don't have to select the same one for each battle in a campaign or tournament.",
+    source: "[AOD] p.1–2",
+    implemented: true,
+    effects: ["additional_third_chapter_tactic_for_this_operative"],
+  },
+  {
+    id: "grenadier",
+    name: "Grenadier",
+    text: "This operative can use frag and krak grenades (see universal equipment). Doing so doesn't count towards any limited uses you have (i.e. if you also select those grenades from equipment for other operatives). Whenever it's doing so, improve the Hit stat of that weapon by 1.",
+    source: "[AOD] p.2",
+    implemented: true,
+    effects: ["frag_and_krak_grenades_with_hit_improved_by_1"],
+  },
+  {
+    id: "camo_cloak",
+    name: "Camo Cloak",
+    text: "Whenever an operative is shooting this operative, ignore the Saturate weapon rule. This operative has the Stealthy CHAPTER TACTIC. If you selected that CHAPTER TACTIC, you can do both of its options (i.e. retain two cover saves – one normal and one critical success).",
+    source: "[AOD] p.3",
+    implemented: true,
+    effects: [
+      "ignore_saturate_when_shot",
+      "has_stealthy_chapter_tactic",
+      "double_stealthy_cover_saves_when_stealthy_selected",
+    ],
+  },
+  {
+    id: "optics",
+    name: "OPTICS",
+    text: "1AP. Until the start of this operative's next activation, whenever it's shooting, enemy operatives cannot be obscured. This operative cannot perform this action while within control range of an enemy operative.",
+    source: "[AOD] p.3",
+    implemented: true,
+    effects: ["1ap_unique_action_cannot_shoot_obscured_until_next_activation"],
+  },
+];
+
+/** 已接入引擎的数据卡能力 id 列表（界面/测试用）。 */
+export const AOD_IMPLEMENTED_ABILITY_IDS: readonly string[] = AOD_ABILITY_RULES.filter(
+  (rule) => rule.implemented,
+).map((rule) => rule.id);

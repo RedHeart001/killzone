@@ -8,6 +8,7 @@ import {
   type TeamRegistry,
 } from "./team";
 import { LEGIONARIES_TEAM, LEGIONARY_KILL_TEAM_SIZE, TEAM_REGISTRY } from "./teams";
+import { grenadierGrenadeWeapons } from "./universalEquipment";
 
 export { LEGIONARY_KILL_TEAM_SIZE };
 
@@ -50,6 +51,12 @@ export interface Roster<R extends string = LegionaryRole> {
    * 主/副各一项的顺序不参与引擎判定（规范化为去重+排序）。缺省 = 未选任何战规（旧军表/旧哈希不变）。
    */
   chapterTactics?: string[];
+  /**
+   * Chapter Veteran（[AOD] p.1–2，Stage 67 §73）：军士的额外一项 CHAPTER TACTIC（只对其生效）。
+   * 可选键；缺省不写（旧军表/旧哈希不变）。仅 Angels of Death 且军表含 Chapter Veteran 干员时可填；
+   * 不能与主/副战规重复。
+   */
+  veteranChapterTactic?: string;
 }
 
 export class RosterValidationError extends Error {
@@ -167,6 +174,23 @@ export function validateRoster<R extends string = LegionaryRole>(
       }
     }
   }
+  if (roster.veteranChapterTactic !== undefined && roster.veteranChapterTactic !== "") {
+    const tactic = roster.veteranChapterTactic;
+    if (team.id !== "angels_of_death") {
+      errors.push(`队伍 ${team.name} 没有 CHAPTER TACTIC，不应填写 veteranChapterTactic`);
+    } else if (typeof tactic !== "string" || !isChapterTacticId(tactic)) {
+      errors.push(`未知 veteranChapterTactic：${String(tactic)}（可选：${CHAPTER_TACTIC_IDS.join(", ")}）`);
+    } else if (Array.isArray(roster.chapterTactics) && roster.chapterTactics.includes(tactic)) {
+      errors.push(`Chapter Veteran 的额外 CHAPTER TACTIC 不能与主/副战规重复：${tactic}`);
+    }
+    const hasVeteran = roster.operatives.some((op) => {
+      const ds = op && typeof op.role === "string" ? getDatasheet(team, op.role) : null;
+      return ds?.abilities.includes("chapter_veteran") === true;
+    });
+    if (team.id === "angels_of_death" && !hasVeteran) {
+      errors.push("Chapter Veteran 需要军表中含拥有该能力的干员（ASSAULT/INTERCESSOR SERGEANT）");
+    }
+  }
   if (roster.operatives.length !== team.killTeamSize) {
     errors.push(
       `${team.name} kill team 必须恰好 ${team.killTeamSize} 名干员` +
@@ -261,6 +285,8 @@ export interface RosterOperativeOptions {
   teams?: TeamRegistry;
   /** Chapter Tactics（[AOD] p.4–5，Stage 43）：规范化为去重+排序后写入 AOD 干员；空数组不写键。 */
   chapterTactics?: readonly string[];
+  /** Chapter Veteran（[AOD] p.1–2，Stage 67 §73）：额外战规，只追加给拥有该能力的军士。 */
+  veteranChapterTactic?: string;
 }
 
 /** 未部署干员的棋盘外占位坐标（不参与任何几何判定）。 */
@@ -321,13 +347,31 @@ export function teamOperativeToEngine<R extends string>(
       `队伍 ${team.name} 没有 CHAPTER TACTIC，不应填写 chapterTactics（[AOD] p.4）`,
     );
   }
+  // Chapter Veteran（[AOD] p.1–2，Stage 67 §73）：只对拥有该能力的军士追加第三项战规。
+  const veteranTactic =
+    typeof options.veteranChapterTactic === "string" ? options.veteranChapterTactic.trim() : "";
+  if (veteranTactic !== "" && team.id !== "angels_of_death") {
+    throw new RosterValidationError(
+      `队伍 ${team.name} 没有 CHAPTER TACTIC，不应填写 veteranChapterTactic（[AOD] p.4）`,
+    );
+  }
+  const effectiveTactics =
+    veteranTactic !== "" && ds.abilities.includes("chapter_veteran")
+      ? normalizeChapterTactics([...chapterTactics, veteranTactic])
+      : chapterTactics;
+  // GRENADIER（[AOD] p.2，Stage 67 §73）：可使用 frag / krak grenades 且 HIT 改善 1；
+  // 通用装备的整队选择/次数台账未建模，因此直接作为该干员的武器加入（详见 rules-notes §73）。
+  const weapons = teamLoadoutWeapons(team, op.role, op.loadout);
+  if (team.id === "angels_of_death" && ds.abilities.includes("grenadier")) {
+    weapons.push(...grenadierGrenadeWeapons());
+  }
   return {
     id: op.id,
     team: teamId,
     deployed: false,
     position: { ...UNDEPLOYED_POSITION },
     baseRadius,
-    weapons: teamLoadoutWeapons(team, op.role, op.loadout),
+    weapons,
     weaponsUsed: [],
     weaponUses: {},
     moveIn: ds.moveIn,
@@ -361,7 +405,7 @@ export function teamOperativeToEngine<R extends string>(
     order: null,
     statuses: new Set(),
     stunTurns: 0,
-    ...(chapterTactics.length > 0 ? { chapterTactics } : {}),
+    ...(effectiveTactics.length > 0 ? { chapterTactics: effectiveTactics } : {}),
     counteractedThisTp: false,
     counteractAnyOrder: team.id === "angels_of_death",
     keywords: mark ? [...ds.keywords, mark] : [...ds.keywords],
@@ -400,7 +444,12 @@ export function rosterToOperatives<R extends string = LegionaryRole>(
   if (!team) throw new RosterValidationError(`不支持的队伍 ${String(roster.team)}`);
   const chapterTactics =
     roster.chapterTactics === undefined ? [] : normalizeChapterTactics(roster.chapterTactics);
-  const opOptions =
-    chapterTactics.length > 0 ? { ...options, chapterTactics } : options;
+  const veteranChapterTactic =
+    typeof roster.veteranChapterTactic === "string" ? roster.veteranChapterTactic.trim() : "";
+  const opOptions = {
+    ...options,
+    ...(chapterTactics.length > 0 ? { chapterTactics } : {}),
+    ...(veteranChapterTactic !== "" ? { veteranChapterTactic } : {}),
+  };
   return roster.operatives.map((op) => teamOperativeToEngine(team, op, teamId, opOptions));
 }

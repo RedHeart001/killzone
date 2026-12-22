@@ -69,7 +69,10 @@ export function defaultBetaRoster(): Roster {
  * 5 名 = ASSAULT INTERCESSOR GRENADIER / ELIMINATOR SNIPER / HEAVY INTERCESSOR GUNNER /
  *        INTERCESSOR GUNNER / ASSAULT INTERCESSOR WARRIOR。
  */
-export function defaultAodAlphaRoster(chapterTactics: readonly string[] = []): Roster<string> {
+export function defaultAodAlphaRoster(
+  chapterTactics: readonly string[] = [],
+  veteranChapterTactic = "",
+): Roster<string> {
   const roster: Roster<string> = {
     team: "angels_of_death",
     name: "Alpha Angels of Death",
@@ -102,7 +105,11 @@ export function defaultAodAlphaRoster(chapterTactics: readonly string[] = []): R
     ],
   };
   // Chapter Tactics（Stage 43）：只在选了至少一项时写键（缺省 ⇒ 与 Stage 42 的军表逐位一致）。
-  return chapterTactics.length > 0 ? { ...roster, chapterTactics: [...chapterTactics] } : roster;
+  const withTactics = chapterTactics.length > 0 ? { ...roster, chapterTactics: [...chapterTactics] } : roster;
+  // Chapter Veteran（[AOD] p.1–2，Stage 67 §73）：军士的额外战规；未选不写键。
+  return veteranChapterTactic !== ""
+    ? { ...withTactics, veteranChapterTactic }
+    : withTactics;
 }
 
 /**
@@ -111,7 +118,10 @@ export function defaultAodAlphaRoster(chapterTactics: readonly string[] = []): R
  * 5 名 = ASSAULT INTERCESSOR WARRIOR ×2 / INTERCESSOR WARRIOR ×2 / INTERCESSOR GUNNER
  *（除 WARRIOR 外每种限 1，[AOD] p.12）。
  */
-export function defaultAodBetaRoster(chapterTactics: readonly string[] = []): Roster<string> {
+export function defaultAodBetaRoster(
+  chapterTactics: readonly string[] = [],
+  veteranChapterTactic = "",
+): Roster<string> {
   const roster: Roster<string> = {
     team: "angels_of_death",
     name: "Beta Angels of Death",
@@ -143,7 +153,11 @@ export function defaultAodBetaRoster(chapterTactics: readonly string[] = []): Ro
       }),
     ],
   };
-  return chapterTactics.length > 0 ? { ...roster, chapterTactics: [...chapterTactics] } : roster;
+  const withTactics = chapterTactics.length > 0 ? { ...roster, chapterTactics: [...chapterTactics] } : roster;
+  // Chapter Veteran（[AOD] p.1–2，Stage 67 §73）：Beta 默认军表含 ASSAULT INTERCESSOR SERGEANT（有该能力）。
+  return veteranChapterTactic !== ""
+    ? { ...withTactics, veteranChapterTactic }
+    : withTactics;
 }
 
 /**
@@ -155,14 +169,15 @@ export function defaultRosterForTeam(
   teamId: string,
   side: "alpha" | "beta",
   chapterTactics: readonly string[] = [],
+  veteranChapterTactic = "",
 ): Roster<string> {
   if (teamId === "legionaries") {
     return side === "alpha" ? defaultAlphaRoster() : defaultBetaRoster();
   }
   if (teamId === "angels_of_death") {
     return side === "alpha"
-      ? defaultAodAlphaRoster(chapterTactics)
-      : defaultAodBetaRoster(chapterTactics);
+      ? defaultAodAlphaRoster(chapterTactics, veteranChapterTactic)
+      : defaultAodBetaRoster(chapterTactics, veteranChapterTactic);
   }
   throw new Error(`未知队伍：${teamId}（无法生成默认军表）`);
 }

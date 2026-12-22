@@ -43,6 +43,7 @@ import {
   fight,
   finishMove,
   firefightPloy,
+  heroicLeaderCombatDoctrine,
   infernalPact,
   reposition,
   shoot,
@@ -55,6 +56,7 @@ import { BOARD_EDGES, dropZonePolygon, type BoardEdge } from "../engine/dropZone
 import {
   actionCost,
   activationGate,
+  aodCaptainInKillzone,
   aplRemaining,
   blockingWalls,
   commit,
@@ -220,6 +222,23 @@ export interface EquipmentChoice {
   source: string;
   /** 是否已接入引擎（未接入项界面不提供选择）。 */
   implemented: boolean;
+}
+
+/**
+ * 某侧默认军表是否含拥有 Chapter Veteran（[AOD] p.1–2）的干员（ASSAULT / INTERCESSOR SERGEANT）。
+ * 界面据此决定是否显示「Chapter Veteran 额外战规」选择器。
+ */
+export function teamDefaultHasChapterVeteran(teamId: string, side: "alpha" | "beta"): boolean {
+  if (!Object.prototype.hasOwnProperty.call(TEAM_REGISTRY, teamId)) return false;
+  const team = TEAM_REGISTRY[teamId as keyof typeof TEAM_REGISTRY];
+  if (!team) return false;
+  const roster = defaultRosterForTeam(teamId, side);
+  return roster.operatives.some((op) => {
+    const ds = team.datasheets[op.role as keyof typeof team.datasheets] as
+      | { abilities?: readonly string[] }
+      | undefined;
+    return ds?.abilities?.includes("chapter_veteran") === true;
+  });
 }
 
 /** 某支队伍的装备选项表（来自数据层 Faction Equipment；没有则空数组）。 */
@@ -451,10 +470,16 @@ export function inferChapterTacticsFromState(state: GameState): {
   betaChapterTactics: string[];
 } {
   const ofSide = (side: "alpha" | "beta"): string[] => {
-    const withTactics = state.operatives.find(
+    const withTactics = state.operatives.filter(
       (o) => o.team === side && o.chapterTactics !== undefined && o.chapterTactics.length > 0,
     );
-    return withTactics?.chapterTactics ? [...withTactics.chapterTactics] : [];
+    if (withTactics.length === 0) return [];
+    // Chapter Veteran（Stage 67 §73）军士会多带一项额外战规：队伍主/副取不带额外项者的列表，
+    // 避免把第三项误当作战前选择的 Chapter Tactics。
+    const typical = withTactics.find((o) => (o.chapterTactics?.length ?? 0) <= 2);
+    if (typical?.chapterTactics) return [...typical.chapterTactics];
+    const first = withTactics[0]!.chapterTactics!;
+    return first.filter((t) => withTactics.every((o) => o.chapterTactics!.includes(t)));
   };
   return { alphaChapterTactics: ofSide("alpha"), betaChapterTactics: ofSide("beta") };
 }
@@ -473,6 +498,10 @@ export interface CreateUiGameOptions {
   alphaChapterTactics?: readonly string[];
   /** Beta 侧 Chapter Tactics（Stage 43；仅对 Angels of Death 生效，缺省 = 未选）。 */
   betaChapterTactics?: readonly string[];
+  /** Alpha 侧 Chapter Veteran 额外战规（Stage 67 §73；仅对含 Chapter Veteran 干员的 AOD 军表生效）。 */
+  alphaVeteranTactic?: string;
+  /** Beta 侧 Chapter Veteran 额外战规（Stage 67 §73）。 */
+  betaVeteranTactic?: string;
   /** Alpha 侧自定义军表（Stage 50：`.ros/.rosz` 导入；缺省 = 对应队伍默认军表）。 */
   alphaRoster?: Roster<string>;
   /** Beta 侧自定义军表（Stage 50：`.ros/.rosz` 导入；缺省 = 对应队伍默认军表）。 */
@@ -498,8 +527,12 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
     options.alphaChapterTactics === undefined ? [] : normalizeChapterTactics(options.alphaChapterTactics);
   const betaTactics =
     options.betaChapterTactics === undefined ? [] : normalizeChapterTactics(options.betaChapterTactics);
-  const alphaRoster = options.alphaRoster ?? defaultRosterForTeam(alphaTeam, "alpha", alphaTactics);
-  const betaRoster = options.betaRoster ?? defaultRosterForTeam(betaTeam, "beta", betaTactics);
+  const alphaRoster =
+    options.alphaRoster ??
+    defaultRosterForTeam(alphaTeam, "alpha", alphaTactics, options.alphaVeteranTactic ?? "");
+  const betaRoster =
+    options.betaRoster ??
+    defaultRosterForTeam(betaTeam, "beta", betaTactics, options.betaVeteranTactic ?? "");
   if (alphaRoster.team !== alphaTeam) {
     throw new Error(
       `Alpha 自定义军表属于 ${teamDisplayName(alphaRoster.team)}，与所选队伍 ${teamDisplayName(alphaTeam)} 不一致`,
@@ -652,6 +685,42 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
         }
       }
       return out;
+    }
+    // HEROIC LEADER（[AOD] p.1, p.10，Stage 67）选项 2：激活友方 AOD 干员（尚未执行任何动作）时，
+    // 可由战场上的 Captain 使用 Combat Doctrine（正常付 CP）。条件合法性由引擎同一套闸门过滤；AI 不生成。
+    if (
+      state.guardWindow === null &&
+      state.pendingMove === null &&
+      !state.counteracting &&
+      state.activeTeam !== null &&
+      state.activeOperativeId !== null
+    ) {
+      const team = state.activeTeam;
+      const activeOp = findOperative(state, state.activeOperativeId);
+      if (
+        activeOp &&
+        activeOp.team === team &&
+        activeOp.keywords.includes("ANGEL OF DEATH") &&
+        activeOp.activationStarted &&
+        activeOp.activationState === "ready" &&
+        activeOp.actionsUsed.size === 0 &&
+        activeOp.aplSpent === 0 &&
+        activeOp.weaponsUsed.length === 0 &&
+        !(state.gambitsUsed[team] ?? []).includes("combat_doctrine") &&
+        state.heroicLeaderUsedThisTp?.[team] === undefined &&
+        aodCaptainInKillzone(state, team) !== undefined
+      ) {
+        for (const doctrine of ["devastator", "tactical", "assault"] as const) {
+          out.push(
+            heroicLeaderCombatDoctrine(
+              team,
+              doctrine,
+              params,
+              `rule:heroicLeaderCombatDoctrine:${team}:${doctrine}`,
+            ),
+          );
+        }
+      }
     }
     for (const team of state.teams) {
       const used = state.firefightPloysUsed?.[team] ?? [];

@@ -18,6 +18,7 @@ import {
   llmIntentWindow,
   matchTeamsLabel,
   operativeApl,
+  teamDefaultHasChapterVeteran,
   pendingTeam,
   ployDisplayNameForSide,
   rosterSummaryText,
@@ -142,6 +143,10 @@ export interface ChapterTacticSideVM {
   enabled: boolean;
   primary: string;
   secondary: string;
+  /** 该侧默认军表是否含 Chapter Veteran 干员（决定是否显示额外战规选择器）。 */
+  veteranEnabled: boolean;
+  /** Chapter Veteran 额外战规（"" = 未选）。 */
+  veteran: string;
 }
 
 export interface ChapterTacticsVM {
@@ -210,6 +215,8 @@ export function buildTeamPickerVM(
   betaTactics: TacticSlots = EMPTY_TACTIC_SLOTS,
   alphaEquipment: readonly string[] = [],
   betaEquipment: readonly string[] = [],
+  alphaVeteranTactic = "",
+  betaVeteranTactic = "",
 ): TeamPickerVM {
   const allowed = availableTeamIds();
   const safeAlpha = allowed.includes(alphaTeam) ? alphaTeam : allowed[0] ?? "legionaries";
@@ -235,14 +242,23 @@ export function buildTeamPickerVM(
     id === "" ? "未选" : (options.find((o) => o.id === id)?.label ?? id);
   const alphaEnabled = alphaDefs.length > 0;
   const betaEnabled = betaDefs.length > 0;
+  // Chapter Veteran（[AOD] p.1–2，Stage 67 §73）：只有默认军表含该能力干员的一侧可另选一项战规。
+  const alphaVeteranEnabled = teamDefaultHasChapterVeteran(safeAlpha, "alpha");
+  const betaVeteranEnabled = teamDefaultHasChapterVeteran(safeBeta, "beta");
+  const alphaVeteran = alphaVeteranEnabled ? alphaVeteranTactic : "";
+  const betaVeteran = betaVeteranEnabled ? betaVeteranTactic : "";
   const chapterTacticsStatus =
     alphaEnabled || betaEnabled
       ? [
           alphaEnabled
-            ? `Alpha 主 ${labelFor(alphaTactics.primary)} · 副 ${labelFor(alphaTactics.secondary)}`
+            ? `Alpha 主 ${labelFor(alphaTactics.primary)} · 副 ${labelFor(alphaTactics.secondary)}${
+                alphaVeteranEnabled ? ` · Veteran ${labelFor(alphaVeteran)}` : ""
+              }`
             : "Alpha 无可选",
           betaEnabled
-            ? `Beta 主 ${labelFor(betaTactics.primary)} · 副 ${labelFor(betaTactics.secondary)}`
+            ? `Beta 主 ${labelFor(betaTactics.primary)} · 副 ${labelFor(betaTactics.secondary)}${
+                betaVeteranEnabled ? ` · Veteran ${labelFor(betaVeteran)}` : ""
+              }`
             : "Beta 无可选",
         ].join("；") + "（点「新开一局」后生效）"
       : null;
@@ -284,8 +300,20 @@ export function buildTeamPickerVM(
     statusText,
     chapterTactics: {
       options,
-      alpha: { enabled: alphaEnabled, primary: alphaTactics.primary, secondary: alphaTactics.secondary },
-      beta: { enabled: betaEnabled, primary: betaTactics.primary, secondary: betaTactics.secondary },
+      alpha: {
+        enabled: alphaEnabled,
+        primary: alphaTactics.primary,
+        secondary: alphaTactics.secondary,
+        veteranEnabled: alphaVeteranEnabled,
+        veteran: alphaVeteran,
+      },
+      beta: {
+        enabled: betaEnabled,
+        primary: betaTactics.primary,
+        secondary: betaTactics.secondary,
+        veteranEnabled: betaVeteranEnabled,
+        veteran: betaVeteran,
+      },
       statusText: chapterTacticsStatus,
     },
     equipment: {
@@ -763,6 +791,10 @@ export function describeAction(action: Action, state: GameState, params: RulePar
     }
     case "infernal_pact":
       return `${actor} 使用 Infernal Pact：Mark → ${spec.mark}`;
+    case "optics":
+      return `${actor} 使用 OPTICS（至其下次激活开始前，射击时敌方不能被遮蔽）`;
+    case "heroic_leader_combat_doctrine":
+      return `${teamLabel(action.actorId)} 以 Heroic Leader 使用 Combat Doctrine（选择 ${doctrineLabel(spec.doctrine)}）`;
   }
   void params;
   return `${actor} · ${action.kind}`;
@@ -1493,6 +1525,7 @@ export function buildActionBar(
     }
     if (
       action.kind === "strategic_gambit" ||
+      action.kind === "heroic_leader_combat_doctrine" ||
       action.kind === "firefight_ploy" ||
       action.kind === "skip_unending_bloodshed" ||
       action.kind === "skip_wrath_of_vengeance" ||

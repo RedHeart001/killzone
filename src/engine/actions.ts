@@ -35,10 +35,12 @@ import {
 import {
   addCp,
   advanceTurn,
+  aodCaptainInKillzone,
   applyAplPenalty,
   astartesExtraShootAp,
   astartesSecondShootRule,
   cloneState,
+  combatDoctrineCpCost,
   auspexTriggerError,
   emptyTeamRecord,
   enemiesInControlRange,
@@ -46,6 +48,7 @@ import {
   expireAplPenaltiesOnActivationEnd,
   expireStunOnActivationEnd,
   findOperative,
+  firefightPloyCpCost,
   firefightPloyTriggerError,
   malignantAuraTriggerError,
   shockAssaultTriggerError,
@@ -69,6 +72,17 @@ import {
 } from "./equipment";
 import { adaptiveTacticsError, applyAdaptiveTacticsSwap, ignoresInjuredStats } from "./ploys";
 import { MARK_OF_CHAOS_KEYWORDS, markMoveBonusIn } from "./marks";
+import {
+  OPTICS_AP_COST,
+  addOpticsEffect,
+  clearOpticsEffectForOperative,
+  hasAodAbility,
+  heroicLeaderUsedThisTp,
+  markDoctrineWarfareUsed,
+  markHeroicLeaderUsedThisTp,
+  markIronHaloUsed,
+  opticsActiveFor,
+} from "./abilities";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
 import {
@@ -918,19 +932,39 @@ export function fight(
     ...(opts.defenderWeaponId !== undefined ? { defenderWeaponId: opts.defenderWeaponId } : {}),
     ...(shockAssault ? { shockAssault: true } : {}),
   };
+  // HEROIC LEADER（[AOD] p.1, p.10，Stage 67）选项 1：指定干员为 Captain 时 Shock Assault 0CP。
+  const shockAssaultCp = (state: GameState, prm: RuleParams): number => {
+    if (!shockAssault) return 0;
+    const op = findOperative(state, actorId);
+    if (
+      op &&
+      hasAodAbility(op, "heroic_leader") &&
+      heroicLeaderUsedThisTp(state, op.team) === undefined
+    ) {
+      return 0;
+    }
+    return prm.ployCostCp;
+  };
   return {
     id,
     kind: "fight",
     actorId,
     cost: { ap, ...(shockAssault ? { cp: params.ployCostCp } : {}) },
     ...(shockAssault ? { cpReason: "firefight_ploy" as const } : {}),
+    ...(shockAssault
+      ? {
+          effectiveCost(state: GameState, prm: RuleParams) {
+            return { ap, cp: shockAssaultCp(state, prm) };
+          },
+        }
+      : {}),
     spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
       if (shockAssault) {
         if (shockAssaultTriggerError(state, actorId) !== null) return false;
-        if ((state.cp[op.team] ?? 0) < params.ployCostCp) return false;
+        if ((state.cp[op.team] ?? 0) < shockAssaultCp(state, params)) return false;
       }
       const target = findOperative(state, targetId);
       if (!target || target.team === op.team) return false;
@@ -957,6 +991,13 @@ export function fight(
         for (const t of next.teams) updated[t] = [...(previous?.[t] ?? [])];
         updated[attacker.team] = [...(updated[attacker.team] ?? []), "shock_assault"];
         next.firefightPloysUsed = updated;
+        // Heroic Leader 指定 Captain 0CP（Stage 67）：登记本 TP 已用。
+        if (
+          hasAodAbility(attacker, "heroic_leader") &&
+          heroicLeaderUsedThisTp(state, attacker.team) === undefined
+        ) {
+          markHeroicLeaderUsedThisTp(next, attacker.team, "firefight_ploy");
+        }
       }
       // 防守方（反击方）也用掉了所选近战武器的一次 Limited 次数；但这次激活不属于它，
       // 所以不写入它的 weaponsUsed（Heavy 的「本次激活移动/用过」台账只记自己的激活/反制）。
@@ -1665,6 +1706,8 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
       op.teleportedThisActivation = false; // 新激活重置传送限次
       if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
       if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
+      // OPTICS（[AOD] p.3，Stage 67）：效果持续到该干员「下次激活开始」，setOrder 即其起点。
+      clearOpticsEffectForOperative(next, op.id);
       next.activeOperativeId = op.id;
       next.guardWindow = null;
       next.guardInterruptUsed = false; // 新激活：每个敌方激活可被打断一次（[TW] p.7）
@@ -2051,6 +2094,14 @@ export function strategicGambit(
     actorId: teamId,
     cpReason: "strategic_gambit",
     cost: { ap: 0, cp: params.ployCostCp },
+    ...(ployId === "combat_doctrine" && doctrine !== undefined
+      ? {
+          effectiveCost(state: GameState, prm: RuleParams) {
+            // DOCTRINE WARFARE（[AOD] p.1–2, p.10，Stage 67）：指定 Doctrine 首次 0CP。
+            return { ap: 0, cp: combatDoctrineCpCost(state, teamId, doctrine, prm).cp };
+          },
+        }
+      : {}),
     spec,
     canExecute(state) {
       if (state.activeTeam !== teamId) return false;
@@ -2062,7 +2113,11 @@ export function strategicGambit(
       if (ployId === "adaptive_tactics") {
         if (adaptiveTacticsError(state, teamId, tacticFrom, tacticTo) !== null) return false;
       }
-      return (state.cp[teamId] ?? 0) >= params.ployCostCp;
+      const cpNeeded =
+        ployId === "combat_doctrine" && doctrine !== undefined
+          ? combatDoctrineCpCost(state, teamId, doctrine, params).cp
+          : params.ployCostCp;
+      return (state.cp[teamId] ?? 0) >= cpNeeded;
     },
     apply(state) {
       const next = cloneState(state);
@@ -2072,11 +2127,87 @@ export function strategicGambit(
       };
       if (ployId === "combat_doctrine" && doctrine !== undefined) {
         next.combatDoctrine = { ...(next.combatDoctrine ?? {}), [teamId]: doctrine };
+        // DOCTRINE WARFARE：只有实际提供了 0CP 折扣的那次才登记该 Doctrine 已用（每项每场一次）。
+        if (combatDoctrineCpCost(state, teamId, doctrine, params).doctrineWarfare) {
+          markDoctrineWarfareUsed(next, teamId, doctrine);
+        }
       } else if (ployId === "adaptive_tactics" && tacticFrom !== undefined && tacticTo !== undefined) {
         applyAdaptiveTacticsSwap(next, teamId, tacticFrom, tacticTo);
       }
       next.gambitPassed = { ...next.gambitPassed, [teamId]: false };
       next.activeTeam = otherTeam(next, teamId);
+      return next;
+    },
+  };
+}
+
+/**
+ * Heroic Leader（[AOD] p.1, p.10，Stage 67 §73）选项 2：
+ * 「Use the Combat Doctrine strategy ploy when you activate a friendly ANGEL OF DEATH operative
+ *  if this operative is in the killzone and isn't within control range of enemy operatives
+ *  (pay its CP cost as normal). Note that you cannot do so if you've already used that ploy
+ *  during this turning point.」
+ * 规范：Firefight 子阶段、当前激活中的友方 AOD 干员尚未执行任何动作；Captain 在战场且
+ * 不在敌方 control range 内；本 TP 未用过 Combat Doctrine 与 Heroic Leader；
+ * 按 Combat Doctrine 正常支付 CP（Doctrine Warfare 可使其 0CP），并登记 gambitsUsed。
+ */
+export function heroicLeaderCombatDoctrine(
+  teamId: string,
+  doctrine: CombatDoctrineId,
+  params: RuleParams,
+  id = `flow:heroicLeaderCombatDoctrine:${teamId}:${doctrine}`,
+): Action {
+  const spec: ActionSpec = {
+    id,
+    kind: "heroic_leader_combat_doctrine",
+    actorId: teamId,
+    doctrine,
+  };
+  return {
+    id,
+    kind: "heroic_leader_combat_doctrine",
+    actorId: teamId,
+    cpReason: "strategic_gambit",
+    cost: { ap: 0, cp: params.ployCostCp },
+    effectiveCost(state, prm) {
+      return { ap: 0, cp: combatDoctrineCpCost(state, teamId, doctrine, prm).cp };
+    },
+    spec,
+    canExecute(state) {
+      if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
+      if (!state.teams.includes(teamId)) return false;
+      if (state.counteracting) return false;
+      if (state.activeTeam !== teamId) return false;
+      if (!(COMBAT_DOCTRINE_IDS as readonly string[]).includes(doctrine)) return false;
+      if ((state.gambitsUsed[teamId] ?? []).includes("combat_doctrine")) return false;
+      if (heroicLeaderUsedThisTp(state, teamId) !== undefined) return false;
+      if (state.activeOperativeId === null) return false;
+      const active = findOperative(state, state.activeOperativeId);
+      if (!active || active.team !== teamId) return false;
+      if (!active.keywords.includes("ANGEL OF DEATH")) return false;
+      if (!active.activationStarted || active.activationState !== "ready" || active.order === null) {
+        return false;
+      }
+      // 原文「when you activate」：在选定 order 开始激活之后、第一个动作之前使用。
+      if (active.actionsUsed.size > 0 || active.aplSpent > 0 || active.weaponsUsed.length > 0) {
+        return false;
+      }
+      const captain = aodCaptainInKillzone(state, teamId);
+      if (!captain) return false;
+      if (enemiesInControlRange(state, captain, params.controlRangeIn).length > 0) return false;
+      return (state.cp[teamId] ?? 0) >= combatDoctrineCpCost(state, teamId, doctrine, params).cp;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      next.gambitsUsed = {
+        ...next.gambitsUsed,
+        [teamId]: [...(next.gambitsUsed[teamId] ?? []), "combat_doctrine"],
+      };
+      next.combatDoctrine = { ...(next.combatDoctrine ?? {}), [teamId]: doctrine };
+      markHeroicLeaderUsedThisTp(next, teamId, "combat_doctrine");
+      if (combatDoctrineCpCost(state, teamId, doctrine, params).doctrineWarfare) {
+        markDoctrineWarfareUsed(next, teamId, doctrine);
+      }
       return next;
     },
   };
@@ -2128,26 +2259,22 @@ export function firefightPloy(
     ...(success !== undefined ? { success } : {}),
     ...(doctrine !== undefined ? { doctrine } : {}),
   };
-  const wrathDiscount = ployId === "wrath_of_vengeance";
   return {
     id,
     kind: "firefight_ploy",
     actorId: teamId,
     cpReason: "firefight_ploy",
     cost: { ap: 0, cp: params.ployCostCp },
-    ...(wrathDiscount
-      ? {
-          effectiveCost(state: GameState, prm: RuleParams) {
-            return { ap: 0, cp: wrathOfVengeanceCpCost(state, prm) };
-          },
-        }
-      : {}),
+    effectiveCost(state: GameState, prm: RuleParams) {
+      // Stage 67：CHAPTER RELIQUARIES（Wrath 0CP）与 HEROIC LEADER（指定 Captain / Adjust Doctrine 0CP）。
+      return { ap: 0, cp: firefightPloyCpCost(state, teamId, ployId, prm).cp };
+    },
     spec,
     canExecute(state) {
       if (!state.teams.includes(teamId)) return false;
       if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
       if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) return false;
-      const cpNeeded = wrathDiscount ? wrathOfVengeanceCpCost(state, params) : params.ployCostCp;
+      const cpNeeded = firefightPloyCpCost(state, teamId, ployId, params).cp;
       if ((state.cp[teamId] ?? 0) < cpNeeded) return false;
       if (ployId === "unending_bloodshed") {
         const pending = state.pendingUnendingBloodshed;
@@ -2168,6 +2295,7 @@ export function firefightPloy(
     },
     apply(state, ctx2) {
       const next = cloneState(state);
+      const discount = firefightPloyCpCost(state, teamId, ployId, params);
       if (ployId === "adjust_doctrine") {
         if (doctrine === undefined) return { aborted: true, reason: "Adjust Doctrine 未指定 Doctrine" };
         next.combatDoctrine = { ...(next.combatDoctrine ?? {}), [teamId]: doctrine };
@@ -2207,10 +2335,16 @@ export function firefightPloy(
       for (const team of next.teams) updated[team] = [...(previous?.[team] ?? [])];
       updated[teamId] = [...(updated[teamId] ?? []), ployId];
       next.firefightPloysUsed = updated;
+      // HEROIC LEADER（[AOD] p.1, p.10，Stage 67）：0CP 折扣来自 Captain 时登记本 TP 已用选项。
+      if (discount.heroicLeaderOption !== undefined) {
+        markHeroicLeaderUsedThisTp(next, teamId, discount.heroicLeaderOption);
+      }
       if (ployId === "transhuman_physiology") {
-        // 与 command_re_roll 同口径：先从克隆状态扣除 CP，窗口关闭后的继续结算看到真实剩余 CP
-        // （payCost 会用同一数值覆盖并写台账，不重复扣）。
-        next.cp = { ...next.cp, [teamId]: (state.cp[teamId] ?? 0) - params.ployCostCp };
+        // 与 command_re_roll 同口径：先从克隆状态扣除实际 CP（可能因 Heroic Leader 为 0），
+        // 窗口关闭后的继续结算看到真实剩余 CP（payCost 会用同一数值覆盖并写台账，不重复扣）。
+        if (discount.cp > 0) {
+          next.cp = { ...next.cp, [teamId]: (state.cp[teamId] ?? 0) - discount.cp };
+        }
         const window = next.pendingRollWindow;
         if (window) {
           const eligible = eligibleRollWindowTeams(next, window, params);
@@ -2361,6 +2495,41 @@ export function passCommandReroll(teamId: string, id = `flow:passCommandReroll:$
         window.turn = decision.turn!;
         window.passed = decision.passed ?? [];
       }
+      return next;
+    },
+  };
+}
+
+/**
+ * OPTICS（[AOD] p.3，Stage 67 §73）：ELIMINATOR SNIPER 的 1AP 专属动作。
+ * 原文：「Until the start of this operative's next activation, whenever it's shooting, enemy
+ * operatives cannot be obscured. This operative cannot perform this action while within control
+ * range of an enemy operative.」
+ * 效果写入 `GameState.opticsEffects`（可选键）；该干员下次激活开始时（setOrder）清除。
+ */
+export function opticsAction(actorId: string, id = `optics:${actorId}`): Action {
+  const spec: ActionSpec = { id, kind: "optics", actorId };
+  return {
+    id,
+    kind: "optics",
+    actorId,
+    cost: { ap: OPTICS_AP_COST },
+    spec,
+    canExecute(state, ctx2) {
+      const op = activeOp(state, actorId);
+      if (!op) return false;
+      if (!hasAodAbility(op, "optics")) return false;
+      if (!op.deployed || op.woundsCurrent <= 0) return false;
+      if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
+      if (opticsActiveFor(state, op.id)) return false;
+      // 不能在敌方 control range 内执行。
+      return enemiesInControlRange(state, op, ctx2.params.controlRangeIn).length === 0;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      const op = findOperative(next, actorId);
+      if (!op) return { aborted: true, reason: "找不到 OPTICS 的干员" };
+      addOpticsEffect(next, op.team, actorId);
       return next;
     },
   };
