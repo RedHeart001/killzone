@@ -4,6 +4,7 @@ import { LEGIONARY_PLOYS } from "../src/data/ploys";
 import {
   fight,
   firefightPloy,
+  passCommandReroll,
   shoot,
   skipUnendingBloodshed,
 } from "../src/engine/actions";
@@ -14,7 +15,8 @@ import {
   settleUnendingBloodshed,
   stateDiceRoller,
 } from "../src/engine/combat";
-import { commit, findOperative, legalActions } from "../src/engine/engine";
+import { commit as commitRaw, findOperative, legalActions } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { appendStep, createReplay, replayGame } from "../src/engine/replay";
 import { exportSnapshot, importSnapshot, SnapshotError } from "../src/engine/snapshot";
 import type {
@@ -142,9 +144,30 @@ function findPendingCommit() {
   });
   for (let i = 0; i < 2000; i++) {
     const initial = setupState({ rng: { seed: `m9-unending-seed-${i}`, drawn: 0 } });
-    const result = commit(initial, action, ctx);
-    if (result.ok && result.state.pendingUnendingBloodshed !== undefined) {
-      return { initial, action, result };
+    const first = commitRaw(initial, action, ctx);
+    if (!first.ok) continue;
+    const steps = [first.step];
+    let state = first.state;
+    let passIndex = 0;
+    while (state.pendingRollWindow !== undefined) {
+      const turn = state.pendingRollWindow.turn;
+      const pass = commitRaw(
+        state,
+        passCommandReroll(turn, `m9-unending-pass:${i}:${passIndex}`),
+        ctx,
+      );
+      if (!pass.ok) throw new Error(`pass 失败：${pass.detail}`);
+      steps.push(pass.step);
+      state = pass.state;
+      passIndex += 1;
+    }
+    if (state.pendingUnendingBloodshed !== undefined) {
+      return {
+        initial,
+        action,
+        result: { ...first, state, hash: stateHash(state) },
+        steps,
+      };
     }
   }
   throw new Error("找不到触发 Unending Bloodshed 的确定性种子");
@@ -576,7 +599,7 @@ describe("Stage 59 动作参数、快照、AI 与旧回放（§64）", () => {
   });
 
   it("完整 Fight 提交进入窗口、响应步与快照/重放一致；旧状态哈希与冻结回放不变", () => {
-    const { initial, result } = findPendingCommit();
+    const { initial, result, steps } = findPendingCommit();
     const pending = result.state;
     const pendingInfo = pending.pendingUnendingBloodshed!;
     // 实际动作提交已扣 Fight AP 并记动作，但响应 ploy 的 CP 仍未扣。
@@ -590,14 +613,11 @@ describe("Stage 59 动作参数、快照、AI 与旧回放（§64）", () => {
     expect(response.state.firefightPloysUsed).toEqual({ alpha: ["unending_bloodshed"], beta: [] });
     expect(findOperative(response.state, "a1")).toBeUndefined();
 
-    const replay: ReplayLog = createReplay(initial.rng.seed, initial.edition);
-    appendStep(replay, result.step);
+    const pendingReplay: ReplayLog = createReplay(initial.rng.seed, initial.edition);
+    for (const step of steps) appendStep(pendingReplay, step);
+    const replay: ReplayLog = { ...pendingReplay, steps: [...pendingReplay.steps] };
     appendStep(replay, response.step);
-    const pendingRaw = exportSnapshot(
-      pending,
-      { ...replay, steps: [replay.steps[0]!] },
-      PARAMS,
-    );
+    const pendingRaw = exportSnapshot(pending, pendingReplay, PARAMS);
     const pendingRestored = importSnapshot(pendingRaw, PARAMS.edition, PARAMS);
     expect(stateHash(pendingRestored.state)).toBe(stateHash(pending));
     expect(pendingRestored.state.pendingUnendingBloodshed?.log).toEqual(pendingInfo.log);
@@ -605,8 +625,8 @@ describe("Stage 59 动作参数、快照、AI 与旧回放（§64）", () => {
     const finalRaw = exportSnapshot(response.state, replay, PARAMS);
     const finalRestored = importSnapshot(finalRaw, PARAMS.edition, PARAMS);
     expect(stateHash(finalRestored.state)).toBe(stateHash(response.state));
-    expect(finalRestored.replay.steps).toHaveLength(2);
-    expect(finalRestored.replay.steps[1]!.action).toMatchObject({
+    expect(finalRestored.replay.steps).toHaveLength(steps.length + 1);
+    expect(finalRestored.replay.steps[steps.length]!.action).toMatchObject({
       kind: "firefight_ploy",
       actorId: "alpha",
       ployId: "unending_bloodshed",
@@ -618,17 +638,13 @@ describe("Stage 59 动作参数、快照、AI 与旧回放（§64）", () => {
     // 非法 pending 形状被快照结构校验拒绝
     const bad = structuredClone(pending);
     bad.pendingUnendingBloodshed!.attackerNormals = -1;
-    expect(() => exportSnapshot(bad, { ...replay, steps: [replay.steps[0]!] }, PARAMS)).toThrow(
-      SnapshotError,
-    );
+    expect(() => exportSnapshot(bad, pendingReplay, PARAMS)).toThrow(SnapshotError);
     const badTeam = structuredClone(pending);
     badTeam.pendingUnendingBloodshed!.team = "gamma";
-    expect(() => exportSnapshot(badTeam, { ...replay, steps: [replay.steps[0]!] }, PARAMS)).toThrow(
-      SnapshotError,
-    );
+    expect(() => exportSnapshot(badTeam, pendingReplay, PARAMS)).toThrow(SnapshotError);
     const badWounds = structuredClone(pending);
     findOperative(badWounds, "a1")!.woundsCurrent = 5;
-    expect(() => exportSnapshot(badWounds, { ...replay, steps: [replay.steps[0]!] }, PARAMS)).toThrow(
+    expect(() => exportSnapshot(badWounds, pendingReplay, PARAMS)).toThrow(
       /等待响应的干员必须已失能/,
     );
   });

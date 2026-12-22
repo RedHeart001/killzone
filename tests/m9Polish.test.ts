@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { shoot } from "../src/engine/actions";
 import { stateHash } from "../src/engine/canonical";
-import { commit } from "../src/engine/engine";
+import { commit as commitRaw } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { appendStep, createReplay, replayGame } from "../src/engine/replay";
 import { buildReport } from "../src/engine/report";
 import type {
@@ -20,7 +21,7 @@ import { playGame, seedWhere } from "./openPlayScript";
 
 describe("M9 打磨：战报伤害输出统计与中途 survivedTps（§22）", () => {
   it("回放统计双方伤害输出：射击实际扣伤归因到攻击方与目标，无回放时显式缺省", () => {
-    const base = makeDeployedState();
+    const base = makeDeployedState({ cp: { alpha: 0, beta: 0 } });
     let chosen: { initial: GameState; state: GameState; step: ReplayStep; lost: number } | null = null;
     for (let i = 0; i < 500 && chosen === null; i++) {
       const initial: GameState = { ...base, rng: { seed: `m9-dmg-${i}`, drawn: 0 } };
@@ -103,7 +104,7 @@ describe("M9 打磨：战报伤害输出统计与中途 survivedTps（§22）", 
       rangeIn: null,
       rules: [{ type: "hot" }],
     };
-    const base = makeDeployedState();
+    const base = makeDeployedState({ cp: { alpha: 0, beta: 0 } });
     base.operatives = base.operatives.map((o) =>
       o.id === "a1" ? { ...o, weapons: [hotGun] } : o,
     );
@@ -165,7 +166,7 @@ describe("M9 打磨：战报伤害输出统计与中途 survivedTps（§22）", 
       rangeIn: null,
       rules: [{ type: "blast", x: 2 }],
     };
-    const base = makeDeployedState();
+    const base = makeDeployedState({ cp: { alpha: 0, beta: 0 } });
     base.operatives = base.operatives.map((o) => {
       if (o.id === "a1") return { ...o, position: { x: 4, y: 10 }, weapons: [blastGun] };
       if (o.id === "a2") return { ...o, position: { x: 13.5, y: 10 } };

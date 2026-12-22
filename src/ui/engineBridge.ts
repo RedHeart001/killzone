@@ -28,11 +28,13 @@ import { AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS } from "../data/angelsOfDeath";
 import type { PloyKind } from "../data/team";
 import { TEAM_CHAPTER_TACTICS, TEAM_REGISTRY } from "../data/teams";
 import { normalizeChapterTactics, type Roster } from "../data/roster";
+import { UNIVERSAL_PLOYS } from "../data/ploys";
 import { exportRos, importRos } from "../data/ros";
 import { exportRosz, importRosz, isZipArchive } from "../data/rosz";
 import { accessPointWalls } from "../engine/access";
 import {
   charge,
+  commandReRoll,
   dash,
   deploy,
   effectiveMoveIn,
@@ -249,7 +251,24 @@ export function findTeamPloy(teamId: string, ployId: string): TeamPloyChoice | n
  * 未登记 id（如旧夹具的 gambit-demo）回落 id 本身。
  */
 export function ployDisplayName(teamId: string, ployId: string): string {
-  const ploy = findTeamPloy(teamId, ployId);
+  const ploy =
+    findTeamPloy(teamId, ployId) ??
+    (() => {
+      const universal = UNIVERSAL_PLOYS.find((p) => p.id === ployId);
+      return universal
+        ? {
+            id: universal.id,
+            name: universal.name,
+            kind: universal.kind,
+            cpCost: universal.cpCost,
+            phase: universal.phase,
+            text: universal.text,
+            source: universal.source,
+            implemented: universal.implemented,
+            effects: [...universal.effects],
+          }
+        : null;
+    })();
   if (!ploy) return ployId;
   return ploy.implemented ? ploy.name : `${ploy.name}（效果未接入）`;
 }
@@ -485,6 +504,27 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
       }
     }
   } else if (state.subPhase === "firefight") {
+    // 掷骰响应窗口（Command Re-roll，Stage 61 §66）：为轮到的阵营生成对其可重掷骰子的候选；
+    // 放弃候选由 AI enumerateCandidates（pass_command_reroll）提供；合法性与 CP 由引擎闸门过滤。
+    if (state.pendingRollWindow !== undefined) {
+      const window = state.pendingRollWindow;
+      const team = window.turn;
+      const pool: "attack" | "defence" = window.kind === "shoot_defence" ? "defence" : "attack";
+      const dice =
+        window.kind === "shoot_attack"
+          ? window.attackPool.dice
+          : window.kind === "shoot_defence"
+            ? window.defencePool.dice
+            : team === window.attackerTeam
+              ? window.attackerPool.dice
+              : window.defenderPool.dice;
+      dice.forEach((die, index) => {
+        if (!die.rerolled) {
+          out.push(commandReRoll(team, params, pool, index, `rule:commandReRoll:${team}:${pool}:${index}`));
+        }
+      });
+      return out;
+    }
     if (state.pendingUnendingBloodshed !== undefined) {
       const pending = state.pendingUnendingBloodshed;
       const isAttacker = pending.operativeId === pending.attackerId;
@@ -1436,6 +1476,9 @@ export function pendingTeam(state: GameState): TeamId | null {
     if (Object.keys(state.dropZones).length === 0) return state.initiative ?? state.activeTeam;
     return state.activeTeam ?? state.initiative;
   }
+  // 响应窗口优先：窗口可能属于非当前激活方（如防守方使用 Command Re-roll / 己方 KHORNE 失能前响应）。
+  if (state.pendingRollWindow !== undefined) return state.pendingRollWindow.turn;
+  if (state.pendingUnendingBloodshed !== undefined) return state.pendingUnendingBloodshed.team;
   if (state.guardWindow !== null) return state.guardWindow;
   if (state.pendingMove !== null) {
     const op = findOperative(state, state.pendingMove.actorId);

@@ -65,6 +65,8 @@ export const ACTION_KINDS = [
   "on_guard_interrupt", // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
   "skip_guard", // 放弃 on guard 打断窗口
   "skip_unending_bloodshed", // 放弃 KHORNE 失能前反击窗口（[LG] p.7）
+  "command_re_roll", // Command Re-roll：掷骰窗口重掷自己的一枚骰子（actorId 为阵营 id；[LR] p.1）
+  "pass_command_reroll", // 放弃当前掷骰窗口（或本窗口本方的重掷机会）
   "spend_cp",
   "end_activation",
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
@@ -517,6 +519,106 @@ export interface PendingUnendingBloodshedState {
   interruptedTeam?: TeamId;
 }
 
+/**
+ * 掷骰响应窗口（Command Re-roll，[LR] p.1；Stage 61 §66）。
+ * 掷完攻击骰或防御骰后、保留/结算前暂停；拥有骰子的一方可支付 1CP 重掷自己的一枚骰子
+ * （每枚骰只能重掷一次；同一窗口可对不同骰子多次使用；Fight 双方按 initiative 起手交替）。
+ * 可选状态：只在仍有可重掷骰子且可行动方 CP 足够时写入；旧状态不含该键。
+ */
+
+/** 掷骰窗口里的单颗骰子（可序列化；自动保留的 Accurate / cover 骰不在此列）。 */
+export interface RollWindowDie {
+  value: number;
+  state: "normal" | "critical" | "fail";
+  rerolled: boolean;
+}
+
+/** 攻击骰池快照（含已自动重掷的骰子；rolledValues 记全部实际掷出的骰面，按时间顺序）。 */
+export interface RollWindowAttackPool {
+  dice: RollWindowDie[];
+  accurate: number;
+  hitStat: number;
+  lethal: number | null;
+  rolledValues: number[];
+}
+
+/** 防御骰池快照（不含 cover 直接保留的骰子）。 */
+export interface RollWindowDefencePool {
+  dice: RollWindowDie[];
+  coverNormals: number;
+  coverCriticals: number;
+}
+
+/** 射击序列尚未结算的目标（保持原结算顺序；coverOverride 按原口径）。 */
+export interface RollWindowPendingTarget {
+  targetId: string;
+  coverOverride?: boolean;
+}
+
+export interface ShootRollWindowCommon {
+  actionKind: "shoot" | "on_guard_interrupt";
+  /** 原动作的行动者（干员 id）与阵营。 */
+  actorId: string;
+  actorTeam: TeamId;
+  counteracting: boolean;
+  attackerTeam: TeamId;
+  defenderTeam: TeamId;
+  /** 当前可行动方（必须等于本窗口可响应的阵营）。 */
+  turn: TeamId;
+  /** 本窗口连续 pass 的阵营。 */
+  passed: TeamId[];
+  /** 仅 on guard 打断：被打断的原激活干员与阵营（窗口关闭后收尾用）。 */
+  interruptedOperativeId?: string;
+  interruptedTeam?: TeamId;
+  attackerId: string;
+  targetId: string;
+  /** 本序列所选远程武器 id（Malignant Aura 等按原规则另行叠加）。 */
+  weaponId: string;
+  /** 当前序列的掩体结论（已按 coverOverride 或 inCover 计算）。 */
+  inCover: boolean;
+  /** 动作级 Hit 变差（Point-blank shot 等）。 */
+  hitWorsen: number;
+  malignantAura: boolean;
+  /** 当前序列之后仍需结算的目标队列。 */
+  remainingTargets: RollWindowPendingTarget[];
+  /** 整次动作末尾 Hot 判定的有效 Hit 修正（含 quicksilver 等，窗口打开时锁定）。 */
+  hotWorsen: number;
+}
+
+export type PendingShootRollWindow =
+  | (ShootRollWindowCommon & { kind: "shoot_attack"; attackPool: RollWindowAttackPool })
+  | (ShootRollWindowCommon & {
+      kind: "shoot_defence";
+      /** 攻击骰窗口关闭后、进入防御骰窗口时的最终攻击骰结果。 */
+      attackResult: AttackDiceResult;
+      defencePool: RollWindowDefencePool;
+    });
+
+export interface FightRollWindowCommon {
+  kind: "fight_attack";
+  actionKind: "fight" | "hatchway_fight" | "on_guard_interrupt";
+  actorId: string;
+  actorTeam: TeamId;
+  counteracting: boolean;
+  attackerTeam: TeamId;
+  defenderTeam: TeamId;
+  turn: TeamId;
+  passed: TeamId[];
+  interruptedOperativeId?: string;
+  interruptedTeam?: TeamId;
+  attackerId: string;
+  defenderId: string;
+  attackerWeaponId: string;
+  defenderWeaponId: string;
+  shockAssault: boolean;
+  defenderCannotRetaliate: boolean;
+  attackerPool: RollWindowAttackPool;
+  defenderPool: RollWindowAttackPool;
+}
+
+export type PendingFightRollWindow = FightRollWindowCommon;
+export type PendingRollWindowState = PendingShootRollWindow | PendingFightRollWindow;
+
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
   edition: string;
@@ -569,6 +671,11 @@ export interface GameState {
    * 可选键：只在失能的 LEGIONARY KHORNE 尚有未结算成功、CP 足够且本 TP 未用时写入。
    */
   pendingUnendingBloodshed?: PendingUnendingBloodshedState;
+  /**
+   * 掷骰后响应窗口（Command Re-roll，Stage 61 §66）。可选键：只在掷骰后仍有可重掷骰子、
+   * 相关方 CP 足够时写入；旧状态不含该键，状态哈希不变。与 pendingUnendingBloodshed 互斥。
+   */
+  pendingRollWindow?: PendingRollWindowState;
   /**
    * Infernal Pact（[LG] p.3, p.11）：每队每场一次的使用记录。
    * 可选键：只在某队首次使用后写入（覆盖本局所有阵营的 boolean key）；
@@ -792,12 +899,22 @@ export type ActionSpec =
     }
   | {
       id: string;
+      kind: "command_re_roll";
+      actorId: string;
+      /** 重掷攻击骰池还是防御骰池（按窗口可行动方与窗口类型判定归属阵营）。 */
+      pool: "attack" | "defence";
+      /** 骰池下标（0 起）。 */
+      dieIndex: number;
+    }
+  | {
+      id: string;
       kind:
         | "guard"
         | "end_activation"
         | "counteract"
         | "skip_guard"
         | "skip_unending_bloodshed"
+        | "pass_command_reroll"
         | "skip_counteract"
         | "pass_gambit"
         | "start_deployment"

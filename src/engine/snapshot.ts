@@ -229,6 +229,36 @@ function validateAttackDiceAt(value: unknown, path: string): void {
   rolled.forEach((die, index) => integerAt(die, `${path}.rolledValues[${index}]`, 1, 6));
 }
 
+const ROLL_WINDOW_DIE_STATES = ["normal", "critical", "fail"] as const;
+
+function validateRollWindowDiceListAt(value: unknown, path: string): void {
+  const list = arrayAt(value, path);
+  list.forEach((raw, index) => {
+    const diePath = `${path}[${index}]`;
+    const die = recordAt(raw, diePath);
+    integerAt(die.value, `${diePath}.value`, 1, 6);
+    oneOfAt(die.state, ROLL_WINDOW_DIE_STATES, `${diePath}.state`);
+    booleanAt(die.rerolled, `${diePath}.rerolled`);
+  });
+}
+
+function validateRollWindowAttackPoolAt(value: unknown, path: string): void {
+  const pool = recordAt(value, path);
+  validateRollWindowDiceListAt(pool.dice, `${path}.dice`);
+  integerAt(pool.accurate, `${path}.accurate`, 0);
+  numberAt(pool.hitStat, `${path}.hitStat`);
+  if (pool.lethal !== null) integerAt(pool.lethal, `${path}.lethal`, 1);
+  const rolled = arrayAt(pool.rolledValues, `${path}.rolledValues`);
+  rolled.forEach((die, index) => integerAt(die, `${path}.rolledValues[${index}]`, 1, 6));
+}
+
+function validateRollWindowDefencePoolAt(value: unknown, path: string): void {
+  const pool = recordAt(value, path);
+  validateRollWindowDiceListAt(pool.dice, `${path}.dice`);
+  integerAt(pool.coverNormals, `${path}.coverNormals`, 0);
+  integerAt(pool.coverCriticals, `${path}.coverCriticals`, 0);
+}
+
 function teamKeysRecordAt(value: unknown, teams: readonly string[], path: string): Record<string, unknown> {
   const record = recordAt(value, path);
   for (const team of teams) {
@@ -789,10 +819,127 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     if (phase !== "turning_point" || subPhase !== "firefight") {
       throw new SnapshotError(`快照字段 ${path} 仅在 firefight 子阶段允许`);
     }
+    if (rawPending !== null || guardWindow !== null || state.pendingRollWindow !== undefined) {
+      throw new SnapshotError(`快照字段 ${path} 存在时不能同时有 pendingMove、guardWindow 或 pendingRollWindow`);
+    }
+    void actorTeam;
+  }
+
+  if (state.pendingRollWindow !== undefined) {
+    const path = "state.pendingRollWindow";
+    const pending = recordAt(state.pendingRollWindow, path);
+    const kind = oneOfAt(
+      pending.kind,
+      ["shoot_attack", "shoot_defence", "fight_attack"] as const,
+      `${path}.kind`,
+    );
+    const actionKind = oneOfAt(
+      pending.actionKind,
+      ["shoot", "on_guard_interrupt", "fight", "hatchway_fight"] as const,
+      `${path}.actionKind`,
+    );
+    if (kind === "fight_attack") {
+      if (actionKind !== "fight" && actionKind !== "hatchway_fight" && actionKind !== "on_guard_interrupt") {
+        throw new SnapshotError(`快照字段 ${path}.actionKind=${actionKind} 与 fight_attack 窗口不符`);
+      }
+    } else if (actionKind !== "shoot" && actionKind !== "on_guard_interrupt") {
+      throw new SnapshotError(`快照字段 ${path}.actionKind=${actionKind} 与 shoot 窗口不符`);
+    }
+    const teamOf = (id: string): string | undefined => {
+      const rawOp = operativesRaw.find((raw) => isRecord(raw) && raw.id === id);
+      return isRecord(rawOp) && typeof rawOp.team === "string" ? rawOp.team : undefined;
+    };
+    const actorId = nonEmptyStringAt(pending.actorId, `${path}.actorId`);
+    if (!operativeIds.has(actorId)) throw new SnapshotError(`快照字段 ${path}.actorId 引用了不存在的干员 ${actorId}`);
+    const actorTeam = oneOfAt(pending.actorTeam, teams, `${path}.actorTeam`);
+    if (teamOf(actorId) !== actorTeam) throw new SnapshotError(`快照字段 ${path}.actorTeam 与行动者阵营不一致`);
+    booleanAt(pending.counteracting, `${path}.counteracting`);
+    const attackerTeam = oneOfAt(pending.attackerTeam, teams, `${path}.attackerTeam`);
+    const defenderTeam = oneOfAt(pending.defenderTeam, teams, `${path}.defenderTeam`);
+    const turn = oneOfAt(pending.turn, teams, `${path}.turn`);
+    const passed = stringArrayAt(pending.passed, `${path}.passed`);
+    for (const team of passed) {
+      if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path}.passed 含未知阵营 ${team}`);
+    }
+    const attackerId = nonEmptyStringAt(pending.attackerId, `${path}.attackerId`);
+    if (!operativeIds.has(attackerId)) {
+      throw new SnapshotError(`快照字段 ${path}.attackerId 引用了不存在的干员 ${attackerId}`);
+    }
+    if (teamOf(attackerId) !== attackerTeam) {
+      throw new SnapshotError(`快照字段 ${path}.attackerTeam 与攻击方阵营不一致`);
+    }
+    if (pending.interruptedOperativeId !== undefined) {
+      const interruptedId = nonEmptyStringAt(
+        pending.interruptedOperativeId,
+        `${path}.interruptedOperativeId`,
+      );
+      if (!operativeIds.has(interruptedId)) {
+        throw new SnapshotError(`快照字段 ${path}.interruptedOperativeId 引用了不存在的干员 ${interruptedId}`);
+      }
+      oneOfAt(pending.interruptedTeam, teams, `${path}.interruptedTeam`);
+    } else if (pending.interruptedTeam !== undefined) {
+      throw new SnapshotError(`快照字段 ${path}.interruptedTeam 缺少 interruptedOperativeId`);
+    }
+
+    if (kind === "fight_attack") {
+      const defenderId = nonEmptyStringAt(pending.defenderId, `${path}.defenderId`);
+      if (!operativeIds.has(defenderId)) {
+        throw new SnapshotError(`快照字段 ${path}.defenderId 引用了不存在的干员 ${defenderId}`);
+      }
+      if (teamOf(defenderId) !== defenderTeam) {
+        throw new SnapshotError(`快照字段 ${path}.defenderTeam 与防守方阵营不一致`);
+      }
+      if (turn !== attackerTeam && turn !== defenderTeam) {
+        throw new SnapshotError(`快照字段 ${path}.turn 应为攻击方或防守方阵营`);
+      }
+      nonEmptyStringAt(pending.attackerWeaponId, `${path}.attackerWeaponId`);
+      nonEmptyStringAt(pending.defenderWeaponId, `${path}.defenderWeaponId`);
+      booleanAt(pending.shockAssault, `${path}.shockAssault`);
+      booleanAt(pending.defenderCannotRetaliate, `${path}.defenderCannotRetaliate`);
+      validateRollWindowAttackPoolAt(pending.attackerPool, `${path}.attackerPool`);
+      validateRollWindowAttackPoolAt(pending.defenderPool, `${path}.defenderPool`);
+    } else {
+      const targetId = nonEmptyStringAt(pending.targetId, `${path}.targetId`);
+      if (!operativeIds.has(targetId)) {
+        throw new SnapshotError(`快照字段 ${path}.targetId 引用了不存在的干员 ${targetId}`);
+      }
+      if (teamOf(targetId) !== defenderTeam) {
+        throw new SnapshotError(`快照字段 ${path}.defenderTeam 与目标阵营不一致`);
+      }
+      if (kind === "shoot_attack" && turn !== attackerTeam) {
+        throw new SnapshotError(`快照字段 ${path}.turn 应为攻击骰所有者 ${attackerTeam}`);
+      }
+      if (kind === "shoot_defence" && turn !== defenderTeam) {
+        throw new SnapshotError(`快照字段 ${path}.turn 应为防御骰所有者 ${defenderTeam}`);
+      }
+      nonEmptyStringAt(pending.weaponId, `${path}.weaponId`);
+      booleanAt(pending.inCover, `${path}.inCover`);
+      numberAt(pending.hitWorsen, `${path}.hitWorsen`);
+      booleanAt(pending.malignantAura, `${path}.malignantAura`);
+      numberAt(pending.hotWorsen, `${path}.hotWorsen`);
+      const remaining = arrayAt(pending.remainingTargets, `${path}.remainingTargets`);
+      remaining.forEach((rawItem, index) => {
+        const itemPath = `${path}.remainingTargets[${index}]`;
+        const item = recordAt(rawItem, itemPath);
+        const targetId2 = nonEmptyStringAt(item.targetId, `${itemPath}.targetId`);
+        if (!operativeIds.has(targetId2)) {
+          throw new SnapshotError(`快照字段 ${itemPath}.targetId 引用了不存在的干员 ${targetId2}`);
+        }
+        if (item.coverOverride !== undefined) booleanAt(item.coverOverride, `${itemPath}.coverOverride`);
+      });
+      if (kind === "shoot_attack") {
+        validateRollWindowAttackPoolAt(pending.attackPool, `${path}.attackPool`);
+      } else {
+        validateAttackDiceAt(pending.attackResult, `${path}.attackResult`);
+        validateRollWindowDefencePoolAt(pending.defencePool, `${path}.defencePool`);
+      }
+    }
+    if (phase !== "turning_point" || subPhase !== "firefight") {
+      throw new SnapshotError(`快照字段 ${path} 仅在 firefight 子阶段允许`);
+    }
     if (rawPending !== null || guardWindow !== null) {
       throw new SnapshotError(`快照字段 ${path} 存在时不能同时有 pendingMove 或 guardWindow`);
     }
-    void actorTeam;
   }
 
   // 阶段边界不变量

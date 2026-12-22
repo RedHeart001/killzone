@@ -17,13 +17,14 @@ import {
 import {
   applyStun,
   cloneState,
-  commit,
+  commit as commitRaw,
   effectiveApl,
   expireStunOnActivationEnd,
   findOperative,
   inCover,
   isVisible,
 } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { stateHash } from "../src/engine/canonical";
 import { d6At } from "../src/engine/rng";
 import type { ActionKind, GameState, Operative, Point, Weapon, WeaponRule } from "../src/engine/types";

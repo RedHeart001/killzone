@@ -535,6 +535,37 @@ function moveDistanceText(op: Operative | undefined, to: Point | undefined): str
 }
 
 /** 动作的中文可读标签（只读 ActionSpec，不执行动作）。 */
+function rollWindowTurnDice(window: NonNullable<GameState["pendingRollWindow"]>): {
+  team: TeamId;
+  pool: "attack" | "defence";
+  dice: { value: number; state: "normal" | "critical" | "fail"; rerolled: boolean }[];
+} | null {
+  if (window.kind === "shoot_attack") {
+    return { team: window.attackerTeam, pool: "attack", dice: window.attackPool.dice };
+  }
+  if (window.kind === "shoot_defence") {
+    return { team: window.defenderTeam, pool: "defence", dice: window.defencePool.dice };
+  }
+  if (window.turn === window.attackerTeam) {
+    return { team: window.turn, pool: "attack", dice: window.attackerPool.dice };
+  }
+  if (window.turn === window.defenderTeam) {
+    return { team: window.turn, pool: "attack", dice: window.defenderPool.dice };
+  }
+  return null;
+}
+
+function rollWindowDiceSummary(window: NonNullable<GameState["pendingRollWindow"]>): string {
+  const entry = rollWindowTurnDice(window);
+  if (!entry) return "";
+  const stateLabel = (s: "normal" | "critical" | "fail"): string =>
+    s === "fail" ? "失败" : s === "critical" ? "critical" : "normal";
+  const parts = entry.dice.map(
+    (d, i) => `#${i + 1}=${d.value}(${stateLabel(d.state)}${d.rerolled ? "·已重掷" : ""})`,
+  );
+  return `${entry.pool === "defence" ? "防御骰" : "攻击骰"}：${parts.join(" ") || "无可重掷骰子"}`;
+}
+
 export function describeAction(action: Action, state: GameState, params: RuleParams): string {
   const spec = actionSpecOf(action);
   const actor = actorDisplay(state, action.actorId);
@@ -609,6 +640,18 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `${teamLabel(action.actorId)} 跳过 Guard 打断窗口`;
     case "skip_unending_bloodshed":
       return `${teamLabel(action.actorId)} 放弃 Unending Bloodshed 失能前反击`;
+    case "command_re_roll": {
+      const window = state.pendingRollWindow;
+      const dice = window ? rollWindowTurnDice(window)?.dice : undefined;
+      const die = dice?.[spec.dieIndex];
+      const label = spec.pool === "defence" ? "防御骰" : "攻击骰";
+      const dieText = die
+        ? `（当前 ${die.value} · ${die.state === "fail" ? "失败" : die.state === "critical" ? "critical" : "normal"}）`
+        : "";
+      return `${teamLabel(action.actorId)} 使用 Command Re-roll：重掷${label} #${spec.dieIndex + 1}${dieText}`;
+    }
+    case "pass_command_reroll":
+      return `${teamLabel(action.actorId)} 放弃 Command Re-roll（结束本次掷骰响应）`;
     case "counteract":
       return `反制：${actor}（免费 1AP 动作）`;
     case "skip_counteract":
@@ -720,7 +763,10 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
       }
     } else {
       title = `第 ${state.tp} / ${params.turningPoints} TP · 火拼阶段`;
-      if (state.pendingUnendingBloodshed !== undefined) {
+      if (state.pendingRollWindow !== undefined) {
+        const window = state.pendingRollWindow;
+        subtitle = `掷骰响应窗口（Command Re-roll）：${teamLabel(window.turn)} 可支付 ${params.ployCostCp}CP 重掷其一枚己方骰子（每枚骰只能重掷一次），或放弃。${rollWindowDiceSummary(window)}`;
+      } else if (state.pendingUnendingBloodshed !== undefined) {
         const pending = state.pendingUnendingBloodshed;
         const isAttacker = pending.operativeId === pending.attackerId;
         const normals = isAttacker ? pending.attackerNormals : pending.defenderNormals;
@@ -1299,7 +1345,9 @@ export function buildActionBar(
   selectedOperativeId: string | null,
   moveMode: MovePreviewKind | null,
 ): ActionBarVM {
-  const focusActorId = state.pendingUnendingBloodshed
+  const focusActorId = state.pendingRollWindow
+    ? state.pendingRollWindow.actorId
+    : state.pendingUnendingBloodshed
     ? state.pendingUnendingBloodshed.operativeId
     : state.guardWindow
     ? (state.operatives.find(
@@ -1343,7 +1391,9 @@ export function buildActionBar(
     if (
       action.kind === "strategic_gambit" ||
       action.kind === "firefight_ploy" ||
-      action.kind === "skip_unending_bloodshed"
+      action.kind === "skip_unending_bloodshed" ||
+      action.kind === "command_re_roll" ||
+      action.kind === "pass_command_reroll"
     ) {
       push("ploy", optionOf(action, index, { group: "ploy" }));
       return;
@@ -1398,6 +1448,8 @@ export function buildActionBar(
   let ployHint: string | undefined;
   if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "gambits") {
     ployHint = `Strategy ploy：消耗 ${params.ployCostCp}CP，每个战略诡计每 TP 限一次。`;
+  } else if (state.pendingRollWindow !== undefined) {
+    ployHint = `掷骰响应：支付 ${params.ployCostCp}CP 的 Command Re-roll 重掷自己的一枚骰子（每枚骰只能重掷一次；不受每 TP 一次限制），或放弃。${rollWindowDiceSummary(state.pendingRollWindow)}`;
   } else if (state.pendingUnendingBloodshed !== undefined) {
     ployHint = `失能前响应：用 ${params.ployCostCp}CP 的 Unending Bloodshed 选择一枚未结算成功反击，或放弃；响应结束后才移除失能者。`;
   } else if (state.phase === "turning_point" && state.subPhase === "firefight") {

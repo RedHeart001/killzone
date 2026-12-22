@@ -245,3 +245,25 @@ export const ANGEL_OF_DEATH_PLOYS: readonly TeamPloy[] = [
     effects: [],
   },
 ];
+
+
+/**
+ * 通用 Firefight ploy：Command Re-roll（[LR] p.1，Stage 61 §66）。
+ * 所有队伍可用、不受「每 TP 每种一次」限制（不写入 firefightPloysUsed，仅按次扣 1CP）。
+ * 不挂在任何队伍的 ploys 列表上；界面/测试按 id 读取本条数据。
+ */
+export const COMMAND_RE_ROLL: TeamPloy = {
+  id: "command_re_roll",
+  name: "COMMAND RE-ROLL",
+  kind: "firefight",
+  faction: "universal",
+  cpCost: 1,
+  phase: "firefight:roll",
+  text: "Use this firefight ploy when you are rolling your attack or defence dice. You can re-roll one of your dice.",
+  source: "[LR] p.1",
+  implemented: true,
+  effects: ["reroll_one_own_attack_or_defence_die"],
+};
+
+/** 所有通用 ploy（不隶属任何队伍定义；目前仅 Command Re-roll）。 */
+export const UNIVERSAL_PLOYS: readonly TeamPloy[] = [COMMAND_RE_ROLL];

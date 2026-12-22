@@ -5,30 +5,31 @@
 > 最新 HEAD：`fd93bf2`（Stage 60）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
-## 0. 最近完成：Stage 60（Angels of Death ploys 数据 + Shock Assault，已实现并验收）
+## 0. 最近完成：Stage 61（Command Re-roll + 通用掷骰后响应窗口，已实现并验收）
 
-> 记录时间：2026-12-22。Stage 60 已通过本地全量验收；Angels of Death 8 条 ploy 已登记数据，其中 Shock Assault 效果已接入。
+> 记录时间：2026-12-22。Stage 61 按 PLAN.md 拆为 61A（Shoot 攻击/防御骰窗口，§66）与 61B（Fight 双方攻击骰交替窗口，§67），均已通过本地全量验收；所有队伍通用的 Command Re-roll 至此接入。
 
-- **前置资料核查（S3 暂缓）**：渲染核对 `approved_ops_2026.pdf` 的 6 张 Hivesprawl 地图（仅图片 + 网格、无文本坐标），且 Hivesprawl 特殊地形未建模，按「不编造坐标」纪律不注册生产任务；Stage 60 转为已具备本地官方来源的 Angels of Death ploys 首批。
-- **数据**：`src/data/ploys.ts` 新增 `ANGEL_OF_DEATH_PLOYS`（[AOD] p.6–7，Strategy 4 + Firefight 4，含原文/费用/时机/页码）；`src/data/teams.ts` 挂到 `ANGELS_OF_DEATH_TEAM.ploys`；仅 `shock_assault` 标 `implemented: true`，其余 7 条保留「效果未接入」占位。
-- **Shock Assault 实现**：
-  - `src/engine/types.ts` / `actionSpec.ts`：Fight 的 `ActionSpec` 新增条件可选 `shockAssault?: true`，仅接受缺省或 `true`，可校验并重建。
-  - `src/engine/actions.ts` / `engine.ts`：新增 `shockAssaultTriggerError`；`fight(..., { shockAssault: true })` 为可选变体，额外 +1CP（`cpReason: "firefight_ploy"`），成功时写 `firefightPloysUsed`；要求 Firefight、非反制、当前激活者含 ANGEL OF DEATH、本次激活已 Charge、本 TP 未用且 CP 足够；独立 `firefight_ploy("shock_assault")` 与错误场景均拒绝。
-  - `src/engine/combat.ts`：`resolveFight` 支持 `shockAssault`：本序列攻击方近战武器临时获得 Shock（不重复追加、不改状态），首次实际 Strike +1 伤害（上限 7），Block 不消耗；Shock 按既有口径弃对方成功，RESOLUTE 仍免疫；后续 Disgusting Vigour/观察者/日志同口径。
-  - `src/ui/engineBridge.ts` / `viewModel.ts`：`ployCandidates` 为已 Charge 且未用的当前激活 ANGEL OF DEATH 干员生成带 `shockAssault: true` 的 Fight 变体候选（目标 × 双方近战武器），不再生成独立占位；`describeAction` 追加「· SHOCK ASSAULT」，成本显示「1AP + 1CP」。
-  - `src/ai/*`：AI 候选枚举保持不生成 Shock Assault 变体，旧 AI 对局与冻结回放不变。
+- **规则依据**：`[LR] p.1` Command Re-roll 原文 + 核心规则掷骰/重掷/ploy 总则（Wahapedia 二手转录，2026-12-22 抓取，与本地 Lite Rules 互证，待官方核心书复核）：任何骰子不得重掷超过一次、必须接受新结果、重掷发生在保留/弃置前；除 Command Re-roll 外 firefight ploy 每 TP 每种一次；多名玩家可重掷时从 initiative 方起交替；掷骰前自动保留的骰子（cover save / Accurate 等）不能重掷。
+- **数据**：`src/data/ploys.ts` 新增通用 `COMMAND_RE_ROLL` 与 `UNIVERSAL_PLOYS`（1CP、firefight、`faction:"universal"`、不挂队伍列表、不写 `firefightPloysUsed`）；`ployDisplayName` 兼容通用表。
+- **状态/动作**：新增可选 `GameState.pendingRollWindow`（`shoot_attack` / `shoot_defence` / `fight_attack`，含骰池、轮次/连续 pass、序列剩余目标或双方武器/骰池、原动作收尾元数据）；与 `pendingUnendingBloodshed` / `pendingMove` / `guardWindow` 互斥。新增 `command_re_roll`（spec：pool + dieIndex，1CP、`cpReason:"command_re_roll"`）与 `pass_command_reroll`（0AP/0CP）；`ActionSpec`/`actionFromSpec`/快照/回放全接入。
+- **掷骰池与 Shoot 分段（§66）**：`combat.ts` 拆出 `rollAttackDiceWithPool`/`attackResultFromPool`、`rollDefenceDiceWithPool`/`defenceResultFromPool`（原 `rollAttackDice`/`rollDefenceDice` 输出不变）；Devastating/Stun 延后到攻击骰窗口关闭后，分配/Disgusting Vigour/扣伤/移除延后到防御骰窗口关闭后；Fickle Fates 第二段按「保留阶段」在防御骰窗口关闭后计算；Accurate/cover 直接保留骰不进池、不可重掷。Shoot 主目标与 Blast/Torrent 次要目标逐序列独立开窗；Hot 在整次动作末尾只掷一次。
+- **Fight 分段与交替（§67）**：`resolveFight` 拆为 `rollFightPools` + `resolveFightFromAttackDice`（原一次性输出不变），实际动作走 `resolveFightWithRollWindows`；双方攻击骰掷完后开窗，从 initiative 方起手交替（仅一方有资格时从该方起）；重掷后优先轮到另一方，所有仍有资格阵营连续 pass 时关闭；窗口关闭后重算最终攻击骰（含 Shock Assault 临时 Shock 等）并继续 Strike/Block 与 Unending Bloodshed。`on_guard_interrupt`、`hatchway_fight`、反制中的 Shoot/Fight 全部接入并在窗口关闭后补做原收尾。
+- **CP 时序与收尾**：`command_re_roll.apply` 先在克隆状态扣 CP 再继续结算（避免继续结算为下一目标/防御骰误用旧 CP 开窗），`payCost` 以同一数值覆盖并写 `command_re_roll` 台账，不重复扣费；窗口存在或刚关闭时 `commit` 延后目标控制刷新、激活结束/交接与 on guard 收尾，最后一道掷骰窗口关闭且未打开新窗口时由 `finishRollWindowAction` 补做原动作收尾。
+- **界面/AI**：窗口期间 `legalActionsFor` 只提供 `command_re_roll`（每枚可重掷骰一枚按钮，1CP）与 `pass_command_reroll`（免费）；阶段指示器与 Ploy 区提示显示掷骰响应窗口、骰面与 CP 口径；`pendingTeam` 优先返回窗口 `turn`（并补上 Unending 窗口阵营），保证单阵营 AI 接管不替人类 pass；AI `enumerateCandidates`/`fallbackAction` 在窗口期只确定性 pass，旧 AI 对局可复现完赛。
 - **测试与验收**：
-  - 新增 `tests/m9AodPloys.test.ts`（8 项）与 `tests/m9AodPloysUi.test.tsx`（1 项 jsdom 点击测试）；更新 `tests/m9Ploys.test.ts` 的 AOD ploysForTeam 断言。
-  - `pnpm typecheck` 通过；`pnpm test` **75 文件 / 771 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
-- **推送状态**：Stage 58/59 已推送至 `origin/main`；Stage 60 的 feat + docs 提交完成后推送。
-- **当前分支**：`main`；工作区干净。
+  - 新增 `tests/m9CommandReRoll.test.ts`（21 项）与 `tests/m9CommandReRollUi.test.tsx`（3 项 jsdom），覆盖精确 RNG 重掷、更差结果接受、同骰二次重掷拒绝、多次使用不写 `firefightPloysUsed`、CP 用尽自动关闭、Accurate/cover 保留骰、多目标 Blast 连续窗口及 CR 用尽不误开窗、防御骰窗口、Fight initiative 起手与交替/连续 pass、防守方不能 retaliate、Fight→Unending 衔接、快照往返/畸形拒绝、Shoot 与 Fight 逐步重放、AI 确定性 pass、UI 按钮与点击。
+  - 新增 `tests/rollWindowHelpers.ts`（`commitSettled` / `commitSettledWithSteps`）；14 个受影响既有测试文件改为自动 pass 掷骰窗口，个别重放/战报/`apply` 语义测试改为收集完整步骤或显式 CP=0。
+  - `pnpm typecheck` 通过；`pnpm test` **77 文件 / 795 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+  - 已知口径：Stage 61 之前录制且含 Shoot/Fight 的旧回放无窗口步骤，未做自动 pass 兼容（仓库内无此类存档；冻结 133 步回放不含 Shoot/Fight）。
+- **推送状态**：Stage 60 已推送至 `origin/main`；Stage 61 的 feat + docs 提交完成后推送。
+- **当前分支**：`main`。
 
 ## 1. 当前验证基线
 
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **75 个测试文件 / 771 项全部通过** |
+| `pnpm test` | **77 个测试文件 / 795 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -123,8 +124,11 @@
 | 58 | Malignant Aura：LEGIONARY NURGLE 的 Shoot 可选变体额外 1CP，本动作逐目标 3″ 内远程武器 Piercing 1；主目标与 Blast/Torrent 次要目标独立判定，复用 Implacable 扫描；UI 普通/光环 Shoot 双选项，反制可用，AI 不生成 | `b6cc178` |
 | 59 | Unending Bloodshed：Fight/Hatchway/on guard 中 LEGIONARY KHORNE 失能、移出战场前打开真实响应窗口（可选 normal/critical 未结算成功反击或放弃，1CP 仅使用时扣、每 TP 每方一次；双 KHORNE 依次响应；响应后才移除并接续原收尾；AI 只确定性放弃） | `27cc360` |
 | 60 | Angels of Death ploys 数据 + Shock Assault：登记 8 条 [AOD] ploy（仅 Shock Assault 接入）；Charge 后的同激活 Fight 可选变体额外 1CP，近战武器获 Shock、首次实际 Strike +1 伤害上限 7、Block 不消耗；独立 ploy 拒绝、AI 不生成、UI 标 1AP + 1CP | `fd93bf2` |
+| 61A/61B | Command Re-roll + 通用掷骰后响应窗口：可选 `pendingRollWindow`（Shoot 攻击/防御骰、Fight 双方攻击骰交替）、`command_re_roll` / `pass_command_reroll`（1CP/次、不写 firefightPloysUsed、每骰一次、可多次不同骰）、CP 用尽自动关闭、窗口关闭后继续原结算与收尾；UI 候选/阶段提示/成本、AI 只确定性 pass、单阵营接管 pendingTeam 修正；快照/回放/旧回放兼容 | 见 `git log` |
 
-### Stage 28–60 关键约定
+### Stage 28–61 关键约定
+
+- Stage 61（§66 Stage 61A / §67 Stage 61B）：新增可选 `GameState.pendingRollWindow`（`shoot_attack` / `shoot_defence` / `fight_attack`）与 `command_re_roll` / `pass_command_reroll` 动作；Command Re-roll 不写 `firefightPloysUsed`，只按次扣 `params.ployCostCp`（`cpReason: "command_re_roll"`），每枚骰只能重掷一次（含规则自动重掷过的骰子），Accurate/cover 等自动保留骰不进骰池；同一窗口可对不同骰多次使用，CP 用尽或无未重掷骰时自动关闭。Shoot 拆为攻击骰/防御骰两段窗口，Devastating/Stun 延后到攻击窗口关闭后、分配/伤害/Fickle Fates 保留转换延后到防御窗口关闭后；Fight 双方攻击骰掷完后开窗，从 initiative 方起手交替，重掷后优先另一方，所有有资格阵营连续 pass 关闭，再继续 Strike/Block 与 Unending Bloodshed。关闭最后窗口由 `finishRollWindowAction` 补做原动作收尾；`pendingRollWindow` 与 `pendingUnendingBloodshed` 互斥。`command_re_roll.apply` 先扣 CP 再继续结算以免旧 CP 误开下一窗口（`payCost` 同值覆盖并写台账）。窗口期 `activationGate` 仅放行窗口 `turn` 的 CR/pass；`pendingTeam` 优先返回窗口 `turn`（含 Unending 阵营）；AI 只确定性 pass；旧状态与冻结回放哈希不变。
 
 - Stage 60（§65）：`ANGEL_OF_DEATH_PLOYS` 登记 [AOD] p.6–7 共 8 条（仅 `shock_assault` `implemented: true`），挂到 `ANGELS_OF_DEATH_TEAM.ploys`。Shock Assault 不生成独立 `firefight_ploy`，入口为 `fight(..., { shockAssault: true })`，`ActionSpec` 条件可选 `shockAssault?: true`；`shockAssaultTriggerError` 要求 Firefight、非反制、当前激活者含 ANGEL OF DEATH、`actionsUsed` 含 charge、本 TP 未用、无 guardWindow/pendingMove、CP 足够；成本为 Fight AP + `params.ployCostCp`（`cpReason: "firefight_ploy"`），成功时写 `firefightPloysUsed`；`resolveFight` 为攻击方构造临时带 Shock 的近战武器副本，首次实际 Strike +1 伤害封顶 7，Block 不消耗，RESOLUTE 免疫 Shock，后续 Disgusting Vigour/观察者/日志同口径；UI 为已 Charge 的当前激活 AOD 干员生成变体候选，AI 不生成；旧状态/旧回放哈希不变。另：Approved Ops 2026 六张图均为 Hivesprawl 图片地图、无文本坐标且特殊地形未建模，S3 生产任务注册暂缓。
 
@@ -202,15 +206,21 @@
 ### 其它
 
 - 已加入 Angels of Death 数据并可选队伍对局（Stage 40/41）；其 **Astartes** 规则已接入（Stage 42）；**Chapter Tactics 8 项全部接入**（Stage 43：AGGRESSIVE / SHARPSHOOTER / SIEGE SPECIALIST 前半 Saturate / HARDY + 界面主/副选择；Stage 44：DUELLER / RESOLUTE / MOBILE；Stage 45：STEALTHY），**`Seek Light` 细分与 Light 地形掩体已于 Stage 47（§52）补齐**；**Stage 49（§54）接入 Fight assist 内核（含 SIEGE SPECIALIST 后半「敌方不能 assist」与 Butcher 第一条，AI 同口径）**；Angels of Death 8 条 ploy 数据已登记（Stage 60 §65，仅 Shock Assault 接入，其余 7 条待后续），Faction Equipment / 数据卡专属能力（Heroic Leader / Iron Halo / Doctrine Warfare / Chapter Veteran / Grenadier / Camo Cloak / OPTICS）尚未接入引擎；Stage 46 起 AI 效用估值已计入 Chapter Tactics（§51，期望近似与引擎同口径）；**官方基座 32/40mm 已于 Stage 48（§53）落地**（`baseMm` → `baseRadius`；冻结旧回放显式 1" 保持历史哈希；旧 1" 快照仍可导入）。`.ros` / `.rosz` 只支持 Legionaries 单 force 子集；**Stage 50（§55）已补齐界面 `.ros/.rosz` 导入导出入口与浏览器可用 ZIP（纯 TS inflate / stored-block DEFLATE / CRC32）**，导入后作为下一局待用军表，点「新开一局」生效，导出读取 `session.rosters`（快照恢复会话禁用）；仍无军表干员/装备编辑（队伍选择仍为两支已注册队伍的默认军表或导入军表）；`.rosz` 导出用 stored blocks 无压缩率收益、不写目录条目/extra/UTF-8 文件名 flag，导入不校验 CRC32、不解析 `.gst`。
-- `unique` 生产能力注册表为空；装备系统、数据卡专属能力（含 Butcher 免费 Charge 后半）尚未接入。**Stage 51（§56）已接入 S2 Ploy 框架与 Legionaries 8 条 ploy 数据/界面入口**，已实现 **Fickle Fates 第一段**（射击 ready 敌方 Balanced / 已有则 Relentless）与 **Blood for the Blood God 第二段**（KHORNE 近战两值 Dmg +1，上限 7）；**Stage 52（§57）新增接入 Implacable 两段**（射击友方 LEGIONARY 时 Piercing 1 → Piercing Crits 1；LEGIONARY NURGLE 无视 Injured 的 Hit/Move 变化）与 **Quicksilver Speed 两段**（本 TP 移动过的友方 LEGIONARY 近战/反击时敌方近战 Hit 变差 1；移动过的 LEGIONARY SLAANESH 被 6" 外射击时敌方武器 Hit 变差 1；均不与 Injured 叠加）；**Stage 53（§58）补齐 Blood for the Blood God 第一段**（非 KHORNE LEGIONARY 作为攻击方 fighting 时本次序列首次实际 strike +1 伤害、上限 7，Block 不消耗，不含 retaliating）与 **Fickle Fates 第二段**（ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success），并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段（`fickle_fates.text` 现为原文两段）；**Stage 54（§59）接入 Mutability and Change**（TZEENTCH 激活开始前：APL +1、不能重复同一动作；WARRIOR 的 Marks of Chaos 关键词保护挂起待 S5）与 **Sickening Captivation**（SLAANESH 激活中动作前后：选 4″ 内可见敌方，其下次激活结束前 APL −1），并为两条 ploy 补触发窗口/目标校验与 `targetId`；4 条 Strategy ploy 与 2 条 Firefight ploy 的全部已登记效果均已接入；剩余 Unending Bloodshed、Malignant Aura 两条 Firefight ploy 效果及其触发窗口校验、Command Re-roll 与 Angels of Death ploys 仍缺。**Stage 55（§60）已接入 Marks of Chaos 的四条静态被动**（KHORNE/TZEENTCH Severe、SLAANESH Move +1"、UNDIVIDED 6" 内 Ceaseless）；**Stage 56（§61）补齐 NURGLE Disgusting Vigour**（Normal Dmg ≥3 的未挡住 normal 命中 / normal strike 逐枚掷 1D6，5+ 该次 −1，固定策略按 Dmg−1 下限判断）；Marks of Chaos 五条被动全部接入；**Stage 57（§62）接入 Infernal Pact 与 Mutability 的 WARRIOR 本 TP Mark 锁**（每队每场一次、首个动作前改 Mark、WARRIOR 锁拒绝 Infernal Pact；新可选字段按需写入）；**Stage 58（§63）接入 Malignant Aura**（NURGLE Shoot 可选变体额外 1CP，本动作逐目标 3″ 内远程武器 Piercing 1，含次要目标、反制与 UI 双选项）；**Stage 59（§64）接入 Unending Bloodshed**（Fight 中途失能、移出战场前的真实响应窗口，失能者保留至响应结束）。Legionaries 8 条 ploy 至此全部接入；**Stage 60（§65）登记 Angels of Death 8 条 ploy 数据并接入 Shock Assault**（Charge 后同激活 Fight 可选变体额外 1CP：本序列近战武器 Shock、首次实际 Strike +1 伤害上限 7、Block 不消耗；独立 ploy 拒绝、UI 标 1AP + 1CP、AI 不生成）；Angels of Death 其余 7 条 ploy 与 Command Re-roll 仍缺。
+- `unique` 生产能力注册表为空；装备系统、数据卡专属能力（含 Butcher 免费 Charge 后半）尚未接入。**Stage 51（§56）已接入 S2 Ploy 框架与 Legionaries 8 条 ploy 数据/界面入口**，已实现 **Fickle Fates 第一段**（射击 ready 敌方 Balanced / 已有则 Relentless）与 **Blood for the Blood God 第二段**（KHORNE 近战两值 Dmg +1，上限 7）；**Stage 52（§57）新增接入 Implacable 两段**（射击友方 LEGIONARY 时 Piercing 1 → Piercing Crits 1；LEGIONARY NURGLE 无视 Injured 的 Hit/Move 变化）与 **Quicksilver Speed 两段**（本 TP 移动过的友方 LEGIONARY 近战/反击时敌方近战 Hit 变差 1；移动过的 LEGIONARY SLAANESH 被 6" 外射击时敌方武器 Hit 变差 1；均不与 Injured 叠加）；**Stage 53（§58）补齐 Blood for the Blood God 第一段**（非 KHORNE LEGIONARY 作为攻击方 fighting 时本次序列首次实际 strike +1 伤害、上限 7，Block 不消耗，不含 retaliating）与 **Fickle Fates 第二段**（ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success），并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段（`fickle_fates.text` 现为原文两段）；**Stage 54（§59）接入 Mutability and Change**（TZEENTCH 激活开始前：APL +1、不能重复同一动作；WARRIOR 的 Marks of Chaos 关键词保护挂起待 S5）与 **Sickening Captivation**（SLAANESH 激活中动作前后：选 4″ 内可见敌方，其下次激活结束前 APL −1），并为两条 ploy 补触发窗口/目标校验与 `targetId`；4 条 Strategy ploy 与 2 条 Firefight ploy 的全部已登记效果均已接入；（该时点尚未接入的 Unending Bloodshed、Malignant Aura、Command Re-roll 与 Angels of Death ploy 数据/Shock Assault 已由 Stage 58–61 补齐，见下。）**Stage 55（§60）已接入 Marks of Chaos 的四条静态被动**（KHORNE/TZEENTCH Severe、SLAANESH Move +1"、UNDIVIDED 6" 内 Ceaseless）；**Stage 56（§61）补齐 NURGLE Disgusting Vigour**（Normal Dmg ≥3 的未挡住 normal 命中 / normal strike 逐枚掷 1D6，5+ 该次 −1，固定策略按 Dmg−1 下限判断）；Marks of Chaos 五条被动全部接入；**Stage 57（§62）接入 Infernal Pact 与 Mutability 的 WARRIOR 本 TP Mark 锁**（每队每场一次、首个动作前改 Mark、WARRIOR 锁拒绝 Infernal Pact；新可选字段按需写入）；**Stage 58（§63）接入 Malignant Aura**（NURGLE Shoot 可选变体额外 1CP，本动作逐目标 3″ 内远程武器 Piercing 1，含次要目标、反制与 UI 双选项）；**Stage 59（§64）接入 Unending Bloodshed**（Fight 中途失能、移出战场前的真实响应窗口，失能者保留至响应结束）。Legionaries 8 条 ploy 至此全部接入；**Stage 60（§65）登记 Angels of Death 8 条 ploy 数据并接入 Shock Assault**（Charge 后同激活 Fight 可选变体额外 1CP：本序列近战武器 Shock、首次实际 Strike +1 伤害上限 7、Block 不消耗；独立 ploy 拒绝、UI 标 1AP + 1CP、AI 不生成）；**Stage 61（§66/§67）接入 Command Re-roll 与通用掷骰后响应窗口**（Shoot 攻击/防御骰、Fight 双方攻击骰交替；1CP/次、不写 `firefightPloysUsed`、每骰一次、可对不同骰多次使用；UI 候选/提示、AI 只确定性 pass、快照/回放全接入）。Command Re-roll 至此补齐；Angels of Death 其余 7 条 ploy 仍缺（其中 `indomitus` / `transhuman_physiology` 可直接复用 Stage 61 的防御骰窗口）。
 - LLM 战术意图已可接管当前棋盘会话（每个 TP 开场请求一次）：TP 中途不重新规划、无对话式追问/流式；`purpose` 固定缺省 `firefight`，界面未暴露 `purpose/timeoutMs/maxAttempts`；客户端取消可经 `request.signal` 端到端中止提供商调用（`reason:"cancelled"`），但 `ai-game` 自演路由未接取消、忽略 signal 的提供商进程内仍可能跑完；`aiLlmEnabled`/`aiLlmLast` 不随快照/回放持久化；真实在线提供商仅通过已保存配置与打桩测试验证（无联网测试）。
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。
 - 3D 棋盘（可选）未做。
 
-### 后续推进顺序（Stage 60 后）
+### 后续推进顺序（Stage 61 后）
 
-- **Stage 61 建议**：Angels of Death ploys 后续批次 —— 先做 `indomitus`（射击友方 AOD 时 2+ fails 弃一留 normal，数据与伤害/防御骰路径已就绪）或 `and_they_shall_know_no_fear`（Ignored Injured，可复用 Implacable 的受伤忽略口径，需同步 AI 效用）；`combat_doctrine` / `adjust_doctrine` 与 `adaptive_tactics` 需新增 Doctrine/临时 Chapter Tactic 状态，建议单独设计后再做；`wrath_of_vengeance` 需反制多动作流程；`transhuman_physiology` 需防御骰响应窗口。
-- **S3 任务模式**：待获得可复核坐标来源（或社区坐标数据并核对）与补齐 Hivesprawl 特殊地形规则后再推进；S4 数据卡专属能力（分批，`abilities` 键哈希口径待确认）与 S6 的 Command Re-roll / contest 几何校准按资料完备度穿插推进。
+- **Stage 62（§68）**：Angels of Death `AND THEY SHALL KNOW NO FEAR`（Strategy，友方 AOD 无视 Injured 的属性/武器变化；复用 Implacable 口径，需同步 AI 效用；静态选择下一批最难的状态最少）。
+- **Stage 63（§69）**：Angels of Death `INDOMITUS` + `TRANSHUMAN PHYSIOLOGY`（均复用 Stage 61 防御骰响应窗口：射击友方 AOD 的防御骰 2+ fails 弃一留 normal / 防御骰一枚 normal 保留为 critical）。
+- **Stage 64（§70）**：Angels of Death `COMBAT DOCTRINE` / `ADJUST DOCTRINE` / `ADAPTIVE TACTICS`（新增 Doctrine/临时 Chapter Tactic 状态，单独设计）。
+- **Stage 65（§71）**：Angels of Death `WRATH OF VENGEANCE`（反制多动作流程）。
+- **Stage 66（§72）**：装备系统地基 + Angels of Death Faction Equipment（Purity Seals / Auspex / Tilting Shields / Chapter Reliquaries 分批）。
+- **Stage 67（§73）**：Angels of Death 数据卡专属能力（先重新校录原文，再分批；依赖 64/66）。
+- **S3 任务模式**：待获得可复核坐标来源（或社区坐标数据并核对）与补齐 Hivesprawl 特殊地形规则后再推进；S4 数据卡专属能力与 S6 的 contest 几何校准按资料完备度穿插推进。
+- 注：因 Stage 61 拆为 §66（61A）与 §67（61B），`PLAN.md` 中 Stage 62 起的 `rules-notes` 编号相应各顺延 +1。
 
 ## 5. 常用验证命令
 

@@ -3,6 +3,7 @@ import {
   charge,
   chooseDropZone,
   chooseInitiative,
+  commandReRoll,
   counteract,
   dash,
   deploy,
@@ -17,6 +18,7 @@ import {
   initiateTransmission,
   onGuardInterrupt,
   operateHatch,
+  passCommandReroll,
   passGambit,
   reposition,
   rollInitiative,
@@ -82,6 +84,8 @@ const SPEC_KINDS = [
   "counteract",
   "skip_guard",
   "skip_unending_bloodshed",
+  "command_re_roll",
+  "pass_command_reroll",
   "skip_counteract",
   "pass_gambit",
   "start_deployment",
@@ -403,11 +407,18 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       };
       break;
     }
+    case "command_re_roll": {
+      const pool = c.oneOf(raw.pool, ["attack", "defence"] as const, "action.pool");
+      const dieIndex = c.integer(raw.dieIndex, "action.dieIndex", 0);
+      spec = { ...spec, pool: pool ?? "attack", dieIndex };
+      break;
+    }
     case "guard":
     case "end_activation":
     case "counteract":
     case "skip_guard":
     case "skip_unending_bloodshed":
+    case "pass_command_reroll":
     case "skip_counteract":
     case "pass_gambit":
     case "start_deployment":
@@ -539,6 +550,10 @@ export function actionFromSpec(
       return skipGuard(spec.actorId, spec.id);
     case "skip_unending_bloodshed":
       return skipUnendingBloodshed(spec.actorId, spec.id);
+    case "command_re_roll":
+      return commandReRoll(spec.actorId, params, spec.pool, spec.dieIndex, spec.id);
+    case "pass_command_reroll":
+      return passCommandReroll(spec.actorId, spec.id);
     case "skip_counteract":
       return skipCounteract(spec.actorId, spec.id);
     case "pass_gambit":

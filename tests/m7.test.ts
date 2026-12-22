@@ -4,6 +4,7 @@ import {
   chooseInitiative,
   deploy,
   endActivation,
+  passCommandReroll,
   passGambit,
   reposition,
   rollInitiative,
@@ -14,7 +15,8 @@ import {
 import { ReplayError } from "../src/engine/actionSpec";
 import { auditCpLedger } from "../src/engine/audit";
 import { stateHash } from "../src/engine/canonical";
-import { commit } from "../src/engine/engine";
+import { commit as commitRaw } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { KT3_PARAMS } from "../src/engine/params";
 import {
   appendStep,
@@ -227,10 +229,23 @@ describe("M7 切片：带骰子的战斗动作可回放（N2）", () => {
     const steps: ReplayStep[] = [];
     let state = initial;
     const run = (action: Action): void => {
-      const r = commit(state, action, ctx);
+      const r = commitRaw(state, action, ctx);
       if (!r.ok) throw new Error(`${action.id} → ${r.detail}`);
       state = r.state;
       steps.push(r.step);
+      let passIndex = 0;
+      while (state.pendingRollWindow !== undefined) {
+        const turn = state.pendingRollWindow.turn;
+        const pr = commitRaw(
+          state,
+          passCommandReroll(turn, `m7:pass:${turn}:${passIndex}`),
+          ctx,
+        );
+        if (!pr.ok) throw new Error(`pass → ${pr.detail}`);
+        state = pr.state;
+        steps.push(pr.step);
+        passIndex += 1;
+      }
     };
     // 仅 deploy→TP1 火拼阶段：a1 对 b1 射击；之后轮转激活，直到 a2 移动一次
     run(shoot("a1", "b1", PARAMS));
@@ -360,7 +375,7 @@ describe("M7 切片：战报输出 objective 控制时长与 CP 消耗曲线（�
       rangeIn: null,
       rules: [],
     };
-    const base = makeDeployedState();
+    const base = makeDeployedState({ cp: { alpha: 0, beta: 0 } });
     const initial: GameState = {
       ...base,
       rng: { seed: "m7-kill-seed", drawn: 0 },

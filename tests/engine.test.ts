@@ -12,7 +12,8 @@ import {
   spendCp,
 } from "../src/engine/actions";
 import { stateHash } from "../src/engine/canonical";
-import { commit, cloneState, enemiesInControlRange, findOperative, inControlRange, inCover, legalActions } from "../src/engine/engine";
+import { commit as commitRaw, cloneState, enemiesInControlRange, findOperative, inControlRange, inCover, legalActions } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import type { Action, ActionKind, GameState } from "../src/engine/types";
 import { ctx, makeDeployedState, makeState, PARAMS, terrain } from "./fixtures";
 

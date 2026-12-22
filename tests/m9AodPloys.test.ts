@@ -6,7 +6,8 @@ import { fight, firefightPloy } from "../src/engine/actions";
 import { actionFromSpec, checkActionSpec } from "../src/engine/actionSpec";
 import { stateHash } from "../src/engine/canonical";
 import { resolveFight } from "../src/engine/combat";
-import { commit, enterTurningPoint, findOperative, legalActions } from "../src/engine/engine";
+import { commit as commitRaw, enterTurningPoint, findOperative, legalActions } from "../src/engine/engine";
+import { commitSettled as commit, commitSettledWithSteps } from "./rollWindowHelpers";
 import { appendStep, createReplay, replayGame } from "../src/engine/replay";
 import { exportSnapshot, importSnapshot } from "../src/engine/snapshot";
 import type { Action, GameState, Operative, ReplayLog, Weapon } from "../src/engine/types";
@@ -337,9 +338,10 @@ describe("Stage 60 Shock Assault Fight 变体（§65，[AOD] p.7）", () => {
   it("快照/重放往返哈希一致；旧状态与旧 Fight spec 不含新键", () => {
     const initial = aodState();
     const action = shockAction();
-    const result = commitOk(initial, action);
+    const result = commitSettledWithSteps(initial, action, ctx);
+    if (!result.ok) throw new Error(`动作应合法：${result.reason} / ${result.detail}`);
     const replay: ReplayLog = createReplay(initial.rng.seed, initial.edition);
-    appendStep(replay, result.step);
+    for (const step of result.steps) appendStep(replay, step);
     const raw = exportSnapshot(result.state, replay, PARAMS);
     const restored = importSnapshot(raw, PARAMS.edition, PARAMS);
     expect(stateHash(restored.state)).toBe(stateHash(result.state));

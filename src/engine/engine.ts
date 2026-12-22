@@ -876,6 +876,29 @@ export function shockAssaultTriggerError(state: GameState, attackerId: string): 
  * 每次激活必须先选 order，且同一时刻只有一枚干员处于激活中。
  */
 export function activationGate(state: GameState, action: Action, params: RuleParams): string | null {
+  // ---- 掷骰响应窗口（Command Re-roll）：只能由轮到的阵营重掷自己的骰子或放弃 ----
+  if (state.pendingRollWindow !== undefined) {
+    const window = state.pendingRollWindow;
+    if (action.kind === "pass_command_reroll") {
+      return action.actorId === window.turn ? null : `当前掷骰窗口等待 ${window.turn} 响应`;
+    }
+    if (action.kind === "command_re_roll") {
+      if (action.actorId !== window.turn) return `当前掷骰窗口等待 ${window.turn} 响应`;
+      const spec = action.spec?.kind === "command_re_roll" ? action.spec : null;
+      if (!spec) return "Command Re-roll 缺少动作参数";
+      if (spec.pool === "defence" && window.kind !== "shoot_defence") {
+        return "当前窗口不能重掷防御骰";
+      }
+      if (spec.pool === "attack" && window.kind === "shoot_defence") {
+        return "防御骰窗口不能重掷攻击骰";
+      }
+      return null;
+    }
+    return `等待 ${window.turn} 处理掷骰响应窗口（Command Re-roll 或放弃）`;
+  }
+  if (action.kind === "command_re_roll" || action.kind === "pass_command_reroll") {
+    return "当前没有掷骰响应窗口";
+  }
   // ---- Unending Bloodshed 失能前响应窗口：只能由对应阵营响应或放弃 ----
   if (state.pendingUnendingBloodshed !== undefined) {
     const pending = state.pendingUnendingBloodshed;
@@ -1183,10 +1206,62 @@ function finishUnendingBloodshedResponse(
   }
 }
 
+/** 干员动作完成后的统一收尾（被掷骰窗口/失能响应窗口延后时由窗口关闭步骤补做）。 */
+function completeOperativeActionTail(
+  next: GameState,
+  meta: { kind: ActionKind; actorId: string; actorTeam: TeamId; counteracting: boolean },
+  params: RuleParams,
+): void {
+  if (OBJECTIVE_CONTROL_ACTIONS.includes(meta.kind)) {
+    refreshObjectiveControl(next, params);
+  }
+  if (!isOperativeAction(meta.kind)) return;
+  const actorAfter = findOperative(next, meta.actorId);
+  if (actorAfter && meta.kind !== "guard") actorAfter.onGuard = false;
+  if (meta.counteracting) {
+    if (actorAfter) actorAfter.counteractedThisTp = true;
+    advanceTurn(next, params, meta.actorTeam);
+  } else if (!actorAfter) {
+    advanceTurn(next, params, meta.actorTeam);
+  } else {
+    openGuardWindowAfterAction(next, meta.actorId, params);
+  }
+}
+
+/** 关闭最后一道掷骰窗口后，补做原动作被延后的收尾。 */
+function finishRollWindowAction(
+  next: GameState,
+  window: NonNullable<GameState["pendingRollWindow"]>,
+  params: RuleParams,
+): void {
+  if (window.actionKind === "on_guard_interrupt") {
+    refreshObjectiveControl(next, params);
+    if (
+      window.interruptedOperativeId !== undefined &&
+      window.interruptedTeam !== undefined &&
+      !findOperative(next, window.interruptedOperativeId)
+    ) {
+      advanceTurn(next, params, window.interruptedTeam);
+    }
+    return;
+  }
+  completeOperativeActionTail(
+    next,
+    {
+      kind: window.actionKind,
+      actorId: window.actorId,
+      actorTeam: window.actorTeam,
+      counteracting: window.counteracting,
+    },
+    params,
+  );
+}
+
 export function commit(state: GameState, action: Action, ctx: Context): Committed | Rejected {
   const before = stateHash(state);
   const actorBefore = findOperative(state, action.actorId);
   const responseBefore = state.pendingUnendingBloodshed;
+  const rollBefore = state.pendingRollWindow;
 
   const gate = activationGate(state, action, ctx.params);
   if (gate) {
@@ -1215,9 +1290,17 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   ) {
     markMovedThisTp(next, actorBefore);
   }
-  // 响应窗口尚在，或本步刚关闭响应窗口：动作收尾（目标控制权、激活结束/交接、Guard 窗口）
-  // 必须等失能者移除并完成响应后才执行。
-  if (next.pendingUnendingBloodshed === undefined && responseBefore === undefined) {
+  // 响应窗口尚在（含刚打开/切换），或本步刚关闭响应窗口：动作收尾（目标控制权、激活结束/交接、
+  // Guard 窗口）必须等掷骰窗口与失能者响应全部结束后才执行。
+  if (next.pendingRollWindow !== undefined || next.pendingUnendingBloodshed !== undefined) {
+    // 延后收尾：等窗口关闭步骤补做。
+  } else if (rollBefore !== undefined) {
+    // 本步关闭了最后一道掷骰窗口（且未随即打开失能窗口）：补做原动作收尾。
+    finishRollWindowAction(next, rollBefore, ctx.params);
+  } else if (responseBefore !== undefined) {
+    refreshObjectiveControl(next, ctx.params);
+    finishUnendingBloodshedResponse(next, responseBefore, ctx.params);
+  } else {
     if (OBJECTIVE_CONTROL_ACTIONS.includes(action.kind)) {
       refreshObjectiveControl(next, ctx.params);
     }
@@ -1239,9 +1322,6 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
         openGuardWindowAfterAction(next, action.actorId, ctx.params);
       }
     }
-  } else if (responseBefore !== undefined && next.pendingUnendingBloodshed === undefined) {
-    refreshObjectiveControl(next, ctx.params);
-    finishUnendingBloodshedResponse(next, responseBefore, ctx.params);
   }
   const rngDraws = next.rng.drawn - state.rng.drawn;
 

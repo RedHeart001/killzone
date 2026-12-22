@@ -11,12 +11,13 @@ import { rollAttackDice } from "../src/engine/combat";
 import { stateHash } from "../src/engine/canonical";
 import {
   blockingWalls,
-  commit,
+  commit as commitRaw,
   findOperative,
   inControlRange,
   inCover,
   isVisible,
 } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { KT3_TOMB_WORLD_PARAMS, type RuleParams } from "../src/engine/params";
 import type { AccessPointFeature, GameState, Operative, Point, Weapon } from "../src/engine/types";
 import { effectiveLethalThreshold, hasCondensedTrigger } from "../src/engine/weapons";

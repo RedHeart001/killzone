@@ -22,7 +22,7 @@ import { hashJson, stateHash } from "../src/engine/canonical";
 import { dropZonePolygon } from "../src/engine/dropZone";
 import {
   actionCost,
-  commit,
+  commit as commitRaw,
   endTurningPoint,
   enterTurningPoint,
   legalActions,
@@ -31,6 +31,7 @@ import {
   refreshObjectiveControl,
   SHOCKWAVE_TOKEN,
 } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { KT3_PARAMS } from "../src/engine/params";
 import { appendStep, createReplay, replayGame } from "../src/engine/replay";
 import { exportSnapshot, importSnapshot } from "../src/engine/snapshot";
@@ -474,8 +475,10 @@ describe("objective 控制判定（Stage 32）", () => {
     refreshObjectiveControl(base, KT3_PARAMS);
     expect(base.objectives[0]!.controller).toBe("beta");
 
-    const seed = shootKillSeed(base);
-    const initial: GameState = { ...base, rng: { seed, drawn: 0 } };
+    // 关闭 Command Re-roll 窗口：让 action.apply 一次性完成，聚焦「动作中不刷新控制」。
+    const noCpBase: GameState = { ...base, cp: { alpha: 0, beta: 0 } };
+    const seed = shootKillSeed(noCpBase);
+    const initial: GameState = { ...noCpBase, rng: { seed, drawn: 0 } };
     const action = shoot("a1", "b1", KT3_PARAMS, "shoot:objective-kill");
     const applied = action.apply(initial, ctx);
     if ("aborted" in applied) throw new Error(applied.reason);

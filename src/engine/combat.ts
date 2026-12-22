@@ -17,7 +17,14 @@ import type {
   DamageObserver,
   GameState,
   Operative,
+  PendingFightRollWindow,
+  PendingRollWindowState,
+  PendingShootRollWindow,
   PendingUnendingBloodshedState,
+  RollWindowAttackPool,
+  RollWindowDefencePool,
+  RollWindowDie,
+  RollWindowPendingTarget,
   TeamId,
   Weapon,
 } from "./types";
@@ -148,12 +155,6 @@ export function classifyAttackDie(value: number, hit: number, lethal: number | n
   return "normal";
 }
 
-interface RolledDie {
-  value: number;
-  state: AttackDieState;
-  rerolled: boolean;
-}
-
 /**
  * SHARPSHOOTER 带来的额外 Accurate 1，与武器自带 Accurate 合并（[AOD] p.5）：
  * [LR] p.3「多个 Accurate x 可视为 Accurate 2」——无自带 Accurate 时保留 1 颗；
@@ -165,8 +166,67 @@ export function effectiveAccurateRetain(op: Operative, weapon: Weapon): number {
   return base === 0 ? 1 : Math.max(base, 2);
 }
 
+export interface AttackPoolBundle {
+  attack: AttackDiceResult;
+  pool: RollWindowAttackPool;
+}
+
+/** 由「已掷出的骰子 + 规则自动重掷后的骰面」重算最终攻击骰结果（不掷骰）。 */
+export function attackResultFromPool(
+  op: Operative,
+  weapon: Weapon,
+  pool: RollWindowAttackPool,
+): AttackDiceResult {
+  let normals = pool.accurate;
+  let criticals = 0;
+  let fails = 0;
+  const rolledNormalIndices: number[] = [];
+  pool.dice.forEach((d, i) => {
+    if (d.state === "critical") criticals++;
+    else if (d.state === "normal") {
+      normals++;
+      rolledNormalIndices.push(i);
+    } else fails++;
+  });
+
+  let rendingCrits = 0;
+  // Chapter Tactic AGGRESSIVE：近战武器视为带 Rending（[AOD] p.4）。
+  if ((hasRule(weapon, "rending") || tacticGrantsRending(op, weapon)) && criticals > 0 && rolledNormalIndices.length > 0) {
+    normals--;
+    criticals++;
+    rendingCrits = 1;
+  }
+
+  let punishingNormals = 0;
+  if (hasRule(weapon, "punishing") && criticals > 0 && fails > 0) {
+    fails--;
+    normals++;
+    punishingNormals = 1;
+  }
+
+  let severeCrits = 0;
+  // Chapter Tactic SHARPSHOOTER：bolt 远程武器视为带 Severe（[AOD] p.5、p.10 勘误）。
+  if ((hasRule(weapon, "severe") || tacticGrantsSharpshooter(op, weapon)) && criticals === 0 && normals > 0) {
+    normals--;
+    criticals++;
+    severeCrits = 1;
+  }
+
+  return {
+    hitStat: pool.hitStat,
+    normals,
+    criticals,
+    fails,
+    rolledValues: [...pool.rolledValues],
+    accurateNormals: pool.accurate,
+    rendingCrits,
+    punishingNormals,
+    severeCrits,
+  };
+}
+
 /**
- * 掷攻击骰并结算所有「掷骰阶段」武器规则。
+ * 掷攻击骰并结算所有「掷骰阶段」武器规则，同时返回可序列化的骰池（供 Command Re-roll 窗口使用）。
  *
  * 固定策略（见 rules-notes §7.4）：
  * - Accurate x：保留 min(x, Atk) 颗为 normal success（不掷）；多重 Accurate 按 LR 视为 Accurate 2；
@@ -177,7 +237,7 @@ export function effectiveAccurateRetain(op: Operative, weapon: Weapon): number {
  * - Severe：没有 critical 时把一颗 normal 改成 critical（Devastating / Piercing Crits
  *   照常生效，Punishing / Rending 不因此触发，[LR] p.3；[UL] p.3）。
  */
-export function rollAttackDice(
+export function rollAttackDiceWithPool(
   op: Operative,
   weapon: Weapon,
   params: RuleParams,
@@ -185,7 +245,7 @@ export function rollAttackDice(
   extraHitWorsen = 0,
   extraHitImprove = 0,
   state?: GameState,
-): AttackDiceResult {
+): AttackPoolBundle {
   const hit = effectiveHitStat(op, weapon, params, extraHitWorsen, extraHitImprove, state);
   const lethal = effectiveLethalThreshold(weapon, params);
   // Chapter Tactic SHARPSHOOTER 会给 bolt 远程武器额外 Accurate 1（合并口径见 effectiveAccurateRetain）。
@@ -193,7 +253,7 @@ export function rollAttackDice(
   const toRoll = Math.max(0, weapon.atk - accurate);
 
   const initial = toRoll > 0 ? ensureRoll(roller(toRoll), toRoll) : [];
-  const rolled: RolledDie[] = initial.map((value) => ({
+  const rolled: RollWindowDie[] = initial.map((value) => ({
     value,
     state: classifyAttackDie(value, hit, lethal),
     rerolled: false,
@@ -239,52 +299,26 @@ export function rollAttackDice(
     if (idx >= 0) rerollIndices([idx]);
   }
 
-  let normals = accurate;
-  let criticals = 0;
-  let fails = 0;
-  const rolledNormalIndices: number[] = [];
-  rolled.forEach((d, i) => {
-    if (d.state === "critical") criticals++;
-    else if (d.state === "normal") {
-      normals++;
-      rolledNormalIndices.push(i);
-    } else fails++;
-  });
-
-  let rendingCrits = 0;
-  // Chapter Tactic AGGRESSIVE：近战武器视为带 Rending（[AOD] p.4）。
-  if ((hasRule(weapon, "rending") || tacticGrantsRending(op, weapon)) && criticals > 0 && rolledNormalIndices.length > 0) {
-    normals--;
-    criticals++;
-    rendingCrits = 1;
-  }
-
-  let punishingNormals = 0;
-  if (hasRule(weapon, "punishing") && criticals > 0 && fails > 0) {
-    fails--;
-    normals++;
-    punishingNormals = 1;
-  }
-
-  let severeCrits = 0;
-  // Chapter Tactic SHARPSHOOTER：bolt 远程武器视为带 Severe（[AOD] p.5、p.10 勘误）。
-  if ((hasRule(weapon, "severe") || tacticGrantsSharpshooter(op, weapon)) && criticals === 0 && normals > 0) {
-    normals--;
-    criticals++;
-    severeCrits = 1;
-  }
-
-  return {
+  const pool: RollWindowAttackPool = {
+    dice: rolled.map((d) => ({ ...d })),
+    accurate,
     hitStat: hit,
-    normals,
-    criticals,
-    fails,
-    rolledValues,
-    accurateNormals: accurate,
-    rendingCrits,
-    punishingNormals,
-    severeCrits,
+    lethal,
+    rolledValues: [...rolledValues],
   };
+  return { attack: attackResultFromPool(op, weapon, pool), pool };
+}
+
+export function rollAttackDice(
+  op: Operative,
+  weapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+  extraHitWorsen = 0,
+  extraHitImprove = 0,
+  state?: GameState,
+): AttackDiceResult {
+  return rollAttackDiceWithPool(op, weapon, params, roller, extraHitWorsen, extraHitImprove, state).attack;
 }
 
 // ---------------------------------------------------------------------------
@@ -327,6 +361,84 @@ export interface DefenceModifiers {
  * ready LEGIONARY TZEENTCH 干员，且保有 critical success 与至少一枚 fail，
  * 固定策略把一枚 fail 保留为 normal success（fails -1、normals +1；不改变 rolls/coverNormals）。
  */
+function classifyDefenceDie(
+  value: number,
+  save: number,
+  hardyCritOnFive: boolean,
+): RollWindowDie["state"] {
+  if (value === 1) return "fail";
+  if (value === 6 || (hardyCritOnFive && value >= 5)) return "critical";
+  if (value >= save) return "normal";
+  return "fail";
+}
+
+/** 由防御骰池重算防御骰结果（保留阶段含 Fickle Fates 转换；不掷骰）。 */
+export function defenceResultFromPool(
+  target: Operative,
+  pool: RollWindowDefencePool,
+  state?: GameState,
+): DefenceDiceResult {
+  const hardyCritOnFive = tacticHardyCritOnFive(target);
+  let normals = pool.coverNormals;
+  let criticals = pool.coverCriticals;
+  let fails = 0;
+  for (const die of pool.dice) {
+    const st = classifyDefenceDie(die.value, target.save, hardyCritOnFive);
+    if (st === "critical") criticals++;
+    else if (st === "normal") normals++;
+    else fails++;
+  }
+  // FICKLE FATES 第二段发生在保留阶段（重掷之后）：保有 critical 与 fail 时，把一枚 fail 保留为 normal。
+  if (state && fails > 0 && criticals > 0 && fickleFatesDefenceRetain(state, target)) {
+    normals++;
+    fails--;
+  }
+  return {
+    normals,
+    criticals,
+    coverNormals: pool.coverNormals,
+    fails,
+    rolls: pool.dice.map((d) => d.value),
+  };
+}
+
+export interface DefencePoolBundle {
+  defence: DefenceDiceResult;
+  pool: RollWindowDefencePool;
+}
+
+export function rollDefenceDiceWithPool(
+  target: Operative,
+  params: RuleParams,
+  mods: DefenceModifiers,
+  roller: DiceRoller,
+  state?: GameState,
+): DefencePoolBundle {
+  const reduction = Math.max(0, mods.piercing + (mods.attackerCriticals > 0 ? mods.piercingCrits : 0));
+  const poolCount = Math.max(0, params.defenceDiceCount - reduction);
+  let coverNormals = 0;
+  let coverCriticals = 0;
+  let toRoll = poolCount;
+  if (poolCount > 0 && mods.inCover && !mods.saturate) {
+    if (tacticStealthyCoverSave(target)) {
+      coverCriticals = 1;
+      toRoll = poolCount - 1;
+    } else if (!mods.brutal) {
+      coverNormals = 1;
+      toRoll = poolCount - 1;
+    }
+  }
+  const rolls = toRoll > 0 ? ensureRoll(roller(toRoll), toRoll) : [];
+  const hardyCritOnFive = tacticHardyCritOnFive(target);
+  const dice: RollWindowDie[] = rolls.map((value) => ({
+    value,
+    state: classifyDefenceDie(value, target.save, hardyCritOnFive),
+    rerolled: false,
+  }));
+  const pool: RollWindowDefencePool = { dice, coverNormals, coverCriticals };
+  return { defence: defenceResultFromPool(target, pool, state), pool };
+}
+
 export function rollDefenceDice(
   target: Operative,
   params: RuleParams,
@@ -334,39 +446,7 @@ export function rollDefenceDice(
   roller: DiceRoller,
   state?: GameState,
 ): DefenceDiceResult {
-  const reduction = Math.max(0, mods.piercing + (mods.attackerCriticals > 0 ? mods.piercingCrits : 0));
-  const pool = Math.max(0, params.defenceDiceCount - reduction);
-  let coverNormals = 0;
-  let coverCriticals = 0;
-  let toRoll = pool;
-  if (pool > 0 && mods.inCover && !mods.saturate) {
-    if (tacticStealthyCoverSave(target)) {
-      coverCriticals = 1;
-      toRoll = pool - 1;
-    } else if (!mods.brutal) {
-      coverNormals = 1;
-      toRoll = pool - 1;
-    }
-  }
-  const rolls = toRoll > 0 ? ensureRoll(roller(toRoll), toRoll) : [];
-  const hardyCritOnFive = tacticHardyCritOnFive(target);
-  let normals = coverNormals;
-  let criticals = coverCriticals;
-  let fails = 0;
-  for (const v of rolls) {
-    if (v === 1) {
-      fails++;
-      continue;
-    }
-    if (v === 6 || (hardyCritOnFive && v >= 5)) criticals++;
-    else if (v >= target.save) normals++;
-    else fails++;
-  }
-  if (state && fails > 0 && criticals > 0 && fickleFatesDefenceRetain(state, target)) {
-    normals++;
-    fails--;
-  }
-  return { normals, criticals, coverNormals, fails, rolls };
+  return rollDefenceDiceWithPool(target, params, mods, roller, state).defence;
 }
 
 export interface DefenceAllocation {
@@ -965,6 +1045,607 @@ export function resolveShoot(
 }
 
 // ---------------------------------------------------------------------------
+// 掷骰后响应窗口（Command Re-roll，[LR] p.1；Stage 61 §66）
+// ---------------------------------------------------------------------------
+
+/** 实际 Shoot/Fight 动作传入的收尾元数据（窗口关闭后据此补做原动作收尾）。 */
+export interface ShootActionMeta {
+  actionKind: "shoot" | "on_guard_interrupt";
+  actorId: string;
+  actorTeam: TeamId;
+  counteracting: boolean;
+  interruptedOperativeId?: string;
+  interruptedTeam?: TeamId;
+}
+
+export interface FightActionMeta {
+  actionKind: "fight" | "hatchway_fight" | "on_guard_interrupt";
+  actorId: string;
+  actorTeam: TeamId;
+  counteracting: boolean;
+  interruptedOperativeId?: string;
+  interruptedTeam?: TeamId;
+}
+
+interface ShootRollPlan extends ShootActionMeta {
+  attackerTeam: TeamId;
+  defenderTeam: TeamId;
+  attackerId: string;
+  weaponId: string;
+  hitWorsen: number;
+  malignantAura: boolean;
+  hotWorsen: number;
+}
+
+/** 该窗口内某一方可重掷的骰池（Shoot 仅一方；Fight 双方各有攻击骰池）。 */
+export function rollWindowDiceFor(
+  window: PendingRollWindowState,
+  team: TeamId,
+  pool: "attack" | "defence",
+): RollWindowDie[] | null {
+  if (window.kind === "shoot_attack") {
+    return pool === "attack" && team === window.attackerTeam ? window.attackPool.dice : null;
+  }
+  if (window.kind === "shoot_defence") {
+    return pool === "defence" && team === window.defenderTeam ? window.defencePool.dice : null;
+  }
+  if (pool !== "attack") return null;
+  if (team === window.attackerTeam) return window.attackerPool.dice;
+  if (team === window.defenderTeam) return window.defenderPool.dice;
+  return null;
+}
+
+interface RollWindowCandidate {
+  team: TeamId;
+  dice: RollWindowDie[];
+}
+
+function rollWindowCandidates(window: PendingRollWindowState): RollWindowCandidate[] {
+  if (window.kind === "shoot_attack") {
+    return [{ team: window.attackerTeam, dice: window.attackPool.dice }];
+  }
+  if (window.kind === "shoot_defence") {
+    return [{ team: window.defenderTeam, dice: window.defencePool.dice }];
+  }
+  return [
+    { team: window.attackerTeam, dice: window.attackerPool.dice },
+    { team: window.defenderTeam, dice: window.defenderPool.dice },
+  ];
+}
+
+/**
+ * 本窗口当前仍有资格行动（CP 足够且自有骰池至少有一颗未重掷骰子）的阵营。
+ * 约定：调用时 `state.cp` 必须已经是本次响应扣费后的值——command_re_roll.apply 会在
+ * 继续结算前先从克隆状态扣除 CP（payCost 之后会用同一结果覆盖并写台账，不重复扣），
+ * 这样窗口关闭后的继续结算（可能为下一目标/防御骰再次开窗）看到的是真实剩余 CP。
+ */
+export function eligibleRollWindowTeams(
+  state: GameState,
+  window: PendingRollWindowState,
+  params: RuleParams,
+): TeamId[] {
+  return rollWindowCandidates(window)
+    .filter((entry) => entry.dice.some((d) => !d.rerolled))
+    .filter((entry) => (state.cp[entry.team] ?? 0) >= params.ployCostCp)
+    .map((entry) => entry.team);
+}
+
+export interface RollWindowTurnDecision {
+  close: boolean;
+  turn?: TeamId;
+  passed?: TeamId[];
+}
+
+/** 某方使用 Command Re-roll 重掷后：清空连续 pass，Fight 优先把行动权交给另一方。 */
+export function rollWindowAfterReroll(
+  state: GameState,
+  window: PendingRollWindowState,
+  params: RuleParams,
+  actorTeam: TeamId,
+): RollWindowTurnDecision {
+  const eligible = eligibleRollWindowTeams(state, window, params);
+  if (eligible.length === 0) return { close: true };
+  if (window.kind === "fight_attack") {
+    const other = eligible.find((t) => t !== actorTeam);
+    if (other !== undefined) return { close: false, turn: other, passed: [] };
+  }
+  const next = eligible.includes(actorTeam) ? actorTeam : eligible[0]!;
+  return { close: false, turn: next, passed: [] };
+}
+
+/** 某方 pass 后：若所有仍有资格的阵营都已连续 pass 则关闭；否则轮到下一个未 pass 的合格阵营。 */
+export function rollWindowAfterPass(
+  state: GameState,
+  window: PendingRollWindowState,
+  params: RuleParams,
+  actorTeam: TeamId,
+): RollWindowTurnDecision {
+  const eligible = eligibleRollWindowTeams(state, window, params);
+  if (eligible.length === 0) return { close: true };
+  const passed = Array.from(new Set([...window.passed, actorTeam]));
+  const remaining = eligible.filter((t) => !passed.includes(t));
+  if (remaining.length === 0) return { close: true };
+  return { close: false, turn: remaining[0]!, passed };
+}
+
+function canOpenRollWindow(
+  state: GameState,
+  params: RuleParams,
+  entries: { team: TeamId; dice: RollWindowDie[] }[],
+  onlyIfTurn?: TeamId,
+): boolean {
+  return entries.some(
+    (entry) =>
+      (onlyIfTurn === undefined || entry.team === onlyIfTurn) &&
+      (state.cp[entry.team] ?? 0) >= params.ployCostCp &&
+      entry.dice.some((d) => !d.rerolled),
+  );
+}
+
+/** 在已克隆的 state 上执行一次 Command Re-roll 的掷骰（1D6）并更新骰池；不扣 CP（payCost 负责）。 */
+export function applyRollWindowReroll(state: GameState, pool: "attack" | "defence", dieIndex: number): void {
+  const window = state.pendingRollWindow;
+  if (!window) throw new Error("applyRollWindowReroll：没有掷骰窗口");
+  const dice = rollWindowDiceFor(window, window.turn, pool);
+  if (!dice || dieIndex < 0 || dieIndex >= dice.length) {
+    throw new Error("applyRollWindowReroll：骰子下标非法");
+  }
+  const roller = stateDiceRoller(state);
+  const [value] = ensureRoll(roller(1), 1);
+  const die = dice[dieIndex]!;
+  let attackPool: RollWindowAttackPool | null = null;
+  if (window.kind === "shoot_defence") {
+    const target = findOperative(state, window.targetId);
+    die.state = classifyDefenceDie(value!, target?.save ?? 7, target ? tacticHardyCritOnFive(target) : false);
+  } else if (window.kind === "shoot_attack") {
+    attackPool = window.attackPool;
+  } else {
+    attackPool = window.turn === window.attackerTeam ? window.attackerPool : window.defenderPool;
+  }
+  if (attackPool) {
+    die.state = classifyAttackDie(value!, attackPool.hitStat, attackPool.lethal);
+    attackPool.rolledValues = [...attackPool.rolledValues, value!];
+  }
+  die.value = value!;
+  die.rerolled = true;
+}
+
+function shootEffectiveWeapons(
+  state: GameState,
+  attacker: Operative,
+  target: Operative,
+  baseWeapon: Weapon,
+  malignantAura: boolean,
+): { auraWeapon: Weapon; attackWeapon: Weapon } {
+  const auraApplied =
+    malignantAura &&
+    baseWeapon.kind === "ranged" &&
+    target.team !== attacker.team &&
+    baseGap(attacker, target) <= 3;
+  const auraWeapon: Weapon = auraApplied
+    ? { ...baseWeapon, rules: [...baseWeapon.rules, { type: "piercing", x: 1 }] }
+    : baseWeapon;
+  const attackWeapon = markAttackWeapon(
+    attacker,
+    fickleFatesAttackWeapon(state, attacker, target, auraWeapon),
+    target,
+  );
+  return { auraWeapon, attackWeapon };
+}
+
+function shootSequencePlanFromWindow(window: PendingShootRollWindow): ShootRollPlan {
+  return {
+    actionKind: window.actionKind,
+    actorId: window.actorId,
+    actorTeam: window.actorTeam,
+    counteracting: window.counteracting,
+    ...(window.interruptedOperativeId !== undefined
+      ? { interruptedOperativeId: window.interruptedOperativeId }
+      : {}),
+    ...(window.interruptedTeam !== undefined ? { interruptedTeam: window.interruptedTeam } : {}),
+    attackerTeam: window.attackerTeam,
+    defenderTeam: window.defenderTeam,
+    attackerId: window.attackerId,
+    weaponId: window.weaponId,
+    hitWorsen: window.hitWorsen,
+    malignantAura: window.malignantAura,
+    hotWorsen: window.hotWorsen,
+  };
+}
+
+function shootWindowMeta(plan: ShootRollPlan): ShootActionMeta {
+  return {
+    actionKind: plan.actionKind,
+    actorId: plan.actorId,
+    actorTeam: plan.actorTeam,
+    counteracting: plan.counteracting,
+    ...(plan.interruptedOperativeId !== undefined
+      ? { interruptedOperativeId: plan.interruptedOperativeId }
+      : {}),
+    ...(plan.interruptedTeam !== undefined ? { interruptedTeam: plan.interruptedTeam } : {}),
+  };
+}
+
+function finishShootHot(
+  state: GameState,
+  plan: ShootRollPlan,
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  const attackerNow = findOperative(state, plan.attackerId);
+  const baseWeapon = attackerNow?.weapons.find((w) => w.id === plan.weaponId);
+  if (!attackerNow || !baseWeapon || !hasRule(baseWeapon, "hot")) return;
+  const [roll] = ensureRoll(roller(1), 1);
+  const hitStat = effectiveHitStat(attackerNow, baseWeapon, params, plan.hotWorsen, 0, state);
+  if (roll! < hitStat) {
+    const damage = roll! * 2;
+    recordDamage(
+      state,
+      observer,
+      { operativeId: plan.attackerId, team: attackerNow.team },
+      plan.attackerId,
+      damage,
+      "hot",
+      baseWeapon.id,
+    );
+  }
+  removeIncapacitated(state);
+}
+
+function finishShootDefenceStage(
+  state: GameState,
+  plan: ShootRollPlan,
+  current: RollWindowPendingTarget,
+  remaining: RollWindowPendingTarget[],
+  inCover: boolean,
+  attackResult: AttackDiceResult,
+  defence: DefenceDiceResult,
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  const attacker = findOperative(state, plan.attackerId);
+  const target = findOperative(state, current.targetId);
+  if (!attacker || !target) throw new Error("resolveShoot：攻击方或目标不存在");
+  const baseWeapon = attacker.weapons.find((w) => w.id === plan.weaponId);
+  if (!baseWeapon) throw new Error("resolveShoot：找不到武器");
+  const { auraWeapon } = shootEffectiveWeapons(state, attacker, target, baseWeapon, plan.malignantAura);
+  void inCover;
+  const alloc = allocateDefence(attackResult.normals, attackResult.criticals, defence.normals, defence.criticals, {
+    dmgNormal: auraWeapon.dmgNormal,
+    dmgCrit: auraWeapon.dmgCrit,
+    brutal: hasRule(auraWeapon, "brutal"),
+  });
+  let damageFromAttackDice = alloc.damage;
+  if (disgustingVigourApplies(target, baseWeapon.dmgNormal) && alloc.unblockedNormals > 0) {
+    let damage = alloc.damage;
+    for (let i = 0; i < alloc.unblockedNormals; i++) {
+      const [roll] = ensureRoll(roller(1), 1);
+      if (roll! >= 5) damage -= 1;
+    }
+    damageFromAttackDice = Math.max(0, damage);
+  }
+  recordDamage(
+    state,
+    observer,
+    { operativeId: attacker.id, team: attacker.team },
+    target.id,
+    damageFromAttackDice,
+    "shoot",
+    baseWeapon.id,
+  );
+  removeIncapacitated(state);
+  continueShootAfterSequence(state, plan, remaining, params, roller, observer);
+}
+
+function finishShootAttackStage(
+  state: GameState,
+  plan: ShootRollPlan,
+  current: RollWindowPendingTarget,
+  remaining: RollWindowPendingTarget[],
+  inCover: boolean,
+  attackResult: AttackDiceResult,
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  const attacker = findOperative(state, plan.attackerId);
+  const target = findOperative(state, current.targetId);
+  if (!attacker || !target) throw new Error("resolveShoot：攻击方或目标不存在");
+  const baseWeapon = attacker.weapons.find((w) => w.id === plan.weaponId);
+  if (!baseWeapon) throw new Error("resolveShoot：找不到武器");
+  const { auraWeapon } = shootEffectiveWeapons(state, attacker, target, baseWeapon, plan.malignantAura);
+  applyDevastating(state, attacker.id, target.id, auraWeapon, attackResult.criticals, observer);
+  if (hasRule(auraWeapon, "stun") && attackResult.criticals > 0) applyStun(state, target.id);
+  const stillAlive = findOperative(state, current.targetId);
+  if (!stillAlive || stillAlive.woundsCurrent <= 0) {
+    removeIncapacitated(state);
+    continueShootAfterSequence(state, plan, remaining, params, roller, observer);
+    return;
+  }
+  const defenceMods = implacableDefenceMods(state, attacker, stillAlive, auraWeapon);
+  const bundle = rollDefenceDiceWithPool(
+    stillAlive,
+    params,
+    {
+      inCover,
+      saturate: hasRule(auraWeapon, "saturate") || tacticGrantsSaturate(attacker, auraWeapon),
+      brutal: hasRule(auraWeapon, "brutal"),
+      piercing: defenceMods.piercing,
+      piercingCrits: defenceMods.piercingCrits,
+      attackerCriticals: attackResult.criticals,
+    },
+    roller,
+    state,
+  );
+  if (
+    canOpenRollWindow(
+      state,
+      params,
+      [{ team: stillAlive.team, dice: bundle.pool.dice }],
+      stillAlive.team,
+    )
+  ) {
+    state.pendingRollWindow = {
+      kind: "shoot_defence",
+      ...shootWindowMeta(plan),
+      attackerTeam: plan.attackerTeam,
+      defenderTeam: plan.defenderTeam,
+      turn: stillAlive.team,
+      passed: [],
+      attackerId: plan.attackerId,
+      targetId: current.targetId,
+      weaponId: plan.weaponId,
+      inCover,
+      hitWorsen: plan.hitWorsen,
+      malignantAura: plan.malignantAura,
+      remainingTargets: remaining,
+      hotWorsen: plan.hotWorsen,
+      attackResult,
+      defencePool: bundle.pool,
+    };
+    return;
+  }
+  finishShootDefenceStage(
+    state,
+    plan,
+    current,
+    remaining,
+    inCover,
+    attackResult,
+    bundle.defence,
+    params,
+    roller,
+    observer,
+  );
+}
+
+function startShootSequence(
+  state: GameState,
+  plan: ShootRollPlan,
+  current: RollWindowPendingTarget,
+  remaining: RollWindowPendingTarget[],
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  const attacker = findOperative(state, plan.attackerId);
+  const target = findOperative(state, current.targetId);
+  if (!attacker || !target) throw new Error("resolveShoot：攻击方或目标不存在");
+  const baseWeapon = attacker.weapons.find((w) => w.id === plan.weaponId);
+  if (!baseWeapon) throw new Error("resolveShoot：找不到武器");
+  const seqCover = current.coverOverride ?? inCover(state, attacker, target, params);
+  const { attackWeapon } = shootEffectiveWeapons(state, attacker, target, baseWeapon, plan.malignantAura);
+  const seqHitWorsen = plan.hitWorsen + quicksilverShootWorsen(state, attacker, target);
+  const { attack, pool } = rollAttackDiceWithPool(
+    attacker,
+    attackWeapon,
+    params,
+    roller,
+    seqHitWorsen,
+    0,
+    state,
+  );
+  if (
+    canOpenRollWindow(
+      state,
+      params,
+      [{ team: attacker.team, dice: pool.dice }],
+      attacker.team,
+    )
+  ) {
+    state.pendingRollWindow = {
+      kind: "shoot_attack",
+      ...shootWindowMeta(plan),
+      attackerTeam: plan.attackerTeam,
+      defenderTeam: plan.defenderTeam,
+      turn: attacker.team,
+      passed: [],
+      attackerId: plan.attackerId,
+      targetId: current.targetId,
+      weaponId: plan.weaponId,
+      inCover: seqCover,
+      hitWorsen: plan.hitWorsen,
+      malignantAura: plan.malignantAura,
+      remainingTargets: remaining,
+      hotWorsen: plan.hotWorsen,
+      attackPool: pool,
+    };
+    return;
+  }
+  finishShootAttackStage(state, plan, current, remaining, seqCover, attack, params, roller, observer);
+}
+
+function continueShootAfterSequence(
+  state: GameState,
+  plan: ShootRollPlan,
+  remaining: RollWindowPendingTarget[],
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  if (remaining.length > 0) {
+    startShootSequenceFromQueue(state, plan, remaining, params, roller, observer);
+    return;
+  }
+  finishShootHot(state, plan, params, roller, observer);
+}
+
+function startShootSequenceFromQueue(
+  state: GameState,
+  plan: ShootRollPlan,
+  queue: RollWindowPendingTarget[],
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  let rest = queue;
+  while (rest.length > 0) {
+    const current = rest[0]!;
+    const target = findOperative(state, current.targetId);
+    if (!target || target.woundsCurrent <= 0) {
+      rest = rest.slice(1);
+      continue;
+    }
+    startShootSequence(state, plan, current, rest.slice(1), params, roller, observer);
+    return;
+  }
+  finishShootHot(state, plan, params, roller, observer);
+}
+
+/** Shoot 实际动作入口：带 Command Re-roll 掷骰窗口（可能暂停）的完整 Shoot 结算。 */
+export function resolveShootWithRollWindows(
+  state: GameState,
+  attackerId: string,
+  targetId: string,
+  weapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+  opts: ShootResolutionOptions & { meta: ShootActionMeta },
+  observer?: DamageObserver,
+): void {
+  const attacker = findOperative(state, attackerId);
+  const primary = findOperative(state, targetId);
+  if (!attacker || !primary) throw new Error("resolveShoot：攻击方或主目标不存在");
+  if (
+    opts.secondaryTargetIds !== undefined &&
+    opts.secondaryTargetIds.length > 0 &&
+    rangeRuleOf(weapon, "torrent") === null
+  ) {
+    throw new Error("resolveShoot：只有带 Torrent 的武器可以传入次要目标");
+  }
+  const primaryCover = inCover(state, attacker, primary, params);
+  const blastTargets = blastSecondaryTargets(state, attacker, primary, weapon, params).map((o) => o.id);
+  const torrentTargets = opts.secondaryTargetIds ?? [];
+  const seen = new Set<string>([targetId, attackerId]);
+  const secondaries: RollWindowPendingTarget[] = [];
+  for (const id of blastTargets) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    secondaries.push({ targetId: id, coverOverride: primaryCover });
+  }
+  for (const id of torrentTargets) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    secondaries.push({ targetId: id });
+  }
+  const hitWorsen = opts.hitWorsen ?? 0;
+  const plan: ShootRollPlan = {
+    ...opts.meta,
+    attackerTeam: attacker.team,
+    defenderTeam: primary.team,
+    attackerId,
+    weaponId: weapon.id,
+    hitWorsen,
+    malignantAura: opts.malignantAura === true,
+    hotWorsen: hitWorsen + quicksilverShootWorsen(state, attacker, primary),
+  };
+  startShootSequenceFromQueue(
+    state,
+    plan,
+    [{ targetId, coverOverride: primaryCover }, ...secondaries],
+    params,
+    roller,
+    observer,
+  );
+}
+
+function resumeShootAttack(
+  state: GameState,
+  window: PendingShootRollWindow & { kind: "shoot_attack" },
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  const plan = shootSequencePlanFromWindow(window);
+  const attacker = findOperative(state, window.attackerId);
+  const target = findOperative(state, window.targetId);
+  if (!attacker || !target) throw new Error("resolveShoot：攻击方或目标不存在");
+  const baseWeapon = attacker.weapons.find((w) => w.id === window.weaponId);
+  if (!baseWeapon) throw new Error("resolveShoot：找不到武器");
+  const { attackWeapon } = shootEffectiveWeapons(state, attacker, target, baseWeapon, window.malignantAura);
+  const attackResult = attackResultFromPool(attacker, attackWeapon, window.attackPool);
+  const current: RollWindowPendingTarget = { targetId: window.targetId, coverOverride: window.inCover };
+  finishShootAttackStage(
+    state,
+    plan,
+    current,
+    window.remainingTargets,
+    window.inCover,
+    attackResult,
+    params,
+    roller,
+    observer,
+  );
+}
+
+function resumeShootDefence(
+  state: GameState,
+  window: PendingShootRollWindow & { kind: "shoot_defence" },
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  const plan = shootSequencePlanFromWindow(window);
+  const target = findOperative(state, window.targetId);
+  if (!target) throw new Error("resolveShoot：目标不存在");
+  const defence = defenceResultFromPool(target, window.defencePool, state);
+  const current: RollWindowPendingTarget = { targetId: window.targetId, coverOverride: window.inCover };
+  finishShootDefenceStage(
+    state,
+    plan,
+    current,
+    window.remainingTargets,
+    window.inCover,
+    window.attackResult,
+    defence,
+    params,
+    roller,
+    observer,
+  );
+}
+
+/** 窗口关闭后继续原结算（调用方已删除 state.pendingRollWindow）。 */
+export function resumeRollWindow(
+  state: GameState,
+  window: PendingRollWindowState,
+  params: RuleParams,
+  observer?: DamageObserver,
+): void {
+  const roller = stateDiceRoller(state);
+  if (window.kind === "shoot_attack") {
+    resumeShootAttack(state, window, params, roller, observer);
+    return;
+  }
+  if (window.kind === "shoot_defence") {
+    resumeShootDefence(state, window, params, roller, observer);
+    return;
+  }
+  resumeFightAttack(state, window, params, roller, observer);
+}
+
+// ---------------------------------------------------------------------------
 // Fight 结算
 // ---------------------------------------------------------------------------
 
@@ -1009,6 +1690,8 @@ export interface FightResolutionOptions {
   defenderCannotRetaliate?: boolean;
   /** SHOCK ASSAULT（[AOD] p.7）：本序列攻击方近战武器获得 Shock，首次 strike +1 伤害（上限 7）。 */
   shockAssault?: boolean;
+  /** 原动作是否在反制中（掷骰窗口延后收尾用）。 */
+  counteracting?: boolean;
   /** 实际 Fight 动作开启失能前响应；直接结算的旧调用缺省保持一次性完成。 */
   pauseForUnendingBloodshed?: boolean;
   actionKind?: PendingUnendingBloodshedState["actionKind"];
@@ -1183,8 +1866,13 @@ export function settleUnendingBloodshed(
  * 2. 否则如果对方下一手有一颗能击倒自己的骰，且自己能挡掉它 → Block 那颗骰；
  * 3. 否则 Strike 手中伤害最高的一颗骰（critical 优先）。
  * Brutal 限制对手只能用 critical success 去挡（[LR] p.3）。
+ *
+ * 本文件把 Fight 拆成「掷骰」与「从最终攻击骰继续结算」两段：
+ * - 旧调用 resolveFight 保持一次性结算；
+ * - 实际 Fight 动作走 resolveFightWithRollWindows（Stage 61 §66/§67），可在掷骰后暂停打开
+ *   Command Re-roll 窗口，窗口关闭后由 resolveFightFromAttackDice 继续。
  */
-export function resolveFight(
+function resolveFightFromAttackDice(
   state: GameState,
   attackerId: string,
   defenderId: string,
@@ -1192,6 +1880,8 @@ export function resolveFight(
   defenderWeapon: Weapon,
   params: RuleParams,
   roller: DiceRoller,
+  attackerAttack: AttackDiceResult,
+  defenderAttack: AttackDiceResult,
   opts: FightResolutionOptions = {},
   observer?: DamageObserver,
 ): FightResult {
@@ -1215,69 +1905,8 @@ export function resolveFight(
     dmgNormal: Math.min(7, d.dmgNormal + 1),
     dmgCrit: Math.min(7, d.dmgCrit + 1),
   });
+  void params;
 
-  // Fight assist（Stage 49 §54；[W-CR] Core Rules › Fight › 3. Roll Attack Dice）：
-  // 双方各自统计；Hit 每名助手改善 1（规则原文线性叠加，不设上限）。
-  const attackerAssists = countAssistingOperatives(
-    state.operatives,
-    attacker,
-    defender,
-    (a, b) => inControlRange(state, a, b, params.controlRangeIn),
-  );
-  const defenderAssists = countAssistingOperatives(
-    state.operatives,
-    defender,
-    attacker,
-    (a, b) => inControlRange(state, a, b, params.controlRangeIn),
-  );
-
-  // QUICKSILVER SPEED 第一段：移动过的友方 LEGIONARY 参与近战时，敌方近战武器 Hit 变差 1；
-  // 不与 Injured 叠加（被变差一方已 Injured 则不再额外变差）。
-  const attackerHitWorsen =
-    quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !isInjured(attacker) ? 1 : 0;
-  const defenderHitWorsen =
-    quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !isInjured(defender) ? 1 : 0;
-  const attackerMarkWeapon = markAttackWeapon(attacker, attackerFightWeapon, defender);
-  const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
-  const attackerAttack = rollAttackDice(
-    attacker,
-    attackerMarkWeapon,
-    params,
-    roller,
-    attackerHitWorsen,
-    attackerAssists,
-    state,
-  );
-  // Point-blank shot 之后到被打断敌方激活结束前不能 retaliate（[TW] p.7）：
-  // 防守方不掷攻击骰、不参与 Strike/Block（规则未给出更多细则，口径见 rules-notes §12）。
-  const defenderAttack: AttackDiceResult = opts.defenderCannotRetaliate
-    ? {
-        hitStat: effectiveHitStat(
-          defender,
-          defenderWeapon,
-          params,
-          defenderHitWorsen,
-          defenderAssists,
-          state,
-        ),
-        normals: 0,
-        criticals: 0,
-        fails: 0,
-        rolledValues: [],
-        accurateNormals: 0,
-        rendingCrits: 0,
-        punishingNormals: 0,
-        severeCrits: 0,
-      }
-    : rollAttackDice(
-        defender,
-        defenderMarkWeapon,
-        params,
-        roller,
-        defenderHitWorsen,
-        defenderAssists,
-        state,
-      );
   const log: FightStepLog[] = [];
 
   // Devastating 在保有 critical 时立即生效（双方骰子同一步骤保留，均结算）
@@ -1503,4 +2132,272 @@ export function resolveFight(
     return fightResultFromSuspension(suspension, []);
   }
   return fightResultFromSuspension(suspension, removeIncapacitated(state));
+}
+
+
+interface FightRollPools {
+  attackerPool: RollWindowAttackPool;
+  defenderPool: RollWindowAttackPool;
+  attackerAttack: AttackDiceResult;
+  defenderAttack: AttackDiceResult;
+}
+
+/** 掷 Fight 双方攻击骰（顺序：攻击方→防守方；不能 retaliate 的一方不掷骰）。 */
+function rollFightPools(
+  state: GameState,
+  attackerId: string,
+  defenderId: string,
+  attackerWeapon: Weapon,
+  defenderWeapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+  opts: FightResolutionOptions,
+): FightRollPools {
+  const attacker = findOperative(state, attackerId);
+  const defender = findOperative(state, defenderId);
+  if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
+  const attackerFightWeapon =
+    opts.shockAssault === true && !hasRule(attackerWeapon, "shock")
+      ? { ...attackerWeapon, rules: [...attackerWeapon.rules, { type: "shock" as const }] }
+      : attackerWeapon;
+  // Fight assist（Stage 49 §54；[W-CR] Core Rules › Fight › 3. Roll Attack Dice）：
+  // 双方各自统计；Hit 每名助手改善 1（规则原文线性叠加，不设上限）。
+  const attackerAssists = countAssistingOperatives(
+    state.operatives,
+    attacker,
+    defender,
+    (a, b) => inControlRange(state, a, b, params.controlRangeIn),
+  );
+  const defenderAssists = countAssistingOperatives(
+    state.operatives,
+    defender,
+    attacker,
+    (a, b) => inControlRange(state, a, b, params.controlRangeIn),
+  );
+  // QUICKSILVER SPEED 第一段：移动过的友方 LEGIONARY 参与近战时，敌方近战武器 Hit 变差 1；
+  // 不与 Injured 叠加（被变差一方已 Injured 则不再额外变差）。
+  const attackerHitWorsen =
+    quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !isInjured(attacker) ? 1 : 0;
+  const defenderHitWorsen =
+    quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !isInjured(defender) ? 1 : 0;
+  const attackerMarkWeapon = markAttackWeapon(attacker, attackerFightWeapon, defender);
+  const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
+  const attackerBundle = rollAttackDiceWithPool(
+    attacker,
+    attackerMarkWeapon,
+    params,
+    roller,
+    attackerHitWorsen,
+    attackerAssists,
+    state,
+  );
+  // Point-blank shot 之后到被打断敌方激活结束前不能 retaliate（[TW] p.7）：
+  // 防守方不掷攻击骰、不参与 Strike/Block（规则未给出更多细则，口径见 rules-notes §12）。
+  if (opts.defenderCannotRetaliate) {
+    const hitStat = effectiveHitStat(
+      defender,
+      defenderWeapon,
+      params,
+      defenderHitWorsen,
+      defenderAssists,
+      state,
+    );
+    const defenderPool: RollWindowAttackPool = {
+      dice: [],
+      accurate: 0,
+      hitStat,
+      lethal: effectiveLethalThreshold(defenderWeapon, params),
+      rolledValues: [],
+    };
+    return {
+      attackerPool: attackerBundle.pool,
+      defenderPool,
+      attackerAttack: attackerBundle.attack,
+      defenderAttack: attackResultFromPool(defender, defenderMarkWeapon, defenderPool),
+    };
+  }
+  const defenderBundle = rollAttackDiceWithPool(
+    defender,
+    defenderMarkWeapon,
+    params,
+    roller,
+    defenderHitWorsen,
+    defenderAssists,
+    state,
+  );
+  return {
+    attackerPool: attackerBundle.pool,
+    defenderPool: defenderBundle.pool,
+    attackerAttack: attackerBundle.attack,
+    defenderAttack: defenderBundle.attack,
+  };
+}
+
+export function resolveFight(
+  state: GameState,
+  attackerId: string,
+  defenderId: string,
+  attackerWeapon: Weapon,
+  defenderWeapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+  opts: FightResolutionOptions = {},
+  observer?: DamageObserver,
+): FightResult {
+  const pools = rollFightPools(
+    state,
+    attackerId,
+    defenderId,
+    attackerWeapon,
+    defenderWeapon,
+    params,
+    roller,
+    opts,
+  );
+  return resolveFightFromAttackDice(
+    state,
+    attackerId,
+    defenderId,
+    attackerWeapon,
+    defenderWeapon,
+    params,
+    roller,
+    pools.attackerAttack,
+    pools.defenderAttack,
+    opts,
+    observer,
+  );
+}
+
+/**
+ * Fight 实际动作入口：带 Command Re-roll 掷骰窗口（Stage 61 §66/§67）。
+ * 返回 null 表示停在掷骰窗口（继续结算由 resumeFightAttack 完成）；否则返回完整结果。
+ */
+export function resolveFightWithRollWindows(
+  state: GameState,
+  attackerId: string,
+  defenderId: string,
+  attackerWeapon: Weapon,
+  defenderWeapon: Weapon,
+  params: RuleParams,
+  roller: DiceRoller,
+  opts: FightResolutionOptions = {},
+  observer?: DamageObserver,
+): FightResult | null {
+  const attacker = findOperative(state, attackerId);
+  const defender = findOperative(state, defenderId);
+  if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
+  const pools = rollFightPools(
+    state,
+    attackerId,
+    defenderId,
+    attackerWeapon,
+    defenderWeapon,
+    params,
+    roller,
+    opts,
+  );
+  const entries = [
+    { team: attacker.team, dice: pools.attackerPool.dice },
+    { team: defender.team, dice: pools.defenderPool.dice },
+  ];
+  if (
+    state.phase === "turning_point" &&
+    state.subPhase === "firefight" &&
+    canOpenRollWindow(state, params, entries)
+  ) {
+    const eligible = entries
+      .filter(
+        (e) =>
+          (state.cp[e.team] ?? 0) >= params.ployCostCp && e.dice.some((d) => !d.rerolled),
+      )
+      .map((e) => e.team);
+    const initiative = state.initiative;
+    const turn = initiative !== null && eligible.includes(initiative) ? initiative : eligible[0]!;
+    state.pendingRollWindow = {
+      kind: "fight_attack",
+      actionKind: opts.actionKind ?? "fight",
+      actorId: opts.actorId ?? attackerId,
+      actorTeam: opts.actorTeam ?? attacker.team,
+      counteracting: opts.counteracting === true,
+      attackerTeam: attacker.team,
+      defenderTeam: defender.team,
+      turn,
+      passed: [],
+      ...(opts.interruptedOperativeId !== undefined
+        ? { interruptedOperativeId: opts.interruptedOperativeId }
+        : {}),
+      ...(opts.interruptedTeam !== undefined ? { interruptedTeam: opts.interruptedTeam } : {}),
+      attackerId,
+      defenderId,
+      attackerWeaponId: attackerWeapon.id,
+      defenderWeaponId: defenderWeapon.id,
+      shockAssault: opts.shockAssault === true,
+      defenderCannotRetaliate: opts.defenderCannotRetaliate === true,
+      attackerPool: pools.attackerPool,
+      defenderPool: pools.defenderPool,
+    };
+    return null;
+  }
+  return resolveFightFromAttackDice(
+    state,
+    attackerId,
+    defenderId,
+    attackerWeapon,
+    defenderWeapon,
+    params,
+    roller,
+    pools.attackerAttack,
+    pools.defenderAttack,
+    opts,
+    observer,
+  );
+}
+
+function resumeFightAttack(
+  state: GameState,
+  window: PendingFightRollWindow,
+  params: RuleParams,
+  roller: DiceRoller,
+  observer?: DamageObserver,
+): void {
+  const attacker = findOperative(state, window.attackerId);
+  const defender = findOperative(state, window.defenderId);
+  if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
+  const attackerWeapon = attacker.weapons.find((w) => w.id === window.attackerWeaponId);
+  const defenderWeapon = defender.weapons.find((w) => w.id === window.defenderWeaponId);
+  if (!attackerWeapon || !defenderWeapon) throw new Error("resolveFight：找不到近战武器");
+  const attackerFightWeapon =
+    window.shockAssault && !hasRule(attackerWeapon, "shock")
+      ? { ...attackerWeapon, rules: [...attackerWeapon.rules, { type: "shock" as const }] }
+      : attackerWeapon;
+  const attackerMarkWeapon = markAttackWeapon(attacker, attackerFightWeapon, defender);
+  const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
+  const attackerAttack = attackResultFromPool(attacker, attackerMarkWeapon, window.attackerPool);
+  const defenderAttack = attackResultFromPool(defender, defenderMarkWeapon, window.defenderPool);
+  resolveFightFromAttackDice(
+    state,
+    window.attackerId,
+    window.defenderId,
+    attackerWeapon,
+    defenderWeapon,
+    params,
+    roller,
+    attackerAttack,
+    defenderAttack,
+    {
+      defenderCannotRetaliate: window.defenderCannotRetaliate,
+      shockAssault: window.shockAssault,
+      pauseForUnendingBloodshed: true,
+      actionKind: window.actionKind,
+      actorId: window.actorId,
+      actorTeam: window.actorTeam,
+      counteracting: window.counteracting,
+      ...(window.interruptedOperativeId !== undefined
+        ? { interruptedOperativeId: window.interruptedOperativeId }
+        : {}),
+      ...(window.interruptedTeam !== undefined ? { interruptedTeam: window.interruptedTeam } : {}),
+    },
+    observer,
+  );
 }

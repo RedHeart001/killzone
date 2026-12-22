@@ -17,12 +17,13 @@ import {
 import { stateHash } from "../src/engine/canonical";
 import {
   actionCost,
-  commit,
+  commit as commitRaw,
   enemiesInControlRange,
   findOperative,
   inControlRange,
   isInjured,
 } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import type {
   AccessPointFeature,
   Action,

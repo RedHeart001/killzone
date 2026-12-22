@@ -10,12 +10,17 @@ import {
 } from "./access";
 import {
   applyDamage,
+  applyRollWindowReroll,
   isValidShootTarget,
   isValidTorrentSecondary,
   removeIncapacitated,
-  resolveFight,
+  resolveFightWithRollWindows,
+  resolveShootWithRollWindows,
+  resumeRollWindow,
+  rollWindowAfterPass,
+  rollWindowAfterReroll,
+  rollWindowDiceFor,
   settleUnendingBloodshed,
-  resolveShoot,
   stateDiceRoller,
 } from "./combat";
 import {
@@ -652,8 +657,18 @@ function chooseMeleeWeapon(
   return op.weapons.find(usable) ?? null;
 }
 
+export interface FightApplyMeta {
+  actionKind: "fight" | "hatchway_fight" | "on_guard_interrupt";
+  actorId: string;
+  actorTeam: string;
+  counteracting: boolean;
+  interruptedOperativeId?: string;
+  interruptedTeam?: string;
+}
+
 /**
- * Fight 结算共用：记录武器使用次数并调用 resolveFight。
+ * Fight 结算共用：记录武器使用次数并调用 resolveFightWithRollWindows
+ * （Stage 61 §66/§67：可在掷骰后暂停打开 Command Re-roll 窗口，窗口关闭后继续）。
  * recordAttackerWeaponUsed=false 用于 on guard 免费动作（不写入其 weaponsUsed / Heavy 台账）。
  * 防守方不能 retaliate 时不掷骰，也不计 weaponUses（[TW] p.7，口径见 rules-notes §10.3）。
  */
@@ -665,8 +680,9 @@ function applyFightWeapons(
   defenderWeapon: Weapon,
   params: RuleParams,
   recordAttackerWeaponUsed: boolean,
-  shockAssault = false,
-  observer?: DamageObserver,
+  shockAssault: boolean,
+  observer: DamageObserver | undefined,
+  meta: FightApplyMeta,
 ): void {
   if (recordAttackerWeaponUsed) attacker.weaponsUsed = [...attacker.weaponsUsed, attackerWeapon.id];
   attacker.weaponUses = {
@@ -679,7 +695,7 @@ function applyFightWeapons(
       [defenderWeapon.id]: (defender.weaponUses[defenderWeapon.id] ?? 0) + 1,
     };
   }
-  resolveFight(
+  resolveFightWithRollWindows(
     next,
     attacker.id,
     defender.id,
@@ -691,19 +707,14 @@ function applyFightWeapons(
       defenderCannotRetaliate: defender.cannotRetaliate,
       ...(shockAssault ? { shockAssault: true } : {}),
       pauseForUnendingBloodshed: true,
-      actionKind: recordAttackerWeaponUsed ? "fight" : "on_guard_interrupt",
-      actorId: attacker.id,
-      actorTeam: attacker.team,
-      ...(!recordAttackerWeaponUsed &&
-      next.activeOperativeId !== null &&
-      next.activeOperativeId !== attacker.id
-        ? {
-            interruptedOperativeId: next.activeOperativeId,
-            ...(findOperative(next, next.activeOperativeId)?.team !== undefined
-              ? { interruptedTeam: findOperative(next, next.activeOperativeId)!.team }
-              : {}),
-          }
+      actionKind: meta.actionKind,
+      actorId: meta.actorId,
+      actorTeam: meta.actorTeam,
+      counteracting: meta.counteracting,
+      ...(meta.interruptedOperativeId !== undefined
+        ? { interruptedOperativeId: meta.interruptedOperativeId }
         : {}),
+      ...(meta.interruptedTeam !== undefined ? { interruptedTeam: meta.interruptedTeam } : {}),
     },
     observer,
   );
@@ -828,7 +839,7 @@ export function shoot(
         updated[team] = [...(updated[team] ?? []), "malignant_aura"];
         next.firefightPloysUsed = updated;
       }
-      resolveShoot(
+      resolveShootWithRollWindows(
         next,
         actorId,
         targetId,
@@ -838,6 +849,12 @@ export function shoot(
         {
           secondaryTargetIds: opts.secondaryTargetIds ?? [],
           ...(malignantAura ? { malignantAura: true } : {}),
+          meta: {
+            actionKind: "shoot",
+            actorId,
+            actorTeam: team,
+            counteracting: state.counteracting,
+          },
         },
         ctx2.damageObserver,
       );
@@ -928,6 +945,12 @@ export function fight(
         true,
         shockAssault,
         ctx2.damageObserver,
+        {
+          actionKind: "fight",
+          actorId: attacker.id,
+          actorTeam: attacker.team,
+          counteracting: state.counteracting,
+        },
       );
       return next;
     },
@@ -1159,6 +1182,12 @@ export function hatchwayFight(
         true,
         false,
         ctx2.damageObserver,
+        {
+          actionKind: "hatchway_fight",
+          actorId: attacker.id,
+          actorTeam: attacker.team,
+          counteracting: state.counteracting,
+        },
       );
       return next;
     },
@@ -1388,7 +1417,7 @@ export function onGuardInterrupt(
         const pointBlank = isInEnemyControlRange(next, op, ctx.params);
         if (pointBlank) op.cannotRetaliate = true;
         op.weaponUses = { ...op.weaponUses, [weapon.id]: (op.weaponUses[weapon.id] ?? 0) + 1 };
-        resolveShoot(
+        resolveShootWithRollWindows(
           next,
           guardOperativeId,
           opts.targetId,
@@ -1398,6 +1427,14 @@ export function onGuardInterrupt(
           {
             secondaryTargetIds: opts.secondaryTargetIds ?? [],
             hitWorsen: pointBlank ? 1 : 0,
+            meta: {
+              actionKind: "on_guard_interrupt",
+              actorId: guardOperativeId,
+              actorTeam: op.team,
+              counteracting: false,
+              ...(activeBefore ? { interruptedOperativeId: activeBefore.id } : {}),
+              ...(activeTeam !== undefined ? { interruptedTeam: activeTeam } : {}),
+            },
           },
           ctx.damageObserver,
         );
@@ -1422,6 +1459,14 @@ export function onGuardInterrupt(
           false,
           false,
           ctx.damageObserver,
+          {
+            actionKind: "on_guard_interrupt",
+            actorId: op.id,
+            actorTeam: op.team,
+            counteracting: false,
+            ...(activeBefore ? { interruptedOperativeId: activeBefore.id } : {}),
+            ...(activeTeam !== undefined ? { interruptedTeam: activeTeam } : {}),
+          },
         );
       }
 
@@ -1429,6 +1474,7 @@ export function onGuardInterrupt(
       // 若仍待 Unending Bloodshed 响应，则等窗口关闭后再由 commit 收尾。
       if (
         next.pendingUnendingBloodshed === undefined &&
+        next.pendingRollWindow === undefined &&
         activeBefore &&
         activeTeam &&
         !findOperative(next, activeBefore.id)
@@ -2078,6 +2124,93 @@ export function skipUnendingBloodshed(
     apply(state) {
       const next = cloneState(state);
       settleUnendingBloodshed(next, undefined);
+      return next;
+    },
+  };
+}
+
+/**
+ * Command Re-roll（[LR] p.1，Stage 61 §66）：1CP，Firefight ploy；掷完自己的攻击骰或防御骰后，
+ * 重掷其中一枚己方骰子。actorId 为阵营 id（玩家在用 ploy，不是干员做动作）。
+ * - 只在掷骰响应窗口存在、且轮到自己（`pendingRollWindow.turn`）时合法；
+ * - 每枚骰只能重掷一次（含武器规则自动重掷过的骰子）；同一窗口可对不同骰子多次使用；
+ * - 不写入 `firefightPloysUsed`（不受每 TP 每种一次限制）；CP 由 payCost 记入
+ *   `cpReason: "command_re_roll"` 台账。
+ */
+export function commandReRoll(
+  teamId: string,
+  params: RuleParams,
+  pool: "attack" | "defence",
+  dieIndex: number,
+  id = `flow:commandReRoll:${teamId}:${pool}:${dieIndex}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "command_re_roll", actorId: teamId, pool, dieIndex };
+  return {
+    id,
+    kind: "command_re_roll",
+    actorId: teamId,
+    cost: { ap: 0, cp: params.ployCostCp },
+    cpReason: "command_re_roll",
+    spec,
+    canExecute(state) {
+      const window = state.pendingRollWindow;
+      if (!window || window.turn !== teamId) return false;
+      if (!state.teams.includes(teamId)) return false;
+      if ((state.cp[teamId] ?? 0) < params.ployCostCp) return false;
+      if (pool === "defence" && window.kind !== "shoot_defence") return false;
+      if (pool === "defence" && window.defenderTeam !== teamId) return false;
+      if (pool === "attack" && window.kind === "shoot_defence") return false;
+      const dice = rollWindowDiceFor(window, teamId, pool);
+      if (!dice || !Number.isInteger(dieIndex) || dieIndex < 0 || dieIndex >= dice.length) return false;
+      if (dice[dieIndex]!.rerolled) return false;
+      return true;
+    },
+    apply(state, ctx2) {
+      const next = cloneState(state);
+      const window = next.pendingRollWindow;
+      if (!window) return { aborted: true, reason: "当前没有掷骰响应窗口" };
+      applyRollWindowReroll(next, pool, dieIndex);
+      // 先从克隆状态扣除 CP：窗口关闭后的继续结算可能再次开窗（下一目标 / 防御骰），
+      // 需要看到本次响应后的真实剩余 CP。commit 的 payCost 会以同一数值覆盖并写台账（不重复扣）。
+      next.cp = { ...next.cp, [teamId]: (state.cp[teamId] ?? 0) - params.ployCostCp };
+      const updated = next.pendingRollWindow!;
+      const decision = rollWindowAfterReroll(next, updated, params, teamId);
+      if (decision.close) {
+        delete next.pendingRollWindow;
+        resumeRollWindow(next, updated, params, ctx2.damageObserver);
+      } else {
+        updated.turn = decision.turn!;
+        updated.passed = decision.passed ?? [];
+      }
+      return next;
+    },
+  };
+}
+
+/** 放弃当前掷骰响应窗口中的本次机会（0AP/0CP）：Shoot 关闭窗口；Fight 交由另一方或双方连续 pass 后关闭。 */
+export function passCommandReroll(teamId: string, id = `flow:passCommandReroll:${teamId}`): Action {
+  const spec: ActionSpec = { id, kind: "pass_command_reroll", actorId: teamId };
+  return {
+    id,
+    kind: "pass_command_reroll",
+    actorId: teamId,
+    cost: { ap: 0 },
+    spec,
+    canExecute(state) {
+      return state.teams.includes(teamId) && state.pendingRollWindow?.turn === teamId;
+    },
+    apply(state, ctx2) {
+      const next = cloneState(state);
+      const window = next.pendingRollWindow;
+      if (!window) return { aborted: true, reason: "当前没有掷骰响应窗口" };
+      const decision = rollWindowAfterPass(next, window, ctx2.params, teamId);
+      if (decision.close) {
+        delete next.pendingRollWindow;
+        resumeRollWindow(next, window, ctx2.params, ctx2.damageObserver);
+      } else {
+        window.turn = decision.turn!;
+        window.passed = decision.passed ?? [];
+      }
       return next;
     },
   };

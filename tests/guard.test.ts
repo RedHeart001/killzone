@@ -13,7 +13,8 @@ import {
   skipGuard,
 } from "../src/engine/actions";
 import { isValidShootTarget, resolveFight, stateDiceRoller } from "../src/engine/combat";
-import { cloneState, commit, enterTurningPoint, findOperative, hasEligibleCounteract, inControlRange } from "../src/engine/engine";
+import { cloneState, commit as commitRaw, enterTurningPoint, findOperative, hasEligibleCounteract, inControlRange } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { d6At } from "../src/engine/rng";
 import type { ActionKind, GameState, Operative, Point, Weapon, WeaponRule } from "../src/engine/types";
 import { ctx, makeDeployedState, PARAMS, TEST_BOLTGUN, TEST_CHAINSWORD } from "./fixtures";

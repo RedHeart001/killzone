@@ -4,9 +4,10 @@ import {
   astartesExtraShootAp,
   astartesKindCount,
   astartesSecondShootRule,
-  commit,
+  commit as commitRaw,
   findOperative,
 } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { endActivation, fight, setOrder, shoot } from "../src/engine/actions";
 import type { ActionKind, GameState, Operative } from "../src/engine/types";
 import { AOD_WEAPONS } from "../src/data/angelsOfDeath";

@@ -14,12 +14,13 @@ import {
   actionCost,
   applyAplPenalty,
   aplRemaining,
-  commit,
+  commit as commitRaw,
   effectiveApl,
   expireAplPenaltiesOnActivationEnd,
   findOperative,
   inControlRange,
 } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { d6At } from "../src/engine/rng";
 import type {
   AccessPointFeature,

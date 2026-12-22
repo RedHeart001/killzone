@@ -17,7 +17,8 @@ import {
   type BoardEdge,
 } from "../src/engine/dropZone";
 import { stateHash } from "../src/engine/canonical";
-import { commit, settleTurningPointVp } from "../src/engine/engine";
+import { commit as commitRaw, settleTurningPointVp } from "../src/engine/engine";
+import { commitSettled as commit } from "./rollWindowHelpers";
 import { KT3_PARAMS } from "../src/engine/params";
 import { d6At } from "../src/engine/rng";
 import type { Action, GameState } from "../src/engine/types";

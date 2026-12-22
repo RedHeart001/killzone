@@ -2776,3 +2776,74 @@
 - 规格/AI/UI/快照：`shockAssault` ActionSpec 校验与重建、非法形状拒绝；AI 不生成变体；UI（`legalActionsFor` 与 jsdom ActionPanel）显示「1AP + 1CP」的 SHOCK ASSAULT 近战按钮，点击扣 CP 并写记录，独立占位不出现；快照导出导入与 `replayGame` 往返哈希一致，旧状态/旧 Fight spec 不含新键。
 - 同步更新 `tests/m9Ploys.test.ts` 的 ploysForTeam 断言（AOD 8 条、未接入标注）。
 - `pnpm typecheck`、`pnpm test`（75 文件 771 项）、`pnpm build` 全部通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 66. M9 打磨切片：Command Re-roll + Shoot 掷骰窗口（Stage 61A，已实现）
+
+依据：`[LR] p.1` Command Re-roll：「Use this firefight ploy when you are rolling your attack or defence dice. You can re-roll one of your dice.」；核心规则（Wahapedia 二手转录，抓取日期 2026-12-22，与本地 Lite Rules 互证；需官方核心书最终复核）：掷骰总则与 Ploy 总则——任何骰子不得重掷超过一次、必须接受新结果、重掷发生在保留/弃置之前；除 Command Re-roll 外 firefight ploy 每 TP 每种一次；多名玩家都可重掷时从有 initiative 的一方开始交替；掷骰前自动保留的骰子（cover save / Accurate 等无骰面骰子）不能重掷。本阶段只接入该通用 ploy 与以免具「掷骰后响应窗口」为基础设施的 Shoot 两段窗口；不引入新的数值来源。
+
+### 66.1 数据与状态/动作模型
+
+- `src/data/ploys.ts` 新增通用数据 `COMMAND_RE_ROLL`（id `command_re_roll`、`faction: "universal"`、1CP、firefight、`[LR] p.1`、`implemented: true`、`effects: ["reroll_one_own_attack_or_defence_die"]`）与 `UNIVERSAL_PLOYS`；不挂在任何队伍的 `ploys` 列表上（不作为队伍占位，也不写入 `firefightPloysUsed`）。`src/ui/engineBridge.ts` 的 `ployDisplayName` 兼容通用表回落。
+- `src/engine/types.ts` 新增可选状态 `GameState.pendingRollWindow?: PendingRollWindowState`（旧状态不含该键，哈希不变；与 `pendingUnendingBloodshed`、`pendingMove`、`guardWindow` 互斥，快照校验强制）。按 kind 区分：
+  - `shoot_attack`：`attackPool`（`dice[]` 骰面/分类/`rerolled`、`accurate`、`hitStat`、`lethal`、`rolledValues`）、当前序列信息（attacker/target/weaponId/inCover/hitWorsen/malignantAura）、`remainingTargets`（后续次要目标队列与原 coverOverride）、`hotWorsen`（整次动作末尾 Hot 修正，开窗时锁定）、收尾元数据（actionKind/actionId/actorTeam/counteracting/interrupted*）与轮次字段（`turn`/`passed`）。
+  - `shoot_defence`：在 shoot_attack 基础上保存 `attackResult`（攻击骰窗口关闭后的最终攻击骰结果）与 `defencePool`（`dice[]`、`coverNormals`、`coverCriticals`）；不含 cover 直接保留的骰子。
+- 新增动作 `command_re_roll`（spec：`actorId`(阵营)、`pool: "attack" | "defence"`、`dieIndex`）与 `pass_command_reroll`（spec：`actorId`(阵营)）；均已纳入 `ActionKind`、`ActionSpec`、`checkActionSpec`、`actionFromSpec` 与快照/回放校验。`command_re_roll` 成本为 1CP（`cpReason: "command_re_roll"`，复用已预留的 `CP_REASONS`），`pass_command_reroll` 为 0AP/0CP。
+- 合法性与门禁：窗口存在时 `activationGate` 仅放行窗口 `turn` 阵营的 `command_re_roll` / `pass_command_reroll`，其他动作（含对手动作、Unending、射击/近战等）一律拒绝且不改哈希；窗口不存在时两个窗口动作被拒。`command_re_roll.canExecute` 额外校验 CP、池存在、`pool` 与窗口类型/所属阵营匹配、`dieIndex` 界内、该骰未 `rerolled`；独立或错误参数一律拒绝。
+
+### 66.2 掷骰池与 Shoot 分段结算
+
+- `src/engine/combat.ts` 新增可序列化骰池基础设施：
+  - `rollAttackDiceWithPool` / `attackResultFromPool`：原 `rollAttackDice` 改为调用前者；掷骰与自动重掷（Relentless → Ceaseless → Balanced，固定策略）在掷骰时完成并标 `rerolled`，Rending / Punishing / Severe 等「掷骰后转换」每次由 `attackResultFromPool` 从**原始骰面状态**重算（不原地改骰子状态，避免 CR 后重复转换）。
+  - `rollDefenceDiceWithPool` / `defenceResultFromPool`：裸掷骰 + cover 直接保留骰（不进入骰池）进入池；Fickle Fates 第二段的「保有 critical 时将 fail 保留为 normal」按原文属于保留阶段，改在**防御骰窗口关闭后**由 `defenceResultFromPool` 计算（因此重掷掉唯一 fail 后不再触发转换）。原 `rollDefenceDice` / `rollAttackDice` 输出保持不变，旧直接调用方与测试不受影响。
+- 暂停顺序：所有效果都移到「窗口关闭、骰面最终确定」之后：攻击骰窗口关闭后才执行 `applyDevastating` / `applyStun`；防御骰窗口关闭后才执行分配、Disgusting Vigour 掷骰、扣伤与 `removeIncapacitated`；Hot 仍在整次动作末尾只掷一次（使用开窗时锁定的 `hotWorsen`）。Accurate 与 cover 直接保留骰从一开始就不进入骰池，因此没有可重掷候选。
+- Shoot 分段：`resolveShootWithRollWindows` 构建与原 `resolveShoot` 相同的主目标/Blast/Torrent 队列与 coverOverride；每个目标序列依次「掷攻击骰 →（可暂停攻击窗口）→ Devastating/Stun → 掷防御骰 →（可暂停防御窗口）→ 分配/伤害」；主目标与每个次要目标各自独立开窗，窗口关闭后按原顺序继续，已失能/移除的次要目标跳过。原 `resolveShoot` / `resolveShootSequence` 保持一次性结算供直接调用与旧测试使用。
+- 开窗条件：仅在 `turning_point`/`firefight`、当前可行动方 CP ≥ `params.ployCostCp`、且其骰池至少有一颗未 `rerolled` 骰子时写入 `pendingRollWindow`；否则按原逻辑一次性结算（因此 CP=0 等旧路径状态与哈希不变）。Shoot 攻击窗口只服务攻击方、防御窗口只服务防守方。
+
+### 66.3 CP/轮次、收尾与环境
+
+- 同一窗口可对不同骰子多次使用；每枚骰只能重掷一次；每次 `command_re_roll` 由 `applyRollWindowReroll` 掷 1D6（消耗 1 个随机数）、按池重新分类（攻击骰用 `hitStat`/`lethal`；防御骰用目标 Save 与 HARDY 5+）并标 `rerolled`；攻击骰池的 `rolledValues` 追加新骰面。扣 1CP 由 `payCost` 记账（`cpReason: "command_re_roll"`），不写 `firefightPloysUsed`；`apply` 会先在克隆状态扣同一数值，以便窗口关闭后的继续结算（下一目标 / 防御骰）按真实剩余 CP 决定是否再次开窗——`payCost` 之后以原 `before.cp` 覆盖为同一数值并写台账，不重复扣。
+- 轮次：Shoot 窗口只有一名骰子所有者；`pass` 即关闭；CP 用尽或无未重掷骰子时窗口在该响应动作内自动关闭并继续。窗口关闭时清除 `pendingRollWindow`，调用 `resumeRollWindow` 继续原结算；若继续结算再次开窗，新窗口写入状态并由本步 `commit` 保留。
+- `commit`：窗口存在或刚关闭时延后目标控制刷新、激活结束/交接与 on guard 收尾（与 Unending 同一暂停模式）。关闭最后一道掷骰窗口且未打开新窗口/失能窗口时，由 `finishRollWindowAction` 按原动作元数据补做收尾：普通 shoot 走统一干员动作收尾（刷新 objective 控制、离 on guard、反制结束/失能交接/可能打开 on guard 窗口）；`on_guard_interrupt` 刷新 objective 控制并在被打断的原激活干员已失能时交接回合。原动作的 AP、武器台账、AOD/Malignant 等变体记录仍在原 `commit` 记一次。
+- 与 Unending Bloodshed 衔接：掷骰窗口在 Strike 交替之前；窗口关闭后才进入 Strike，可能再打开失能前窗口；两者校验互斥。
+
+### 66.4 界面、AI 与兼容
+
+- `src/ui/engineBridge.ts`：`ployCandidates` 在窗口期间为 `turn` 阵营生成每枚未重掷骰子的 `command_re_roll` 候选；`pass_command_reroll` 候选由 `enumerateCandidates` 提供；`pendingTeam` 优先返回 `pendingRollWindow.turn`（以及 `pendingUnendingBloodshed.team`），保证单阵营 AI 接管与人类窗口响应不串台。
+- `src/ui/viewModel.ts`：`describeAction` 输出「使用 Command Re-roll：重掷攻击骰/防御骰 #N（当前 X · 状态）」与「放弃 Command Re-roll」；阶段指示器与 Ploy 区提示显示掷骰响应窗口、骰面与 CP 口径；动作面板归入 Ploy 区，成本显示「1CP」/「免费」。
+- AI：`enumerateCandidates` 在窗口期间只生成确定性 `pass_command_reroll`（AI 不主动花费 CP）；`fallbackAction` 同样优先 pass；`utility.ts` 补两项 `KIND_PRIORITY` 与 switch 分支。旧 AI 对局与冻结回放不变，AI 自演多出确定性 pass 步骤但可复现完赛。
+- 兼容：新字段/新动作只在实际使用时写入；未触发窗口的状态哈希不变；仓库冻结旧回放 133 步不含 Shoot/Fight，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。旧格式（Stage 61 之前录制）含 Shoot/Fight 的回放没有窗口步骤，未做自动 pass 兼容，重放会被拒绝（仓库内无此类存档）。
+
+### 66.5 测试与验收（Stage 61A 部分）
+
+- 新增 `tests/m9CommandReRoll.test.ts` 覆盖数据常量、ActionSpec、Shoot 攻击/防御窗口、精确 RNG 重掷（种子搜索）、更差结果接受、同一骰二次拒绝、多次使用/不写已用、非法矩阵、Accurate/cover 保留骰不进池、多目标 Blast 连续窗口与 CR 用尽不误开窗、快照往返与畸形拒绝、重放一致、AI 确定性 pass。
+- 既有测试适配：新增 `tests/rollWindowHelpers.ts`（`commitSettled` / `commitSettledWithSteps`）用于自动 pass 掷骰窗口；受影响的 14 个既有测试文件改为经 helper 提交，个别重放/伤害统计/`apply` 语义测试改为收集完整步骤或显式关闭窗口（CP=0）。冻结旧回放相关断言未改。
+- 验收：`pnpm typecheck`、`pnpm test`、`pnpm build` 通过（最终计数见 §67.4 / PROGRESS）。
+
+## 67. M9 打磨切片：Fight 掷骰窗口与 Command Re-roll 全路径（Stage 61B，已实现）
+
+依据同上（`[LR] p.1` + 核心规则掷骰/重掷口径）。本阶段把 Stage 61A 的通用窗口扩展到 Fight 双方攻击骰，并完成 Hatchway Fight / on guard 打断 / 反制中的全路径衔接。
+
+### 67.1 Fight 分段与开窗
+
+- `src/engine/combat.ts` 将原 `resolveFight` 拆为 `rollFightPools`（按原顺序掷攻/防双方攻击骰并保留骰池；`defenderCannotRetaliate` 时防守方不掷骰、池为空）与 `resolveFightFromAttackDice`（从最终攻击骰结果继续 Devastating/Stun、Strike/Block 交替、Unending 暂停/移除）；原 `resolveFight` 组合两者保持一次性结算，输出不变。
+- 新入口 `resolveFightWithRollWindows`：掷完双方攻击骰后，若任一可行动方 CP ≥ `params.ployCostCp` 且其骰池有未 `rerolled` 骰子，则在 Firefight 子阶段写入 `pendingRollWindow`（kind `fight_attack`，保存双方攻击骰池、武器 id、`shockAssault`、`defenderCannotRetaliate`、原动作元数据与 interrupted 信息），否则直接继续结算。
+- 起始方：双方都有资格时从 `state.initiative` 方开始；initiative 方无资格时从唯一有资格的一方开始（若双方都无资格则不开窗）。`defenderCannotRetaliate` 且其无 CP/无骰时防守方不参与窗口。
+
+### 67.2 交替响应与继续结算
+
+- Fight 窗口内双方只能重掷自己的攻击骰（`pool` 固定 `"attack"`，`actorId` 决定攻击方/防守方骰池）。`command_re_roll` 后清空连续 pass 并优先把行动权交给另一方（仍合格时）；`pass_command_reroll` 记录本方 pass，当所有仍有资格的阵营（CP 足够且尚有未重掷骰）都已连续 pass 时关闭窗口。每枚骰只能重掷一次；CP 用尽后无资格方自动被排除，剩余合格方 pass 即关闭。`apply` 内同样先扣 CP 再决定轮次/继续，避免继续结算误判。
+- 窗口关闭后 `resumeRollWindow` 调 `resumeFightAttack`：由已重掷骰池 + 标记后的有效近战武器（含 Shock Assault 临时 Shock、Marks、Berserker 等既有口径）重算双方 `AttackDiceResult`（Devastating/Stun 此时才生效），再调 `resolveFightFromAttackDice` 继续 Strike/Block 交替，并按既有 `pauseForUnendingBloodshed: true` 在失能时打开 Unending Bloodshed 窗口。若继续结算打开 Unending 窗口，本步 `commit` 因 `pendingUnendingBloodshed !== undefined` 延后收尾，由后续 Unending 响应关闭时按既有 `finishUnendingBloodshedResponse` 接续。
+- 动作路径：`shoot`、`onGuardInterrupt`(shoot) 改用 `resolveShootWithRollWindows`；`fight`、`hatchwayFight`、`onGuardInterrupt`(fight/hatchway_fight) 通过 `applyFightWeapons` 传 `FightApplyMeta`（actionKind/actorId/actorTeam/counteracting/interrupted*）改用 `resolveFightWithRollWindows`。`onGuardInterrupt` 在窗口存在时不在 `apply` 内提前交接回合；窗口关闭后 `finishRollWindowAction` 补做 objective 刷新与被打断激活失能交接。反制中的 Shoot/Fight 在窗口关闭后仍按原收尾设置 `counteractedThisTp` 并交接回合。
+- 与 Unending Bloodshed 互斥：两者不会同时存在（快照校验与动作闸门保证）；Fight 先经过掷骰窗口，关闭后才进入 Strike 交替并可能打开失能前窗口。
+
+### 67.3 界面、AI、快照与回放
+
+- 窗口候选/文案/阶段提示对 `fight_attack` 同样生效（`turn` 方的攻击骰池；重掷按钮含当前骰面与分类；放弃按钮）；`pendingTeam` 返回窗口 `turn`，保证 AI 单阵营接管不替人类阵营 pass。
+- AI 在双方任一方窗口期间仍只生成当前 `turn` 的确定性 `pass_command_reroll`，AI 自演按 initiative 方先 pass、另一方 pass 后关闭，可复现完赛；不主动花费 CP。
+- 快照 `validateState` 校验 `pendingRollWindow` 形状、枚举/阵营/骰面/骰池/剩余目标/互相引用与窗口类型一致性；中途快照导出导入与 `replayGame` 逐步重放哈希一致；畸形窗口（骰面越界、未知阵营、非法 kind/pool 等）被拒绝。
+- 回归：既有 14 个受影响测试改为 helper 自动 pass；Fight 中途快照/重放测试改为记录完整窗口步骤；冻结旧回放 133 步哈希不变。
+
+### 67.4 测试与验收（Stage 61 合计）
+
+- 新增 `tests/m9CommandReRoll.test.ts`（21 项）与 `tests/m9CommandReRollUi.test.tsx`（3 项 jsdom）；新增测试辅助 `tests/rollWindowHelpers.ts`。
+- `pnpm typecheck` 通过；`pnpm test` **77 文件 / 795 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。

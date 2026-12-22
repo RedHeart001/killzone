@@ -5,7 +5,8 @@ import { firefightPloy, shoot } from "../src/engine/actions";
 import { actionFromSpec, checkActionSpec } from "../src/engine/actionSpec";
 import { stateHash } from "../src/engine/canonical";
 import { resolveShoot, resolveShootSequence } from "../src/engine/combat";
-import { commit, findOperative } from "../src/engine/engine";
+import { commit as commitRaw, findOperative } from "../src/engine/engine";
+import { commitSettled as commit, commitSettledWithSteps } from "./rollWindowHelpers";
 import { appendStep, createReplay, replayGame } from "../src/engine/replay";
 import { exportSnapshot, importSnapshot } from "../src/engine/snapshot";
 import type { Action, GameState, Operative, ReplayLog, Weapon } from "../src/engine/types";
@@ -388,9 +389,10 @@ describe("Stage 58 MALIGNANT AURA 回放与快照（§63）", () => {
     expect(actionSpecOf(actionFromSpec(legacySpec, PARAMS))).toEqual(legacySpec);
 
     const initial = auraState({ rng: { seed: "m9-malignant-aura-replay", drawn: 0 } });
-    const played = commitOk(initial, action);
+    const played = commitSettledWithSteps(initial, action, ctx);
+    if (!played.ok) throw new Error(`动作应合法：${played.reason} / ${played.detail}`);
     const replay: ReplayLog = createReplay(initial.rng.seed, initial.edition);
-    appendStep(replay, played.step);
+    for (const step of played.steps) appendStep(replay, step);
     const restored = importSnapshot(exportSnapshot(played.state, replay, PARAMS), PARAMS.edition, PARAMS);
     expect(stateHash(restored.state)).toBe(stateHash(played.state));
     expect(restored.state.firefightPloysUsed).toEqual({ alpha: ["malignant_aura"], beta: [] });

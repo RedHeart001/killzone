@@ -17,6 +17,7 @@ import {
   initiateTransmission,
   onGuardInterrupt,
   operateHatch,
+  passCommandReroll,
   passGambit,
   reposition,
   rollInitiative,
@@ -456,6 +457,16 @@ function firefightCandidates(
   team: TeamId | null,
 ): void {
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") return;
+  if (state.pendingRollWindow !== undefined) {
+    // Command Re-roll：AI 不主动花费 CP，只确定性放弃掷骰窗口；人类经 UI/动作入口使用。
+    out.push(
+      passCommandReroll(
+        state.pendingRollWindow.turn,
+        `passReroll:${state.pendingRollWindow.turn}`,
+      ),
+    );
+    return;
+  }
   if (state.pendingUnendingBloodshed !== undefined) {
     // AI 不主动购买 ploy，只确定性放弃该响应窗口；人类经 UI/动作入口使用。
     out.push(
