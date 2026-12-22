@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`fd93bf2`（Stage 60）
+> 最新 HEAD：`10af942`（Stage 61）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 0. 最近完成：Stage 61（Command Re-roll + 通用掷骰后响应窗口，已实现并验收）
@@ -21,7 +21,7 @@
   - 新增 `tests/rollWindowHelpers.ts`（`commitSettled` / `commitSettledWithSteps`）；14 个受影响既有测试文件改为自动 pass 掷骰窗口，个别重放/战报/`apply` 语义测试改为收集完整步骤或显式 CP=0。
   - `pnpm typecheck` 通过；`pnpm test` **77 文件 / 795 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
   - 已知口径：Stage 61 之前录制且含 Shoot/Fight 的旧回放无窗口步骤，未做自动 pass 兼容（仓库内无此类存档；冻结 133 步回放不含 Shoot/Fight）。
-- **推送状态**：Stage 60 已推送至 `origin/main`；Stage 61 的 feat + docs 提交完成后推送。
+- **推送状态**：Stage 61 feat `10af942` + 本 docs 提交已完成；随 `git push origin main` 同步至 `origin/main`。
 - **当前分支**：`main`。
 
 ## 1. 当前验证基线
@@ -124,7 +124,7 @@
 | 58 | Malignant Aura：LEGIONARY NURGLE 的 Shoot 可选变体额外 1CP，本动作逐目标 3″ 内远程武器 Piercing 1；主目标与 Blast/Torrent 次要目标独立判定，复用 Implacable 扫描；UI 普通/光环 Shoot 双选项，反制可用，AI 不生成 | `b6cc178` |
 | 59 | Unending Bloodshed：Fight/Hatchway/on guard 中 LEGIONARY KHORNE 失能、移出战场前打开真实响应窗口（可选 normal/critical 未结算成功反击或放弃，1CP 仅使用时扣、每 TP 每方一次；双 KHORNE 依次响应；响应后才移除并接续原收尾；AI 只确定性放弃） | `27cc360` |
 | 60 | Angels of Death ploys 数据 + Shock Assault：登记 8 条 [AOD] ploy（仅 Shock Assault 接入）；Charge 后的同激活 Fight 可选变体额外 1CP，近战武器获 Shock、首次实际 Strike +1 伤害上限 7、Block 不消耗；独立 ploy 拒绝、AI 不生成、UI 标 1AP + 1CP | `fd93bf2` |
-| 61A/61B | Command Re-roll + 通用掷骰后响应窗口：可选 `pendingRollWindow`（Shoot 攻击/防御骰、Fight 双方攻击骰交替）、`command_re_roll` / `pass_command_reroll`（1CP/次、不写 firefightPloysUsed、每骰一次、可多次不同骰）、CP 用尽自动关闭、窗口关闭后继续原结算与收尾；UI 候选/阶段提示/成本、AI 只确定性 pass、单阵营接管 pendingTeam 修正；快照/回放/旧回放兼容 | 见 `git log` |
+| 61A/61B | Command Re-roll + 通用掷骰后响应窗口：可选 `pendingRollWindow`（Shoot 攻击/防御骰、Fight 双方攻击骰交替）、`command_re_roll` / `pass_command_reroll`（1CP/次、不写 firefightPloysUsed、每骰一次、可多次不同骰）、CP 用尽自动关闭、窗口关闭后继续原结算与收尾；UI 候选/阶段提示/成本、AI 只确定性 pass、单阵营接管 pendingTeam 修正；快照/回放/旧回放兼容 | `10af942` |
 
 ### Stage 28–61 关键约定
 
