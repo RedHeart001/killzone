@@ -67,6 +67,7 @@ export const ACTION_KINDS = [
   "skip_unending_bloodshed", // 放弃 KHORNE 失能前反击窗口（[LG] p.7）
   "command_re_roll", // Command Re-roll：掷骰窗口重掷自己的一枚骰子（actorId 为阵营 id；[LR] p.1）
   "pass_command_reroll", // 放弃当前掷骰窗口（或本窗口本方的重掷机会）
+  "skip_wrath_of_vengeance", // 放弃 Wrath of Vengeance 额外免费动作窗口（[AOD] p.7）
   "spend_cp",
   "end_activation",
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
@@ -634,6 +635,19 @@ export interface AdaptiveTacticSwap {
   to: string;
 }
 
+/**
+ * WRATH OF VENGEANCE（[AOD] p.7，Stage 65 §71）响应窗口：
+ * 友方 ANGEL OF DEATH 干员反制完成第一个 1AP 动作后、反制结束前打开；
+ * 使用该 Firefight ploy（1CP）可获得一个额外的免费 1AP 动作（须与第一个动作 kind 不同），
+ * 放弃则反制正常结束。
+ */
+export interface PendingWrathOfVengeanceState {
+  team: TeamId;
+  operativeId: string;
+  /** 第一个反制动作的 kind（第二个动作必须不同）。 */
+  firstActionKind: ActionKind;
+}
+
 export type PendingRollWindowState = PendingShootRollWindow | PendingFightRollWindow;
 
 export interface GameState {
@@ -688,6 +702,15 @@ export interface GameState {
    * 可选键：只在失能的 LEGIONARY KHORNE 尚有未结算成功、CP 足够且本 TP 未用时写入。
    */
   pendingUnendingBloodshed?: PendingUnendingBloodshedState;
+  /**
+   * WRATH OF VENGEANCE（[AOD] p.7，Stage 65 §71）：反制首动作后的响应窗口（可选）。
+   * 与 `wrathExtraAction` 互斥；只在满足条件时写入，旧状态不含该键。
+   */
+  pendingWrathOfVengeance?: PendingWrathOfVengeanceState;
+  /**
+   * WRATH OF VENGEANCE 已使用后授予的额外免费 1AP 动作（可选）；第二个动作完成后清除并结束反制。
+   */
+  wrathExtraAction?: PendingWrathOfVengeanceState;
   /**
    * COMBAT DOCTRINE（[AOD] p.6，Stage 64 §70）：本 TP 该阵营选定的 Doctrine；
    * 由 Combat Doctrine / Adjust Doctrine 写入，进入下一 TP 时清除。可选键，按需写入。
@@ -954,6 +977,7 @@ export type ActionSpec =
         | "skip_guard"
         | "skip_unending_bloodshed"
         | "pass_command_reroll"
+        | "skip_wrath_of_vengeance"
         | "skip_counteract"
         | "pass_gambit"
         | "start_deployment"

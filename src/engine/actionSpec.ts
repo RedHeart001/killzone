@@ -27,6 +27,7 @@ import {
   skipCounteract,
   skipGuard,
   skipUnendingBloodshed,
+  skipWrathOfVengeance,
   spendCp,
   startDeployment,
   strategicGambit,
@@ -88,6 +89,7 @@ const SPEC_KINDS = [
   "skip_unending_bloodshed",
   "command_re_roll",
   "pass_command_reroll",
+  "skip_wrath_of_vengeance",
   "skip_counteract",
   "pass_gambit",
   "start_deployment",
@@ -466,6 +468,7 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
     case "skip_guard":
     case "skip_unending_bloodshed":
     case "pass_command_reroll":
+    case "skip_wrath_of_vengeance":
     case "skip_counteract":
     case "pass_gambit":
     case "start_deployment":
@@ -607,6 +610,8 @@ export function actionFromSpec(
       return commandReRoll(spec.actorId, params, spec.pool, spec.dieIndex, spec.id);
     case "pass_command_reroll":
       return passCommandReroll(spec.actorId, spec.id);
+    case "skip_wrath_of_vengeance":
+      return skipWrathOfVengeance(spec.actorId, spec.id);
     case "skip_counteract":
       return skipCounteract(spec.actorId, spec.id);
     case "pass_gambit":

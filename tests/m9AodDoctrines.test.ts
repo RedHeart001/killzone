@@ -100,7 +100,7 @@ describe("Stage 64 数据与 COMBAT DOCTRINE 使用（§70，[AOD] p.6）", () =
       expect(ploy.implemented).toBe(true);
       expect(ploy.effects.length).toBeGreaterThan(0);
     }
-    expect(ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "wrath_of_vengeance")!.implemented).toBe(false);
+    expect(ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "wrath_of_vengeance")!.implemented).toBe(true);
 
     const state = aodState({
       subPhase: "strategy",

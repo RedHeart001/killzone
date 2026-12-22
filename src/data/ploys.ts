@@ -241,8 +241,8 @@ export const ANGEL_OF_DEATH_PLOYS: readonly TeamPloy[] = [
     phase: "firefight:counteracting",
     text: "Use this firefight ploy when a friendly ANGEL OF DEATH operative is counteracting. It can perform an additional 1AP action for free during that counteraction, but both actions must be different.",
     source: "[AOD] p.7",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["counteract_extra_free_1ap_action_different_kind"],
   },
 ];
 

@@ -2158,6 +2158,17 @@ export function firefightPloy(
         if (!applyTranshumanDefenceConversion(next)) {
           return { aborted: true, reason: "Transhuman Physiology 需要至少 1 枚 normal success" };
         }
+      } else if (ployId === "wrath_of_vengeance") {
+        const pending = next.pendingWrathOfVengeance;
+        if (!pending || pending.team !== teamId) {
+          return { aborted: true, reason: "Wrath of Vengeance 只在反制首动作后的响应窗口可用" };
+        }
+        delete next.pendingWrathOfVengeance;
+        next.wrathExtraAction = {
+          team: pending.team,
+          operativeId: pending.operativeId,
+          firstActionKind: pending.firstActionKind,
+        };
       }
       const previous = next.firefightPloysUsed;
       const updated: Record<string, string[]> = {};
@@ -2200,6 +2211,37 @@ export function skipUnendingBloodshed(
     apply(state) {
       const next = cloneState(state);
       settleUnendingBloodshed(next, undefined);
+      return next;
+    },
+  };
+}
+
+/**
+ * 放弃 WRATH OF VENGEANCE 响应窗口（0AP/0CP，[AOD] p.7，Stage 65 §71）：
+ * 不使用额外免费动作，反制按原规则结束（标记 counteractedThisTp 并交接回合）。
+ */
+export function skipWrathOfVengeance(
+  teamId: string,
+  id = `flow:skipWrath:${teamId}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "skip_wrath_of_vengeance", actorId: teamId };
+  return {
+    id,
+    kind: "skip_wrath_of_vengeance",
+    actorId: teamId,
+    cost: { ap: 0 },
+    spec,
+    canExecute(state) {
+      return state.pendingWrathOfVengeance?.team === teamId;
+    },
+    apply(state, ctx) {
+      const next = cloneState(state);
+      const pending = next.pendingWrathOfVengeance;
+      if (!pending) return { aborted: true, reason: "当前没有 Wrath of Vengeance 响应窗口" };
+      delete next.pendingWrathOfVengeance;
+      const op = findOperative(next, pending.operativeId);
+      if (op) op.counteractedThisTp = true;
+      advanceTurn(next, ctx.params, pending.team);
       return next;
     },
   };

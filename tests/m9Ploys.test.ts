@@ -715,14 +715,12 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
 });
 
 describe("Stage 51 桥接与视图派生（§56）", () => {
-  it("ploysForTeam / findTeamPloy / ployDisplayName：两支队伍各 8 条，未接入效果显式标注，未知回落 id", () => {
+  it("ploysForTeam / findTeamPloy / ployDisplayName：两支队伍各 8 条，Stage 65 后全部接入，未知回落 id", () => {
     expect(ploysForTeam("legionaries")).toHaveLength(LEGIONARY_PLOYS.length);
     expect(ploysForTeam("angels_of_death")).toHaveLength(8);
     expect(findTeamPloy("angels_of_death", "shock_assault")?.name).toBe("SHOCK ASSAULT");
     expect(ployDisplayName("angels_of_death", "shock_assault")).toBe("SHOCK ASSAULT");
-    expect(ployDisplayName("angels_of_death", "wrath_of_vengeance")).toBe(
-      "WRATH OF VENGEANCE（效果未接入）",
-    );
+    expect(ployDisplayName("angels_of_death", "wrath_of_vengeance")).toBe("WRATH OF VENGEANCE");
     expect(findTeamPloy("legionaries", "fickle_fates")?.name).toBe("FICKLE FATES");
     expect(findTeamPloy("legionaries", "unknown")).toBeNull();
     expect(findTeamPloy("unknown", "fickle_fates")).toBeNull();

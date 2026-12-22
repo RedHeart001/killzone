@@ -574,6 +574,13 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
       }
       return out;
     }
+    if (state.pendingWrathOfVengeance !== undefined) {
+      const pending = state.pendingWrathOfVengeance;
+      if (!(state.firefightPloysUsed?.[pending.team] ?? []).includes("wrath_of_vengeance")) {
+        out.push(firefightPloy(pending.team, "wrath_of_vengeance", params));
+      }
+      return out;
+    }
     if (state.pendingUnendingBloodshed !== undefined) {
       const pending = state.pendingUnendingBloodshed;
       const isAttacker = pending.operativeId === pending.attackerId;
@@ -603,7 +610,8 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
         if (
           ploy.id === "malignant_aura" ||
           ploy.id === "shock_assault" ||
-          ploy.id === "unending_bloodshed"
+          ploy.id === "unending_bloodshed" ||
+          ploy.id === "wrath_of_vengeance"
         ) {
           continue;
         }
@@ -1540,6 +1548,7 @@ export function pendingTeam(state: GameState): TeamId | null {
   }
   // 响应窗口优先：窗口可能属于非当前激活方（如防守方使用 Command Re-roll / 己方 KHORNE 失能前响应）。
   if (state.pendingRollWindow !== undefined) return state.pendingRollWindow.turn;
+  if (state.pendingWrathOfVengeance !== undefined) return state.pendingWrathOfVengeance.team;
   if (state.pendingUnendingBloodshed !== undefined) return state.pendingUnendingBloodshed.team;
   if (state.guardWindow !== null) return state.guardWindow;
   if (state.pendingMove !== null) {

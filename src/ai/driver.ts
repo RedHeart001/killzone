@@ -12,6 +12,7 @@ import {
   skipCounteract,
   skipGuard,
   skipUnendingBloodshed,
+  skipWrathOfVengeance,
   startDeployment,
 } from "../engine/actions";
 import { stateHash } from "../engine/canonical";
@@ -360,6 +361,10 @@ function fallbackAction(state: GameState, params: RuleParams): Action {
   if (state.pendingRollWindow) {
     const team = state.pendingRollWindow.turn;
     return passCommandReroll(team, `fallback:passReroll:${team}`);
+  }
+  if (state.pendingWrathOfVengeance) {
+    const team = state.pendingWrathOfVengeance.team;
+    return skipWrathOfVengeance(team, `fallback:skipWrath:${team}`);
   }
   if (state.pendingUnendingBloodshed) {
     const team = state.pendingUnendingBloodshed.team;

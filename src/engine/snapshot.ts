@@ -851,6 +851,39 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     void actorTeam;
   }
 
+  if (state.pendingWrathOfVengeance !== undefined || state.wrathExtraAction !== undefined) {
+    if (state.pendingWrathOfVengeance !== undefined && state.wrathExtraAction !== undefined) {
+      throw new SnapshotError("快照字段 pendingWrathOfVengeance 与 wrathExtraAction 不能同时存在");
+    }
+    const path =
+      state.pendingWrathOfVengeance !== undefined
+        ? "state.pendingWrathOfVengeance"
+        : "state.wrathExtraAction";
+    const raw = state.pendingWrathOfVengeance ?? state.wrathExtraAction;
+    const record = recordAt(raw, path);
+    const team = oneOfAt(record.team, teams, `${path}.team`);
+    const operativeId = nonEmptyStringAt(record.operativeId, `${path}.operativeId`);
+    if (!operativeIds.has(operativeId)) {
+      throw new SnapshotError(`快照字段 ${path}.operativeId 引用了不存在的干员 ${operativeId}`);
+    }
+    const rawOp = operativesRaw.find((o) => isRecord(o) && o.id === operativeId);
+    if (!isRecord(rawOp) || rawOp.team !== team) {
+      throw new SnapshotError(`快照字段 ${path}.team 与干员 ${operativeId} 的阵营不一致`);
+    }
+    if (
+      !Array.isArray(rawOp.keywords) ||
+      !(rawOp.keywords as unknown[]).includes("ANGEL OF DEATH")
+    ) {
+      throw new SnapshotError(`快照字段 ${path} 的干员必须是 ANGEL OF DEATH`);
+    }
+    nonEmptyStringAt(record.firstActionKind, `${path}.firstActionKind`);
+    if (!state.counteracting || state.activeOperativeId !== operativeId) {
+      throw new SnapshotError(`快照字段 ${path} 只在对应干员反制期间允许`);
+    }
+    if (state.pendingRollWindow !== undefined || state.pendingUnendingBloodshed !== undefined) {
+      throw new SnapshotError(`快照字段 ${path} 不能与掷骰窗口或失能响应窗口同时存在`);
+    }
+  }
   if (state.pendingRollWindow !== undefined) {
     const path = "state.pendingRollWindow";
     const pending = recordAt(state.pendingRollWindow, path);

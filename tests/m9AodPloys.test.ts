@@ -134,7 +134,7 @@ function isShockVariant(action: Action): boolean {
 }
 
 describe("Stage 60 Angels of Death ploys 数据（§65，[AOD] p.6–7）", () => {
-  it("登记 8 条官方 ploy（4 Strategy + 4 Firefight），Stage 64 后除 WRATH OF VENGEANCE 外均已接入", () => {
+  it("登记 8 条官方 ploy（4 Strategy + 4 Firefight），Stage 65 后全部 8 条均已接入", () => {
     expect(ANGEL_OF_DEATH_PLOYS).toHaveLength(8);
     expect(ANGEL_OF_DEATH_PLOYS.filter((p) => p.kind === "strategy").map((p) => p.id)).toEqual([
       "combat_doctrine",
@@ -162,6 +162,7 @@ describe("Stage 60 Angels of Death ploys 数据（§65，[AOD] p.6–7）", () =
       "adjust_doctrine",
       "transhuman_physiology",
       "shock_assault",
+      "wrath_of_vengeance",
     ]);
     const noFear = ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "and_they_shall_know_no_fear")!;
     expect(noFear.effects).toEqual(["aod_ignore_injured_stat_changes"]);

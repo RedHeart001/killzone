@@ -363,6 +363,8 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   // Firefight ploy 每 TP 限次记录随新 TP 重置；仅在键存在时删除，保持旧状态哈希不变。
   if (state.firefightPloysUsed !== undefined) delete state.firefightPloysUsed;
   if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
+  if (state.pendingWrathOfVengeance !== undefined) delete state.pendingWrathOfVengeance;
+  if (state.wrathExtraAction !== undefined) delete state.wrathExtraAction;
   // QUICKSILVER SPEED 的「本 TP 移动过」记录随新 TP 重置（仅键存在时删除）。
   if (state.movedThisTp !== undefined) delete state.movedThisTp;
   // ADAPTIVE TACTICS 的临时副战规在 TP 结束还原；COMBAT DOCTRINE 随本 TP 结束失效（Stage 64 §70）。
@@ -512,6 +514,8 @@ export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam:
   state.guardWindow = null;
   state.guardInterruptUsed = false;
   if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
+  if (state.pendingWrathOfVengeance !== undefined) delete state.pendingWrathOfVengeance;
+  if (state.wrathExtraAction !== undefined) delete state.wrathExtraAction;
   // cannotRetaliate 只持续到被打断敌方激活结束（[TW] p.7）；反制结束时不存在进行中的敌方激活
   for (const op of state.operatives) op.cannotRetaliate = false;
   const other = otherTeam(state, lastActorTeam);
@@ -727,6 +731,25 @@ export function firefightPloyTriggerError(
   success?: "normal" | "critical",
   doctrine?: string,
 ): string | null {
+  if (ployId === "wrath_of_vengeance") {
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "Wrath of Vengeance 只在 Firefight 子阶段合法";
+    }
+    const pending = state.pendingWrathOfVengeance;
+    if (!pending) {
+      return "Wrath of Vengeance 只能在友方 ANGEL OF DEATH 干员反制首个 1AP 动作后使用";
+    }
+    if (pending.team !== teamId) return `当前 Wrath of Vengeance 响应窗口属于 ${pending.team}`;
+    if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) {
+      return `${teamId} 本 TP 已经使用过 Wrath of Vengeance`;
+    }
+    const op = findOperative(state, pending.operativeId);
+    if (!op || !op.keywords.includes("ANGEL OF DEATH")) {
+      return "Wrath of Vengeance 只能用于友方 ANGEL OF DEATH 干员";
+    }
+    if (!state.counteracting) return "Wrath of Vengeance 只在反制期间可用";
+    return null;
+  }
   if (ployId === "adjust_doctrine") {
     if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
       return "Adjust Doctrine 只在 Firefight 子阶段合法";
@@ -975,6 +998,29 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (action.kind === "command_re_roll" || action.kind === "pass_command_reroll") {
     return "当前没有掷骰响应窗口";
   }
+  // ---- WRATH OF VENGEANCE 反制响应窗口：只能由对应阵营使用 ploy 或放弃 ----
+  if (state.pendingWrathOfVengeance !== undefined) {
+    const pending = state.pendingWrathOfVengeance;
+    if (action.kind === "skip_wrath_of_vengeance") {
+      return action.actorId === pending.team ? null : `当前 Wrath of Vengeance 响应窗口属于 ${pending.team}`;
+    }
+    if (action.kind === "firefight_ploy") {
+      if (action.actorId !== pending.team) return `当前 Wrath of Vengeance 响应窗口属于 ${pending.team}`;
+      const spec = action.spec?.kind === "firefight_ploy" ? action.spec : null;
+      return firefightPloyTriggerError(
+        state,
+        action.actorId,
+        spec?.ployId ?? "",
+        spec?.targetId,
+        spec?.success,
+        spec?.doctrine,
+      );
+    }
+    return `等待 ${pending.team} 处理 Wrath of Vengeance 响应窗口（或放弃）`;
+  }
+  if (action.kind === "skip_wrath_of_vengeance") {
+    return "当前没有 Wrath of Vengeance 响应窗口";
+  }
   // ---- Unending Bloodshed 失能前响应窗口：只能由对应阵营响应或放弃 ----
   if (state.pendingUnendingBloodshed !== undefined) {
     const pending = state.pendingUnendingBloodshed;
@@ -1217,6 +1263,12 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (state.counteracting) {
     if (state.activeOperativeId !== op.id) return `${op.id} 不是当前反制中的干员`;
     if (action.kind === "guard") return `${op.id} 反制时不能做 Guard（[UL] p.3）`;
+    if (
+      state.wrathExtraAction !== undefined &&
+      action.kind === state.wrathExtraAction.firstActionKind
+    ) {
+      return `Wrath of Vengeance 的第二个动作不能与第一个动作相同（${action.kind}）`;
+    }
     if (cost.ap !== 1) {
       return `${op.id} 反制只能做 1AP 动作（${action.kind} 需 ${cost.ap}AP，[UL] p.3）`;
     }
@@ -1267,6 +1319,51 @@ export interface Rejected {
   hash: string;
 }
 
+/**
+ * 反制动作完成后的收尾（[AOD] p.7，Stage 65 §71）：
+ * - 若本动作是 Wrath of Vengeance 授予的第二个动作：清除授予并结束反制；
+ * - 否则若反制者为友方 ANGEL OF DEATH、本 TP 未用 Wrath、CP 足够：打开 Wrath 响应窗口
+ *   （不结束反制，等待使用或放弃）；否则按原规则结束反制。
+ */
+function finishCounteractionAction(
+  next: GameState,
+  actorId: string,
+  team: TeamId,
+  actionKind: ActionKind,
+  params: RuleParams,
+): void {
+  const op = findOperative(next, actorId);
+  if (next.wrathExtraAction !== undefined) {
+    delete next.wrathExtraAction;
+    if (op) op.counteractedThisTp = true;
+    advanceTurn(next, params, team);
+    return;
+  }
+  if (
+    state_isWrathEligible(next, op, team, params)
+  ) {
+    next.pendingWrathOfVengeance = { team, operativeId: actorId, firstActionKind: actionKind };
+    return;
+  }
+  if (op) op.counteractedThisTp = true;
+  advanceTurn(next, params, team);
+}
+
+function state_isWrathEligible(
+  state: GameState,
+  op: Operative | undefined,
+  team: TeamId,
+  params: RuleParams,
+): boolean {
+  return (
+    state.counteracting &&
+    op !== undefined &&
+    op.keywords.includes("ANGEL OF DEATH") &&
+    !(state.firefightPloysUsed?.[team] ?? []).includes("wrath_of_vengeance") &&
+    (state.cp[team] ?? 0) >= params.ployCostCp
+  );
+}
+
 /** 响应窗口关闭后，继续原 Fight 动作被暂停的回合交接 / on guard 收尾。 */
 function finishUnendingBloodshedResponse(
   next: GameState,
@@ -1285,8 +1382,7 @@ function finishUnendingBloodshedResponse(
   }
   const actorAfter = findOperative(next, pending.actorId);
   if (next.counteracting) {
-    if (actorAfter) actorAfter.counteractedThisTp = true;
-    advanceTurn(next, params, pending.actorTeam);
+    finishCounteractionAction(next, pending.actorId, pending.actorTeam, pending.actionKind, params);
   } else if (!actorAfter) {
     advanceTurn(next, params, pending.actorTeam);
   } else {
@@ -1307,8 +1403,7 @@ function completeOperativeActionTail(
   const actorAfter = findOperative(next, meta.actorId);
   if (actorAfter && meta.kind !== "guard") actorAfter.onGuard = false;
   if (meta.counteracting) {
-    if (actorAfter) actorAfter.counteractedThisTp = true;
-    advanceTurn(next, params, meta.actorTeam);
+    finishCounteractionAction(next, meta.actorId, meta.actorTeam, meta.kind, params);
   } else if (!actorAfter) {
     advanceTurn(next, params, meta.actorTeam);
   } else {
@@ -1398,10 +1493,8 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
       // counteracting 做的事也在此列，FAQ [UL] p.8）；Guard 动作本身重新进入 on guard。
       if (actorAfter && action.kind !== "guard") actorAfter.onGuard = false;
       if (state.counteracting) {
-        // 反制只做一次 1AP 动作：动作成功后自动结束反制并交接回合（不扣 AP、不记入激活动作台账）。
-        // 即使干员在动作中失能（如 Hot 自伤/被反击击杀），回合也必须交接。
-        if (actorAfter) actorAfter.counteractedThisTp = true;
-        advanceTurn(next, ctx.params, actorBefore.team);
+        // 反制默认只做一次 1AP 动作；Stage 65 起 AOD 反制者首个动作后可开 Wrath of Vengeance 窗口。
+        finishCounteractionAction(next, action.actorId, actorBefore.team, action.kind, ctx.params);
       } else if (!actorAfter) {
         // 当前激活干员在动作中失能：激活立即结束并交接回合（[UL] p.3）。
         advanceTurn(next, ctx.params, actorBefore.team);

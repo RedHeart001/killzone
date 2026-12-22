@@ -64,7 +64,7 @@ describe("Stage 62 数据与 Strategy 使用（§68，[AOD] p.6）", () => {
     expect(ployDisplayName("angels_of_death", "and_they_shall_know_no_fear")).toBe(
       "AND THEY SHALL KNOW NO FEAR",
     );
-    expect(ployDisplayName("angels_of_death", "wrath_of_vengeance")).toContain("效果未接入");
+    expect(ployDisplayName("angels_of_death", "wrath_of_vengeance")).toBe("WRATH OF VENGEANCE");
 
     const state = base({
       subPhase: "strategy",

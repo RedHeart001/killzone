@@ -964,6 +964,7 @@ export function scoreAction(obs: Observation, action: Action, weightsOverride?: 
       break;
     }
     case "skip_counteract":
+    case "skip_wrath_of_vengeance":
     case "pass_command_reroll":
     case "command_re_roll":
     case "skip_guard":
@@ -1046,6 +1047,7 @@ const KIND_PRIORITY: Record<ActionKind, number> = {
   pass_gambit: 10,
   skip_guard: 5,
   skip_unending_bloodshed: 5,
+  skip_wrath_of_vengeance: 5,
   pass_command_reroll: 5,
   skip_counteract: 5,
   roll_initiative: 5,

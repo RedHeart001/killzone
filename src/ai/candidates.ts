@@ -26,6 +26,7 @@ import {
   skipCounteract,
   skipGuard,
   skipUnendingBloodshed,
+  skipWrathOfVengeance,
   startDeployment,
 } from "../engine/actions";
 import { findOperative, isCounteractWindow, otherTeam, overlapsAt } from "../engine/engine";
@@ -463,6 +464,16 @@ function firefightCandidates(
       passCommandReroll(
         state.pendingRollWindow.turn,
         `passReroll:${state.pendingRollWindow.turn}`,
+      ),
+    );
+    return;
+  }
+  if (state.pendingWrathOfVengeance !== undefined) {
+    // Wrath of Vengeance：AI 不主动花费 CP，只确定性放弃额外动作窗口。
+    out.push(
+      skipWrathOfVengeance(
+        state.pendingWrathOfVengeance.team,
+        `skipWrath:${state.pendingWrathOfVengeance.team}`,
       ),
     );
     return;

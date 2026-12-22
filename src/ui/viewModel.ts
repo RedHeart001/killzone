@@ -659,6 +659,8 @@ export function describeAction(action: Action, state: GameState, params: RulePar
     }
     case "pass_command_reroll":
       return `${teamLabel(action.actorId)} 放弃 Command Re-roll（结束本次掷骰响应）`;
+    case "skip_wrath_of_vengeance":
+      return `${teamLabel(action.actorId)} 放弃 Wrath of Vengeance 额外动作`;
     case "counteract":
       return `反制：${actor}（免费 1AP 动作）`;
     case "skip_counteract":
@@ -688,7 +690,9 @@ export function describeAction(action: Action, state: GameState, params: RulePar
         spec.ployId === "adjust_doctrine" && spec.doctrine !== undefined
           ? `（改选为 ${doctrineLabel(spec.doctrine)}）`
           : "";
-      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${target}${success}${doctrine}`;
+      const wrath =
+        spec.ployId === "wrath_of_vengeance" ? "（获得一个额外免费 1AP 动作，须与首个动作不同）" : "";
+      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${target}${success}${doctrine}${wrath}`;
     }
     case "infernal_pact":
       return `${actor} 使用 Infernal Pact：Mark → ${spec.mark}`;
@@ -784,6 +788,9 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
       if (state.pendingRollWindow !== undefined) {
         const window = state.pendingRollWindow;
         subtitle = `掷骰响应窗口（Command Re-roll）：${teamLabel(window.turn)} 可支付 ${params.ployCostCp}CP 重掷其一枚己方骰子（每枚骰只能重掷一次），或放弃。${rollWindowDiceSummary(window)}`;
+      } else if (state.pendingWrathOfVengeance !== undefined) {
+        const pending = state.pendingWrathOfVengeance;
+        subtitle = `Wrath of Vengeance 响应窗口：${operativeLabel(pending.operativeId)} 已完成反制首个动作（${pending.firstActionKind}），${teamLabel(pending.team)} 可支付 1CP 获得一个额外免费 1AP 动作（须与首个动作不同），或放弃。`;
       } else if (state.pendingUnendingBloodshed !== undefined) {
         const pending = state.pendingUnendingBloodshed;
         const isAttacker = pending.operativeId === pending.attackerId;
@@ -796,7 +803,9 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
         const remaining = Math.max(0, state.pendingMove.allowanceIn - state.pendingMove.movedIn);
         subtitle = `${operativeLabel(state.pendingMove.actorId)} 剩余移动 ${remaining.toFixed(2)}″：在棋盘上选落点完成剩余移动。`;
       } else if (state.counteracting && state.activeOperativeId) {
-        subtitle = `反制中：${operativeLabel(state.activeOperativeId)} 可做一个免费 1AP 动作（移动最多 ${params.counteract.moveCapIn}″），或取消反制。`;
+        subtitle = state.wrathExtraAction
+          ? `反制额外动作（Wrath of Vengeance）：${operativeLabel(state.activeOperativeId)} 可做一个额外的免费 1AP 动作（须与首个动作 ${state.wrathExtraAction.firstActionKind} 不同；移动最多 ${params.counteract.moveCapIn}″）。`
+          : `反制中：${operativeLabel(state.activeOperativeId)} 可做一个免费 1AP 动作（移动最多 ${params.counteract.moveCapIn}″），或取消反制。`;
       } else if (state.activeOperativeId) {
         const op = findOp(state, state.activeOperativeId);
         const apl = op ? operativeApl(op).remaining : 0;
@@ -1365,6 +1374,10 @@ export function buildActionBar(
 ): ActionBarVM {
   const focusActorId = state.pendingRollWindow
     ? state.pendingRollWindow.actorId
+    : state.pendingWrathOfVengeance
+    ? state.pendingWrathOfVengeance.operativeId
+    : state.wrathExtraAction
+    ? state.wrathExtraAction.operativeId
     : state.pendingUnendingBloodshed
     ? state.pendingUnendingBloodshed.operativeId
     : state.guardWindow
@@ -1410,6 +1423,7 @@ export function buildActionBar(
       action.kind === "strategic_gambit" ||
       action.kind === "firefight_ploy" ||
       action.kind === "skip_unending_bloodshed" ||
+      action.kind === "skip_wrath_of_vengeance" ||
       action.kind === "command_re_roll" ||
       action.kind === "pass_command_reroll"
     ) {
@@ -1468,6 +1482,8 @@ export function buildActionBar(
     ployHint = `Strategy ploy：消耗 ${params.ployCostCp}CP，每个战略诡计每 TP 限一次。`;
   } else if (state.pendingRollWindow !== undefined) {
     ployHint = `掷骰响应：支付 ${params.ployCostCp}CP 的 Command Re-roll 重掷自己的一枚骰子（每枚骰只能重掷一次；不受每 TP 一次限制），或放弃。${rollWindowDiceSummary(state.pendingRollWindow)}`;
+  } else if (state.pendingWrathOfVengeance !== undefined) {
+    ployHint = `反制响应：用 ${params.ployCostCp}CP 的 Wrath of Vengeance 获得一个额外免费 1AP 动作（须与首个动作不同），或放弃；每 TP 每方一次。`;
   } else if (state.pendingUnendingBloodshed !== undefined) {
     ployHint = `失能前响应：用 ${params.ployCostCp}CP 的 Unending Bloodshed 选择一枚未结算成功反击，或放弃；响应结束后才移除失能者。`;
   } else if (state.phase === "turning_point" && state.subPhase === "firefight") {
