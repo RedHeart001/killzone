@@ -571,12 +571,17 @@ export function describeAction(action: Action, state: GameState, params: RulePar
           : "";
       return `射击：${actor} → ${targetDisplay(state, spec.targetId)}（${weaponName(state, action.actorId, spec.weaponId)}）${aura}`;
     }
-    case "fight":
+    case "fight": {
+      const shock =
+        spec.shockAssault === true
+          ? ` · ${ployDisplayNameForSide(state, findOp(state, action.actorId)?.team ?? action.actorId, "shock_assault")}`
+          : "";
       return `近战：${actor} → ${targetDisplay(state, spec.targetId)}（${weaponName(
         state,
         action.actorId,
         spec.weaponId,
-      )} vs ${targetWeaponName(state, spec.targetId, spec.defenderWeaponId)}）`;
+      )} vs ${targetWeaponName(state, spec.targetId, spec.defenderWeaponId)}）${shock}`;
+    }
     case "guard":
       return `警戒 Guard：${actor}（进入 on guard）`;
     case "operate_hatch":

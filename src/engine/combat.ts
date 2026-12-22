@@ -1007,6 +1007,8 @@ export interface FightResult {
 
 export interface FightResolutionOptions {
   defenderCannotRetaliate?: boolean;
+  /** SHOCK ASSAULT（[AOD] p.7）：本序列攻击方近战武器获得 Shock，首次 strike +1 伤害（上限 7）。 */
+  shockAssault?: boolean;
   /** 实际 Fight 动作开启失能前响应；直接结算的旧调用缺省保持一次性完成。 */
   pauseForUnendingBloodshed?: boolean;
   actionKind?: PendingUnendingBloodshedState["actionKind"];
@@ -1198,10 +1200,17 @@ export function resolveFight(
   if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
   const attackerDamage = fightWeaponDamage(state, attacker, attackerWeapon);
   const defenderDamage = fightWeaponDamage(state, defender, defenderWeapon);
+  // SHOCK ASSAULT（[AOD] p.7）：本序列攻击方近战武器临时获得 Shock（不重复追加）。
+  const attackerFightWeapon =
+    opts.shockAssault === true && !hasRule(attackerWeapon, "shock")
+      ? { ...attackerWeapon, rules: [...attackerWeapon.rules, { type: "shock" as const }] }
+      : attackerWeapon;
   // BLOOD FOR THE BLOOD GOD 第一段（[LG] p.6, p.11）：友方非 KHORNE LEGIONARY 作为攻击方
   // （fighting，不含 retaliating）时，本次序列首次 strike +1 伤害（上限 7）；Block 不消耗该标记。
   let firstStrikePending =
     attackerWeapon.kind === "melee" && bloodForBloodGodFirstStrike(state, attacker);
+  // SHOCK ASSAULT：攻击方首次实际 strike 前有效；Block/未 strike 不消耗，加伤与上面同口径封顶 7。
+  let shockAssaultPending = opts.shockAssault === true;
   const boostFirstStrikeDamage = (d: { dmgNormal: number; dmgCrit: number }) => ({
     dmgNormal: Math.min(7, d.dmgNormal + 1),
     dmgCrit: Math.min(7, d.dmgCrit + 1),
@@ -1228,7 +1237,7 @@ export function resolveFight(
     quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !isInjured(attacker) ? 1 : 0;
   const defenderHitWorsen =
     quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !isInjured(defender) ? 1 : 0;
-  const attackerMarkWeapon = markAttackWeapon(attacker, attackerWeapon, defender);
+  const attackerMarkWeapon = markAttackWeapon(attacker, attackerFightWeapon, defender);
   const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
   const attackerAttack = rollAttackDice(
     attacker,
@@ -1324,11 +1333,12 @@ export function resolveFight(
     const oppC = attackerTurn ? dc : ac;
     const selfId = attackerTurn ? attackerId : defenderId;
     const oppId = attackerTurn ? defenderId : attackerId;
-    const selfWeapon = attackerTurn ? attackerWeapon : defenderWeapon;
-    const oppWeapon = attackerTurn ? defenderWeapon : attackerWeapon;
-    const pendingAttackerDamage = firstStrikePending
-      ? boostFirstStrikeDamage(attackerDamage)
-      : attackerDamage;
+    const selfWeapon = attackerTurn ? attackerFightWeapon : defenderWeapon;
+    const oppWeapon = attackerTurn ? defenderWeapon : attackerFightWeapon;
+    const pendingAttackerDamage =
+      firstStrikePending || shockAssaultPending
+        ? boostFirstStrikeDamage(attackerDamage)
+        : attackerDamage;
     const selfDamage = attackerTurn ? pendingAttackerDamage : defenderDamage;
     const oppDamage = attackerTurn ? defenderDamage : pendingAttackerDamage;
     const selfHp = wounds(selfId);
@@ -1416,7 +1426,10 @@ export function resolveFight(
         if (reduced) dmg -= 1;
         vigourRoll = { roll: roll!, reduced };
       }
-      if (attackerTurn) firstStrikePending = false;
+      if (attackerTurn) {
+        firstStrikePending = false;
+        shockAssaultPending = false;
+      }
       recordDamage(
         state,
         observer,

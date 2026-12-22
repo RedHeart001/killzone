@@ -271,11 +271,16 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
         raw.defenderWeaponId,
         "action.defenderWeaponId",
       );
+      const shockAssault = raw.shockAssault === undefined ? undefined : raw.shockAssault;
+      if (shockAssault !== undefined && shockAssault !== true) {
+        c.fail("action.shockAssault 只能缺省或为 true");
+      }
       spec = {
         ...spec,
         targetId,
         ...(weaponId !== undefined ? { weaponId } : {}),
         ...(defenderWeaponId !== undefined ? { defenderWeaponId } : {}),
+        ...(shockAssault === true ? { shockAssault: true } : {}),
       };
       break;
     }
@@ -470,6 +475,7 @@ export function actionFromSpec(
       return fight(spec.actorId, spec.targetId, params, spec.id, {
         ...(spec.weaponId !== undefined ? { weaponId: spec.weaponId } : {}),
         ...(spec.defenderWeaponId !== undefined ? { defenderWeaponId: spec.defenderWeaponId } : {}),
+        ...(spec.shockAssault === true ? { shockAssault: true } : {}),
       });
     case "operate_hatch":
       return operateHatch(spec.actorId, spec.accessPointId, params, spec.id);

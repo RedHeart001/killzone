@@ -2743,3 +2743,36 @@
 - UI（jsdom）：窗口提供 normal success 按钮与免费放弃按钮；点击 ploy 按钮扣 1CP、写 `firefightPloysUsed`/台账并移除失能者；点击放弃不扣 CP、不写已用记录并完成交接。
 - 同步更新既有 ploy 数据/占位断言（`m9Ploys*`、`m9PloysUi`）；`tests/repro.test.ts` 的 1000 次可复现重任务显式给 20s 超时，避免全量并行 worker 下的调度抖动误报（测试口径不变）。
 - `pnpm typecheck`、`pnpm test`（73 文件 762 项）、`pnpm build` 全部通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 65. M9 打磨切片：Angels of Death ploys 数据 + Shock Assault（Stage 60，已实现）
+
+**前置资料核查（S3 首张任务地图暂缓）**：渲染核对 `data/sources/official/missions/approved_ops_2026.pdf`（12 页）：p.10–12 的 6 张 MISSION MAP 全部是 Killzone: Hivesprawl，仅以图片 + 1″ 网格与字母标记给出，无可文本抽取的坐标；Hivesprawl 的 Electrified / Obscuring / Manufactorum Ruin / Vantage 等特殊地形尚未在引擎建模。按「不编造坐标」纪律不注册近似生产任务，S3 任务模式开局与首张地图延后至取得可复核坐标数据后；Stage 60 转为已具备本地官方来源（[AOD] p.6–7）的 Angels of Death ploys 首批。
+
+依据：`[AOD] p.7` SHOCK ASSAULT 原文：「Use this firefight ploy when a friendly ANGEL OF DEATH operative is performing the Fight action during an activation in which it performed the Charge action, at the start of the Resolve Attack Dice step. Until the end of that action: • Its melee weapon has the Shock weapon rule. • The first time you strike during that sequence, inflict 1 additional damage (to a maximum of 7).」。本阶段只接入该原文效果以及 [AOD] p.6–7 的 ploy 数据登记，不引入新的规则数值来源。
+
+### 65.1 数据登记（[AOD] p.6–7）
+
+- `src/data/ploys.ts` 新增 `ANGEL_OF_DEATH_PLOYS`，按原文登记 8 条：Strategy 4 条（`combat_doctrine` COMBAT DOCTRINE、`and_they_shall_know_no_fear` AND THEY SHALL KNOW NO FEAR、`adaptive_tactics` ADAPTIVE TACTICS、`indomitus` INDOMITUS），Firefight 4 条（`adjust_doctrine` ADJUST DOCTRINE、`transhuman_physiology` TRANSHUMAN PHYSIOLOGY、`shock_assault` SHOCK ASSAULT、`wrath_of_vengeance` WRATH OF VENGEANCE）；`faction: "angels_of_death"`、`cpCost: 1`、来源 `[AOD] p.6` 或 `[AOD] p.7`。
+- 仅 `shock_assault` 标 `implemented: true`、`effects: ["charged_activation_fight_shock_and_first_strike_plus_1_cap_7"]`；其余 7 条 `implemented: false`、`effects: []`，界面按既有 `ployDisplayName` 标注「（效果未接入）」，不伪造效果。
+- `src/data/teams.ts` 将 `ANGEL_OF_DEATH_PLOYS` 挂到 `ANGELS_OF_DEATH_TEAM.ploys`；队伍定义校验与 `ploysForTeam` / `findTeamPloy` / `ployDisplayNameForSide` 自动生效。Legionaries 数据不变。
+
+### 65.2 Shock Assault 规则口径与动作模型
+
+- **Fight 可选变体**：不生成独立 `firefight_ploy("shock_assault")`（引擎明确拒绝）；入口为 `fight(actorId, targetId, params, id, { weaponId?, defenderWeaponId?, shockAssault: true })`。`ActionSpec` 的 fight 新增条件可选 `shockAssault?: true`，`checkActionSpec` 仅接受缺省或 `true`，`actionFromSpec` 经同一工厂重建。
+- **触发条件**（`shockAssaultTriggerError`，`activationGate` 与 `canExecute` 共用）：Turning Point 的 Firefight 子阶段；无 `guardWindow` / `pendingMove` / 失能响应窗口；非 `counteracting`（必须是激活）；当前 `activeOperativeId` 为该干员；关键词含 `ANGEL OF DEATH`；本次激活 `actionsUsed` 已含 `"charge"`；该阵营本 TP 未用过 `shock_assault`；CP 不少于 `params.ployCostCp`。任一不满足拒绝且不改状态哈希。
+- **成本与记录**：成本为 Fight AP + `params.ployCostCp`（当前 1AP + 1CP），`cpReason: "firefight_ploy"`；`apply` 成功时把 `shock_assault` 写入 `firefightPloysUsed`（首次使用时写全队键），沿用每 TP 每方一次与新 TP / Ready step 清理。原 Charge 的 AP / `actionsUsed` 记录保留，Fight 正常记 AP、`actionsUsed`、`weaponsUsed`。
+- **序列内效果**（`resolveFight` 的 `shockAssault` 选项）：为攻击方构造本序列临时近战武器副本，若原本无 Shock 则追加 Shock；不永久修改干员武器或状态。攻击方首次实际 Strike（normal 或 critical）在 `fightWeaponDamage` 基础上 +1、上限 7，随后失效；Block 或未实际 Strike 不消耗该加伤。Shock 只在该序列攻击方以 critical 实际 Strike 且尚未触发过时生效一次，弃防守方一枚 normal（无则 critical）；目标有 RESOLUTE 仍免疫 Shock。加伤后的伤害继续走既有 Disgusting Vigour、伤害观察者与 `FightStepLog` 口径；停在任何位置均不额外掷骰。
+- **与 Unending Bloodshed 的交互**：Shock Assault 只作用于攻击方的本次 Fight 攻击序列；若途中因 LEGIONARY KHORNE 失能打开响应窗口，窗口结算按既有 `settleUnendingBloodshed` 执行，不重新开始序列。
+- **界面**：`src/ui/engineBridge.ts` 的 `ployCandidates` 在 Firefight 子阶段为已 Charge 且未用过 Shock Assault 的当前激活 ANGEL OF DEATH 干员，按「control range 内敌方目标 × 攻击方近战武器 × 防守方近战武器」追加带 `shockAssault: true` 的 Fight 候选，与普通 Fight 并存；合法性与成本仍由引擎同一套闸门过滤。`describeAction` 在近战文案后追加「· SHOCK ASSAULT」，成本由 `actionCostText` 派生为「1AP + 1CP」。`ployCandidates` 不再为 `shock_assault` 生成独立占位。
+- **AI**：`enumerateCandidates` 保持不生成 Shock Assault 变体（AI 不主动使用 ploy），旧 AI 对局顺序与结果不变；新增校验不改变旧快照字段。
+- **兼容**：`firefightPloysUsed` 仅在首次实际使用时写入；未使用时旧状态与旧回放哈希不变；新 `ActionSpec` 字段仅在使用变体时写入。
+
+### 65.3 实现与测试（新增 `tests/m9AodPloys.test.ts` 8 项 + `tests/m9AodPloysUi.test.tsx` 1 项；全量 75 文件 771 项）
+
+- 实现文件：`src/data/ploys.ts`、`src/data/teams.ts`、`src/engine/types.ts`、`src/engine/actionSpec.ts`、`src/engine/actions.ts`、`src/engine/combat.ts`、`src/engine/engine.ts`、`src/ui/engineBridge.ts`、`src/ui/viewModel.ts`。
+- 数据：AOD 8 条 ploy 的 id/kind/费用/来源/文本与仅 Shock Assault 已接入；Legionaries 8 条不回归。
+- 合法与拒绝：Charge 后合法提交扣 1AP + 1CP、`firefight_ploy` 台账、`firefightPloysUsed` 与 `actionsUsed`；独立 ploy、未 Charge、非 AOD、反制、非当前激活、已用、CP 不足、guardWindow、pendingMove 全部拒绝且哈希不变；新 TP 清理 `firefightPloysUsed`。
+- 效果：critical 首次 Strike +1 并触发 Shock 弃对方 normal；无变体对照保留对方反击；临界伤害 +1 封顶 7；Block 不消耗首次 Strike 加伤（随后 normal Strike 仍 +1）。
+- 规格/AI/UI/快照：`shockAssault` ActionSpec 校验与重建、非法形状拒绝；AI 不生成变体；UI（`legalActionsFor` 与 jsdom ActionPanel）显示「1AP + 1CP」的 SHOCK ASSAULT 近战按钮，点击扣 CP 并写记录，独立占位不出现；快照导出导入与 `replayGame` 往返哈希一致，旧状态/旧 Fight spec 不含新键。
+- 同步更新 `tests/m9Ploys.test.ts` 的 ploysForTeam 断言（AOD 8 条、未接入标注）。
+- `pnpm typecheck`、`pnpm test`（75 文件 771 项）、`pnpm build` 全部通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。

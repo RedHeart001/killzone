@@ -7,7 +7,7 @@ import {
   AOD_WEAPONS,
   type AodChapterTacticDef,
 } from "./angelsOfDeath";
-import { LEGIONARY_PLOYS } from "./ploys";
+import { ANGEL_OF_DEATH_PLOYS, LEGIONARY_PLOYS } from "./ploys";
 import { buildTeamRegistry, type TeamDatasheet, type TeamDefinition, type TeamRegistry } from "./team";
 import {
   LEGIONARY_ARCHETYPES,
@@ -105,6 +105,7 @@ export const ANGELS_OF_DEATH_TEAM: TeamDefinition = {
   weaponOptions: AOD_WEAPON_OPTIONS,
   archetypes: AOD_ARCHETYPES,
   factionRules: AOD_FACTION_RULES,
+  ploys: ANGEL_OF_DEATH_PLOYS,
   source: "[AOD] p.1–14",
 };
 

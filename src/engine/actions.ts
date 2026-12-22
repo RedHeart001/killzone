@@ -39,6 +39,7 @@ import {
   findOperative,
   firefightPloyTriggerError,
   malignantAuraTriggerError,
+  shockAssaultTriggerError,
   inControlRange,
   isInjured,
   openGuardWindowAfterAction,
@@ -664,6 +665,7 @@ function applyFightWeapons(
   defenderWeapon: Weapon,
   params: RuleParams,
   recordAttackerWeaponUsed: boolean,
+  shockAssault = false,
   observer?: DamageObserver,
 ): void {
   if (recordAttackerWeaponUsed) attacker.weaponsUsed = [...attacker.weaponsUsed, attackerWeapon.id];
@@ -687,6 +689,7 @@ function applyFightWeapons(
     stateDiceRoller(next),
     {
       defenderCannotRetaliate: defender.cannotRetaliate,
+      ...(shockAssault ? { shockAssault: true } : {}),
       pauseForUnendingBloodshed: true,
       actionKind: recordAttackerWeaponUsed ? "fight" : "on_guard_interrupt",
       actorId: attacker.id,
@@ -847,6 +850,11 @@ export interface FightActionOptions {
   weaponId?: string;
   /** 防守方（反击方）选择的近战武器；不指定时取第一件可用近战武器。 */
   defenderWeaponId?: string;
+  /**
+   * SHOCK ASSAULT（[AOD] p.7，Stage 60 §65）：Charge 后的同激活 Fight 可选变体，
+   * 额外 +1CP（`firefight_ploy`）；本序列攻击方近战武器获得 Shock，首次 strike +1 伤害（上限 7）。
+   */
+  shockAssault?: boolean;
 }
 
 /** Fight，1AP：必须有敌方在其 control range 内；双方各选一件近战武器，从攻击方开始交替结算。[LR] p.1–2 */
@@ -858,6 +866,7 @@ export function fight(
   opts: FightActionOptions = {},
 ): Action {
   const ap = params.apCost.fight;
+  const shockAssault = opts.shockAssault === true;
   const spec: ActionSpec = {
     id,
     kind: "fight",
@@ -865,16 +874,22 @@ export function fight(
     targetId,
     ...(opts.weaponId !== undefined ? { weaponId: opts.weaponId } : {}),
     ...(opts.defenderWeaponId !== undefined ? { defenderWeaponId: opts.defenderWeaponId } : {}),
+    ...(shockAssault ? { shockAssault: true } : {}),
   };
   return {
     id,
     kind: "fight",
     actorId,
-    cost: { ap },
+    cost: { ap, ...(shockAssault ? { cp: params.ployCostCp } : {}) },
+    ...(shockAssault ? { cpReason: "firefight_ploy" as const } : {}),
     spec,
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op) return false;
+      if (shockAssault) {
+        if (shockAssaultTriggerError(state, actorId) !== null) return false;
+        if ((state.cp[op.team] ?? 0) < params.ployCostCp) return false;
+      }
       const target = findOperative(state, targetId);
       if (!target || target.team === op.team) return false;
       if (!op.deployed || !target.deployed) return false;
@@ -893,6 +908,14 @@ export function fight(
       if (!attacker || !defender || !attackerWeapon || !defenderWeapon) {
         return { aborted: true, reason: "找不到可用的近战武器" };
       }
+      if (shockAssault) {
+        // 与 firefight_ploy 同口径登记本 TP 已用；首次使用时写全队键。
+        const previous = next.firefightPloysUsed;
+        const updated: Record<string, string[]> = {};
+        for (const t of next.teams) updated[t] = [...(previous?.[t] ?? [])];
+        updated[attacker.team] = [...(updated[attacker.team] ?? []), "shock_assault"];
+        next.firefightPloysUsed = updated;
+      }
       // 防守方（反击方）也用掉了所选近战武器的一次 Limited 次数；但这次激活不属于它，
       // 所以不写入它的 weaponsUsed（Heavy 的「本次激活移动/用过」台账只记自己的激活/反制）。
       applyFightWeapons(
@@ -903,6 +926,7 @@ export function fight(
         defenderWeapon,
         params,
         true,
+        shockAssault,
         ctx2.damageObserver,
       );
       return next;
@@ -1133,6 +1157,7 @@ export function hatchwayFight(
         defenderWeapon,
         params,
         true,
+        false,
         ctx2.damageObserver,
       );
       return next;
@@ -1394,6 +1419,7 @@ export function onGuardInterrupt(
           attackerWeapon,
           defenderWeapon,
           ctx.params,
+          false,
           false,
           ctx.damageObserver,
         );

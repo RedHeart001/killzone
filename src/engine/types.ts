@@ -716,6 +716,8 @@ export type ActionSpec =
       targetId: string;
       weaponId?: string;
       defenderWeaponId?: string;
+      /** Shock Assault（[AOD] p.7）：Charge 后同激活 Fight 的可选火拼 ploy 变体。 */
+      shockAssault?: true;
     }
   | { id: string; kind: "operate_hatch" | "breach"; actorId: string; accessPointId: string }
   | { id: string; kind: "initiate_transmission"; actorId: string; objectiveId: string }

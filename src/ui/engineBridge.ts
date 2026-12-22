@@ -37,6 +37,7 @@ import {
   deploy,
   effectiveMoveIn,
   fallBack,
+  fight,
   finishMove,
   firefightPloy,
   infernalPact,
@@ -508,8 +509,15 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
       for (const ploy of ploysForTeam(teamDefOf(team))) {
         if (ploy.kind !== "firefight" || used.includes(ploy.id)) continue;
         // Malignant Aura 的原文时点是 Shoot 选目标时：只生成 Shoot 变体，不生成独立 ploy。
+        // Shock Assault 只在 Charge 后的 Fight 动作生成变体，不生成独立 ploy。
         // Unending Bloodshed 只在失能前响应窗口由上面生成带成功骰的候选。
-        if (ploy.id === "malignant_aura" || ploy.id === "unending_bloodshed") continue;
+        if (
+          ploy.id === "malignant_aura" ||
+          ploy.id === "shock_assault" ||
+          ploy.id === "unending_bloodshed"
+        ) {
+          continue;
+        }
         if (ploy.id === "sickening_captivation") {
           // 每个可能的敌方目标一个候选；可见性、4″ 距离与 SLAANESH 激活窗口由引擎过滤。
           const targets = state.operatives
@@ -548,6 +556,43 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
               malignantAura: true,
             }),
           );
+        }
+      }
+    }
+    // SHOCK ASSAULT（[AOD] p.7, Stage 60 §65）：本次激活已 Charge 的 ANGEL OF DEATH 干员
+    // 在 Fight 时追加带变体选项（每个 control range 内敌方目标 × 双方近战武器各一条）。
+    // 触发条件、CP、每 TP 一次与失能前窗口仍由引擎同一套闸门过滤；AI 不生成该变体。
+    if (
+      active &&
+      state.guardWindow === null &&
+      state.pendingMove === null &&
+      !state.counteracting &&
+      active.keywords.includes("ANGEL OF DEATH") &&
+      active.actionsUsed.has("charge") &&
+      !(state.firefightPloysUsed?.[active.team] ?? []).includes("shock_assault")
+    ) {
+      const targets = state.operatives
+        .filter((o) => o.team !== active.team && o.deployed && o.woundsCurrent > 0)
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      for (const target of targets) {
+        const defenderMelee = target.weapons.filter((w) => w.kind === "melee");
+        for (const attackerWeapon of active.weapons) {
+          if (attackerWeapon.kind !== "melee") continue;
+          for (const defenderWeapon of defenderMelee) {
+            out.push(
+              fight(
+                active.id,
+                target.id,
+                params,
+                `rule:shockAssault:${active.id}:${target.id}:${attackerWeapon.id}:${defenderWeapon.id}`,
+                {
+                  weaponId: attackerWeapon.id,
+                  defenderWeaponId: defenderWeapon.id,
+                  shockAssault: true,
+                },
+              ),
+            );
+          }
         }
       }
     }

@@ -726,6 +726,9 @@ export function firefightPloyTriggerError(
   if (ployId === "malignant_aura") {
     return "Malignant Aura 只能作为友方 LEGIONARY NURGLE 干员 Shoot 动作的变体使用";
   }
+  if (ployId === "shock_assault") {
+    return "Shock Assault 只能作为友方 ANGEL OF DEATH 干员在 Charge 后的 Fight 动作变体使用";
+  }
   if (ployId === "unending_bloodshed") {
     if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
       return "Unending Bloodshed 只在 Firefight 子阶段合法";
@@ -822,6 +825,43 @@ export function malignantAuraTriggerError(state: GameState, attackerId: string):
   }
   if ((state.firefightPloysUsed?.[active.team] ?? []).includes("malignant_aura")) {
     return `${active.team} 本 TP 已经使用过 Malignant Aura`;
+  }
+  return null;
+}
+
+/**
+ * SHOCK ASSAULT（[AOD] p.7，Stage 60 §65）Fight 变体的触发校验：
+ * 原文「when a friendly ANGEL OF DEATH operative is performing the Fight action during an
+ * activation in which it performed the Charge action, at the start of the Resolve Attack Dice step」。
+ * 口径：
+ * - 仅 Firefight 子阶段、非反制，当前激活者就是该 ANGEL OF DEATH 干员；
+ * - 无 guardWindow / pendingMove / 失能响应窗口；
+ * - 本次激活已执行过 Charge（`actionsUsed` 含 "charge"）；
+ * - 该阵营本 TP 尚未使用过 shock_assault（`firefightPloysUsed`）。
+ * 费用（Fight AP + 额外 1CP）与 Shock 武器规则/首次 strike 加伤分别在动作与 combat.ts 处理。
+ */
+export function shockAssaultTriggerError(state: GameState, attackerId: string): string | null {
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+    return "Shock Assault 只在 Firefight 子阶段合法";
+  }
+  if (state.guardWindow !== null) return `等待 ${state.guardWindow} 处理 on guard 打断窗口`;
+  if (state.pendingMove !== null) {
+    return `必须先完成 ${state.pendingMove.actorId} 的剩余移动（finish_move）`;
+  }
+  if (state.counteracting) return "Shock Assault 只能在执行过 Charge 的激活中使用，反制不是激活";
+  if (state.activeOperativeId === null || state.activeOperativeId !== attackerId) {
+    return "Shock Assault 需要由当前激活中的干员使用";
+  }
+  const active = findOperative(state, attackerId);
+  if (!active) return `找不到当前激活干员 ${attackerId}`;
+  if (!active.keywords.includes("ANGEL OF DEATH")) {
+    return "Shock Assault 只能用于友方 ANGEL OF DEATH 干员";
+  }
+  if (!active.actionsUsed.has("charge")) {
+    return "Shock Assault 需要本次激活先执行过 Charge";
+  }
+  if ((state.firefightPloysUsed?.[active.team] ?? []).includes("shock_assault")) {
+    return `${active.team} 本 TP 已经使用过 Shock Assault`;
   }
   return null;
 }
@@ -1053,19 +1093,23 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     return `${op.id} 带 Shockwave token，须等所有不带 Shockwave token 的友方 expended 后才能行动（[HG] p.2）`;
   }
   const cost = actionCost(action, state, params);
-  const auraError =
+  const variantError =
     action.kind === "shoot" &&
     action.spec?.kind === "shoot" &&
     action.spec.malignantAura === true
       ? malignantAuraTriggerError(state, op.id)
-      : null;
+      : action.kind === "fight" &&
+          action.spec?.kind === "fight" &&
+          action.spec.shockAssault === true
+        ? shockAssaultTriggerError(state, op.id)
+        : null;
   if (state.counteracting) {
     if (state.activeOperativeId !== op.id) return `${op.id} 不是当前反制中的干员`;
     if (action.kind === "guard") return `${op.id} 反制时不能做 Guard（[UL] p.3）`;
     if (cost.ap !== 1) {
       return `${op.id} 反制只能做 1AP 动作（${action.kind} 需 ${cost.ap}AP，[UL] p.3）`;
     }
-    if (auraError) return auraError;
+    if (variantError) return variantError;
     return null;
   }
   if (state.activeOperativeId !== op.id) return `${op.id} 不是当前激活中的干员`;
@@ -1088,7 +1132,7 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   if (action.kind === "hatchway_fight" && !canRepeat(op, "fight")) {
     return `${op.id} 本次激活已做过 Fight（Hatchway Fight 视为 Fight 动作，[TW] p.7）`;
   }
-  if (auraError) return auraError;
+  if (variantError) return variantError;
   return null;
 }
 
