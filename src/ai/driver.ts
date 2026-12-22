@@ -2,6 +2,7 @@ import { baseGap, distance } from "../geometry";
 import {
   chooseDropZone,
   chooseInitiative,
+  declineTiltingShields,
   deploy,
   endActivation,
   finishMove,
@@ -357,6 +358,10 @@ function fallbackAction(state: GameState, params: RuleParams): Action {
     const team = state.activeTeam ?? state.initiative;
     if (!team) throw new Error("gambit 轮次缺少行动方");
     return passGambit(team, `fallback:passGambit:${team}`);
+  }
+  if (state.pendingTiltingShields) {
+    const team = state.pendingTiltingShields.turn;
+    return declineTiltingShields(team, `fallback:declineTilting:${team}`);
   }
   if (state.pendingRollWindow) {
     const team = state.pendingRollWindow.turn;

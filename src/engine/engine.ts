@@ -3,6 +3,7 @@ import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
 import { stateHash } from "./canonical";
 import { tacticIgnoresAplChanges } from "./chapterTactics";
+import { AUSPEX_RANGE_IN, equipmentUsedThisTp, teamHasEquipment } from "./equipment";
 import { MARK_OF_CHAOS_KEYWORDS, markOfChaos } from "./marks";
 import type { RuleParams } from "./params";
 import { adaptiveTacticsError, markMovedThisTp, revertAdaptiveTactics } from "./ploys";
@@ -17,6 +18,7 @@ import type {
   GameState,
   ObjectiveState,
   Operative,
+  Point,
   ReplayStep,
   TeamId,
   VpReason,
@@ -365,6 +367,8 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
   if (state.pendingWrathOfVengeance !== undefined) delete state.pendingWrathOfVengeance;
   if (state.wrathExtraAction !== undefined) delete state.wrathExtraAction;
+  if (state.pendingTiltingShields !== undefined) delete state.pendingTiltingShields;
+  if (state.auspexEffect !== undefined) delete state.auspexEffect;
   // QUICKSILVER SPEED 的「本 TP 移动过」记录随新 TP 重置（仅键存在时删除）。
   if (state.movedThisTp !== undefined) delete state.movedThisTp;
   if (state.equipmentUsedThisTp !== undefined) delete state.equipmentUsedThisTp;
@@ -487,6 +491,8 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
     state.guardInterruptUsed = false;
     state.initiativeDecider = null;
     if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
+    if (state.pendingTiltingShields !== undefined) delete state.pendingTiltingShields;
+    if (state.auspexEffect !== undefined) delete state.auspexEffect;
     for (const op of state.operatives) {
       op.onGuard = false;
       op.cannotCounteractThisTp = false;
@@ -517,6 +523,8 @@ export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam:
   if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
   if (state.pendingWrathOfVengeance !== undefined) delete state.pendingWrathOfVengeance;
   if (state.wrathExtraAction !== undefined) delete state.wrathExtraAction;
+  if (state.pendingTiltingShields !== undefined) delete state.pendingTiltingShields;
+  if (state.auspexEffect !== undefined) delete state.auspexEffect;
   // cannotRetaliate 只持续到被打断敌方激活结束（[TW] p.7）；反制结束时不存在进行中的敌方激活
   for (const op of state.operatives) op.cannotRetaliate = false;
   const other = otherTeam(state, lastActorTeam);
@@ -659,6 +667,111 @@ export function coverProfile(
 
 export function inCover(state: GameState, from: Operative, target: Operative, params: RuleParams): boolean {
   return coverProfile(state, from, target, params).inCover;
+}
+
+const OBSCURED_EPS = 1e-9;
+/** 遮蔽判定将重地形轮廓切成不超过该长度的小段，按「部分地形」判断 1″ 例外与同地形掩体冲突。 */
+const OBSCURED_PIECE_IN = 0.5;
+
+interface HeavyTerrainPiece {
+  feature: string;
+  a: Point;
+  b: Point;
+}
+
+/** Heavy / Blocking 地形与 access point 墙线（同 coverProfile 的重掩体来源），切成短段。 */
+function heavyTerrainPieces(state: GameState): HeavyTerrainPiece[] {
+  const pieces: HeavyTerrainPiece[] = [];
+  const pushSegment = (feature: string, a: Point, b: Point): void => {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len <= OBSCURED_EPS) return;
+    const count = Math.max(1, Math.ceil(len / OBSCURED_PIECE_IN));
+    for (let i = 0; i < count; i++) {
+      const t0 = i / count;
+      const t1 = (i + 1) / count;
+      pieces.push({
+        feature,
+        a: { x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0 },
+        b: { x: a.x + (b.x - a.x) * t1, y: a.y + (b.y - a.y) * t1 },
+      });
+    }
+  };
+  for (const t of state.terrain) {
+    if (t.kind !== "heavy" && t.kind !== "blocking") continue;
+    for (let i = 0; i < t.outline.length; i++) {
+      pushSegment(`terrain:${t.id}`, t.outline[i]!, t.outline[(i + 1) % t.outline.length]!);
+    }
+  }
+  for (const ap of state.accessPoints) {
+    for (const seg of accessPointWalls(ap)) pushSegment(`access:${ap.id}`, seg.a, seg.b);
+  }
+  return pieces;
+}
+
+/**
+ * Obscured（[LR] p.2；Stage 66 补齐）：
+ * 目标与攻击方之间存在 intervening heavy terrain，且造成 intervening 的那部分重地形
+ * 距攻击方与目标基座都超过 `obscuredExemptIn`（1″）时，目标被遮蔽。
+ *
+ * 口径（工程近似，记入 rules-notes）：
+ * - heavy / blocking 地形与 access point 墙线均按重地形处理（与 coverProfile 的 heavy 来源一致）；
+ * - 把轮廓切成 ≤0.5″ 短段，逐段用与 cover 相同的 32 点可视比例采样判断是否 intervening，
+ *   并分别检查该段到双方基座边缘的距离；因此「同一地形一部分在 1″ 内、另一部分更远」
+ *   只有更远的部分参与遮蔽；
+ * - 同一地形特征同时给出掩体与遮蔽时，由于引擎没有交互选择步骤，按固定策略取「掩护」；
+ * - AUSPEX 生效期间（`state.auspexEffect`），其 8″ 内敌方干员直接返回 false。
+ */
+export function isObscured(
+  state: GameState,
+  attacker: Operative,
+  target: Operative,
+  params: RuleParams,
+): boolean {
+  const effect = state.auspexEffect;
+  if (effect) {
+    const user = findOperative(state, effect.operativeId);
+    if (
+      user &&
+      user.team === effect.team &&
+      target.team !== effect.team &&
+      baseGap(user, target) <= AUSPEX_RANGE_IN
+    ) {
+      return false;
+    }
+  }
+  const pieces = heavyTerrainPieces(state);
+  if (pieces.length === 0) return false;
+  const targetBase = { position: target.position, baseRadius: target.baseRadius };
+  const byFeature = new Map<string, { cover: boolean; obscure: boolean }>();
+  const coverPossible = baseGap(attacker, target) > params.coverExemptIn;
+  for (const piece of pieces) {
+    const gapA = Math.max(
+      0,
+      distancePointToSegment(attacker.position, piece.a, piece.b) - attacker.baseRadius,
+    );
+    const gapT = Math.max(
+      0,
+      distancePointToSegment(target.position, piece.a, piece.b) - target.baseRadius,
+    );
+    const nearTarget = gapT <= params.obscuredExemptIn + OBSCURED_EPS;
+    const farFromBoth =
+      gapA > params.obscuredExemptIn + OBSCURED_EPS &&
+      gapT > params.obscuredExemptIn + OBSCURED_EPS;
+    if (!(nearTarget && coverPossible) && !farFromBoth) continue;
+    const intervening =
+      visibilityRatio(attacker.position, targetBase, [
+        { kind: "wall", a: piece.a, b: piece.b },
+      ]) < 1;
+    if (!intervening) continue;
+    const entry = byFeature.get(piece.feature) ?? { cover: false, obscure: false };
+    if (nearTarget && coverPossible) entry.cover = true;
+    if (farFromBoth) entry.obscure = true;
+    byFeature.set(piece.feature, entry);
+  }
+  for (const entry of byFeature.values()) {
+    if (entry.obscure && !entry.cover) return true;
+  }
+  return false;
 }
 
 /**
@@ -928,6 +1041,39 @@ export function malignantAuraTriggerError(state: GameState, attackerId: string):
  * - 该阵营本 TP 尚未使用过 shock_assault（`firefightPloysUsed`）。
  * 费用（Fight AP + 额外 1CP）与 Shock 武器规则/首次 strike 加伤分别在动作与 combat.ts 处理。
  */
+/**
+ * AUSPEX（[AOD] p.8，Stage 66 补齐）Shoot 变体触发校验：
+ * 原文「when a friendly ANGEL OF DEATH operative performs the Shoot action and you're selecting
+ * a valid target, you can use this rule. If you do, until the end of the activation/counteraction,
+ * enemy operatives within 8" of that friendly operative cannot be obscured.」
+ * 口径：Firefight 子阶段、无 guardWindow / pendingMove、当前激活/反制中的 ANGEL OF DEATH 干员、
+ * 阵营已装备 AUSPEX 且本 TP 未使用（使用后写入 `equipmentUsedThisTp` 与 `auspexEffect`）。
+ */
+export function auspexTriggerError(state: GameState, attackerId: string): string | null {
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+    return "AUSPEX 只在 Firefight 子阶段合法";
+  }
+  if (state.guardWindow !== null) return `等待 ${state.guardWindow} 处理 on guard 打断窗口`;
+  if (state.pendingMove !== null) {
+    return `必须先完成 ${state.pendingMove.actorId} 的剩余移动（finish_move）`;
+  }
+  if (state.activeOperativeId === null || state.activeOperativeId !== attackerId) {
+    return "AUSPEX 需要由当前激活或反制中的干员在 Shoot 时使用";
+  }
+  const active = findOperative(state, attackerId);
+  if (!active) return `找不到当前激活干员 ${attackerId}`;
+  if (!active.keywords.includes("ANGEL OF DEATH")) {
+    return "AUSPEX 只能用于友方 ANGEL OF DEATH 干员";
+  }
+  if (!teamHasEquipment(state, active.team, "auspex")) {
+    return `${active.team} 没有装备 AUSPEX`;
+  }
+  if (equipmentUsedThisTp(state, active.team, "auspex")) {
+    return `${active.team} 本 TP 已经使用过 AUSPEX`;
+  }
+  return null;
+}
+
 export function shockAssaultTriggerError(state: GameState, attackerId: string): string | null {
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
     return "Shock Assault 只在 Firefight 子阶段合法";
@@ -964,6 +1110,19 @@ export function shockAssaultTriggerError(state: GameState, attackerId: string): 
  * 每次激活必须先选 order，且同一时刻只有一枚干员处于激活中。
  */
 export function activationGate(state: GameState, action: Action, params: RuleParams): string | null {
+  // ---- TILTING SHIELDS 响应窗口（对手掷初始攻击骰后、重掷前）：只能由轮到的阵营使用或放弃 ----
+  if (state.pendingTiltingShields !== undefined) {
+    const window = state.pendingTiltingShields;
+    if (action.kind === "use_tilting_shields" || action.kind === "decline_tilting_shields") {
+      return action.actorId === window.turn
+        ? null
+        : `当前 TILTING SHIELDS 响应窗口等待 ${window.turn} 响应`;
+    }
+    return `等待 ${window.turn} 处理 TILTING SHIELDS 响应窗口（使用或放弃）`;
+  }
+  if (action.kind === "use_tilting_shields" || action.kind === "decline_tilting_shields") {
+    return "当前没有 TILTING SHIELDS 响应窗口";
+  }
   // ---- 掷骰响应窗口（Command Re-roll）：只能由轮到的阵营重掷自己的骰子或放弃 ----
   if (state.pendingRollWindow !== undefined) {
     const window = state.pendingRollWindow;
@@ -1252,11 +1411,11 @@ export function activationGate(state: GameState, action: Action, params: RulePar
   }
   const cost = actionCost(action, state, params);
   const variantError =
-    action.kind === "shoot" &&
-    action.spec?.kind === "shoot" &&
-    action.spec.malignantAura === true
+    action.kind === "shoot" && action.spec?.kind === "shoot" && action.spec.malignantAura === true
       ? malignantAuraTriggerError(state, op.id)
-      : action.kind === "fight" &&
+      : action.kind === "shoot" && action.spec?.kind === "shoot" && action.spec.auspex === true
+        ? auspexTriggerError(state, op.id)
+        : action.kind === "fight" &&
           action.spec?.kind === "fight" &&
           action.spec.shockAssault === true
         ? shockAssaultTriggerError(state, op.id)
@@ -1441,11 +1600,41 @@ function finishRollWindowAction(
   );
 }
 
+/** TILTING SHIELDS 窗口全部关闭后，补做原 Fight 动作被延后的收尾。 */
+function finishTiltingShieldsAction(
+  next: GameState,
+  window: NonNullable<GameState["pendingTiltingShields"]>,
+  params: RuleParams,
+): void {
+  if (window.actionKind === "on_guard_interrupt") {
+    refreshObjectiveControl(next, params);
+    if (
+      window.interruptedOperativeId !== undefined &&
+      window.interruptedTeam !== undefined &&
+      !findOperative(next, window.interruptedOperativeId)
+    ) {
+      advanceTurn(next, params, window.interruptedTeam);
+    }
+    return;
+  }
+  completeOperativeActionTail(
+    next,
+    {
+      kind: window.actionKind,
+      actorId: window.actorId,
+      actorTeam: window.actorTeam,
+      counteracting: window.counteracting,
+    },
+    params,
+  );
+}
+
 export function commit(state: GameState, action: Action, ctx: Context): Committed | Rejected {
   const before = stateHash(state);
   const actorBefore = findOperative(state, action.actorId);
   const responseBefore = state.pendingUnendingBloodshed;
   const rollBefore = state.pendingRollWindow;
+  const tiltingBefore = state.pendingTiltingShields;
 
   const gate = activationGate(state, action, ctx.params);
   if (gate) {
@@ -1476,11 +1665,18 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   }
   // 响应窗口尚在（含刚打开/切换），或本步刚关闭响应窗口：动作收尾（目标控制权、激活结束/交接、
   // Guard 窗口）必须等掷骰窗口与失能者响应全部结束后才执行。
-  if (next.pendingRollWindow !== undefined || next.pendingUnendingBloodshed !== undefined) {
+  if (
+    next.pendingRollWindow !== undefined ||
+    next.pendingUnendingBloodshed !== undefined ||
+    next.pendingTiltingShields !== undefined
+  ) {
     // 延后收尾：等窗口关闭步骤补做。
   } else if (rollBefore !== undefined) {
     // 本步关闭了最后一道掷骰窗口（且未随即打开失能窗口）：补做原动作收尾。
     finishRollWindowAction(next, rollBefore, ctx.params);
+  } else if (tiltingBefore !== undefined) {
+    // 本步关闭了最后一道 TILTING SHIELDS 窗口（且未随即打开其它窗口）：补做原动作收尾。
+    finishTiltingShieldsAction(next, tiltingBefore, ctx.params);
   } else if (responseBefore !== undefined) {
     refreshObjectiveControl(next, ctx.params);
     finishUnendingBloodshedResponse(next, responseBefore, ctx.params);

@@ -18,6 +18,7 @@ import {
   removeIncapacitated,
   resolveFightWithRollWindows,
   resolveShootWithRollWindows,
+  resumeFightAfterTiltingShields,
   resumeRollWindow,
   rollWindowAfterPass,
   rollWindowAfterReroll,
@@ -38,6 +39,7 @@ import {
   astartesExtraShootAp,
   astartesSecondShootRule,
   cloneState,
+  auspexTriggerError,
   emptyTeamRecord,
   enemiesInControlRange,
   enterTurningPoint,
@@ -59,7 +61,12 @@ import {
   hasInterveningLightOrHeavyTerrainToEdge,
   neutralKillzoneEdges,
 } from "./missionGeometry";
-import { wrathOfVengeanceCpCost } from "./equipment";
+import {
+  equipmentUsedThisTp,
+  markEquipmentUsedThisTp,
+  teamHasEquipment,
+  wrathOfVengeanceCpCost,
+} from "./equipment";
 import { adaptiveTacticsError, applyAdaptiveTacticsSwap, ignoresInjuredStats } from "./ploys";
 import { MARK_OF_CHAOS_KEYWORDS, markMoveBonusIn } from "./marks";
 import { KT3_PARAMS, type RuleParams } from "./params";
@@ -618,6 +625,11 @@ export interface ShootActionOptions {
    * 本动作内对每个距攻击方 `baseGap <= 3"` 的敌方目标（含次要目标）远程武器获得 Piercing 1。
    */
   malignantAura?: boolean;
+  /**
+   * AUSPEX（[AOD] p.8，Stage 66 补齐）：Shoot 选目标时使用装备（每 TP 一次、不额外耗 AP/CP），
+   * 至本次激活/反制结束，该 AOD 干员 8″ 内敌方干员不能被遮蔽。
+   */
+  auspex?: boolean;
 }
 
 /**
@@ -770,6 +782,7 @@ export function shoot(
 ): Action {
   const ap = params.apCost.shoot;
   const malignantAura = opts.malignantAura === true;
+  const auspex = opts.auspex === true;
   const spec: ActionSpec = {
     id,
     kind: "shoot",
@@ -780,6 +793,7 @@ export function shoot(
       ? { secondaryTargetIds: [...opts.secondaryTargetIds] }
       : {}),
     ...(malignantAura ? { malignantAura: true } : {}),
+    ...(auspex ? { auspex: true } : {}),
   };
   return {
     id,
@@ -807,6 +821,7 @@ export function shoot(
         if (malignantAuraTriggerError(state, actorId) !== null) return false;
         if ((state.cp[op.team] ?? 0) < params.ployCostCp) return false;
       }
+      if (auspex && auspexTriggerError(state, actorId) !== null) return false;
       const weapon = chooseShootWeapon(op, opts, state.counteracting);
       if (!weapon) return false;
       // Astartes（[AOD] p.5）：两次 Shoot 时至少一次必须用 bolt 武器。
@@ -843,6 +858,11 @@ export function shoot(
         for (const t of next.teams) updated[t] = [...(previous?.[t] ?? [])];
         updated[team] = [...(updated[team] ?? []), "malignant_aura"];
         next.firefightPloysUsed = updated;
+      }
+      if (auspex) {
+        // AUSPEX 在选目标时使用：登记每 TP 一次，并写入持续到本次激活/反制结束的效果。
+        markEquipmentUsedThisTp(next, team, "auspex");
+        next.auspexEffect = { team, operativeId: actorId };
       }
       resolveShootWithRollWindows(
         next,
@@ -1900,6 +1920,8 @@ export function chooseInitiative(
       if (next.firefightPloysUsed !== undefined) delete next.firefightPloysUsed;
       // QUICKSILVER SPEED 的「本 TP 移动过」记录同样按 TP 清零（仅键存在时删除）。
       if (next.movedThisTp !== undefined) delete next.movedThisTp;
+      // AUSPEX 持续到本次激活/反制结束；Ready step 进入新 TP 时清掉任何残留效果。
+      if (next.auspexEffect !== undefined) delete next.auspexEffect;
 
       // TP3 任务规则 Ready step 效果（[HG] p.2 Devastating Report；§36）：
       // 先按 operative id 升序逐个掷 D3+1 伤害（D3 = ceil(D6/2)，分别掷骰），移除失能者；
@@ -2339,6 +2361,93 @@ export function passCommandReroll(teamId: string, id = `flow:passCommandReroll:$
         window.turn = decision.turn!;
         window.passed = decision.passed ?? [];
       }
+      return next;
+    },
+  };
+}
+
+/**
+ * TILTING SHIELDS（[AOD] p.8, p.10，Stage 66 补齐）：0AP/0CP 装备响应。
+ * 仅在 `pendingTiltingShields` 窗口且轮到本阵营时可用：登记本 TP 已用，封锁对手本序列
+ * 攻击骰结果 <6 保留为 critical（Lethal / Rending / Severe 停用）。若窗口因此关闭则继续 Fight 结算。
+ */
+export function useTiltingShields(
+  teamId: string,
+  id = `flow:useTiltingShields:${teamId}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "use_tilting_shields", actorId: teamId };
+  return {
+    id,
+    kind: "use_tilting_shields",
+    actorId: teamId,
+    cost: { ap: 0 },
+    spec,
+    canExecute(state) {
+      const window = state.pendingTiltingShields;
+      if (!window || window.turn !== teamId) return false;
+      if (!state.teams.includes(teamId)) return false;
+      if (!window.eligibleTeams.includes(teamId)) return false;
+      if (window.resolvedTeams.includes(teamId)) return false;
+      if (!teamHasEquipment(state, teamId, "tilting_shields")) return false;
+      if (equipmentUsedThisTp(state, teamId, "tilting_shields")) return false;
+      return true;
+    },
+    apply(state, ctx2) {
+      const next = cloneState(state);
+      const window = next.pendingTiltingShields;
+      if (!window || window.turn !== teamId) {
+        return { aborted: true, reason: "当前 TILTING SHIELDS 响应窗口不属于该阵营" };
+      }
+      markEquipmentUsedThisTp(next, teamId, "tilting_shields");
+      const opponentTeam = teamId === window.attackerTeam ? window.defenderTeam : window.attackerTeam;
+      if (!window.blockedAttackTeams.includes(opponentTeam)) {
+        window.blockedAttackTeams = [...window.blockedAttackTeams, opponentTeam];
+      }
+      window.resolvedTeams = [...window.resolvedTeams, teamId];
+      const remaining = window.eligibleTeams.find((t) => !window.resolvedTeams.includes(t));
+      if (remaining !== undefined) {
+        window.turn = remaining;
+        return next;
+      }
+      const finished = window;
+      delete next.pendingTiltingShields;
+      resumeFightAfterTiltingShields(next, finished, ctx2.params, ctx2.damageObserver);
+      return next;
+    },
+  };
+}
+
+/** 放弃 TILTING SHIELDS 响应窗口中的本方机会（0AP/0CP）；所有合格方都放弃后继续 Fight 结算。 */
+export function declineTiltingShields(
+  teamId: string,
+  id = `flow:declineTiltingShields:${teamId}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "decline_tilting_shields", actorId: teamId };
+  return {
+    id,
+    kind: "decline_tilting_shields",
+    actorId: teamId,
+    cost: { ap: 0 },
+    spec,
+    canExecute(state) {
+      const window = state.pendingTiltingShields;
+      return window !== undefined && window.turn === teamId && state.teams.includes(teamId);
+    },
+    apply(state, ctx2) {
+      const next = cloneState(state);
+      const window = next.pendingTiltingShields;
+      if (!window || window.turn !== teamId) {
+        return { aborted: true, reason: "当前 TILTING SHIELDS 响应窗口不属于该阵营" };
+      }
+      window.resolvedTeams = [...window.resolvedTeams, teamId];
+      const remaining = window.eligibleTeams.find((t) => !window.resolvedTeams.includes(t));
+      if (remaining !== undefined) {
+        window.turn = remaining;
+        return next;
+      }
+      const finished = window;
+      delete next.pendingTiltingShields;
+      resumeFightAfterTiltingShields(next, finished, ctx2.params, ctx2.damageObserver);
       return next;
     },
   };

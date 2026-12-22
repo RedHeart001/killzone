@@ -68,6 +68,8 @@ export const ACTION_KINDS = [
   "command_re_roll", // Command Re-roll：掷骰窗口重掷自己的一枚骰子（actorId 为阵营 id；[LR] p.1）
   "pass_command_reroll", // 放弃当前掷骰窗口（或本窗口本方的重掷机会）
   "skip_wrath_of_vengeance", // 放弃 Wrath of Vengeance 额外免费动作窗口（[AOD] p.7）
+  "use_tilting_shields", // TILTING SHIELDS：对手掷攻击骰后、重掷前响应（[AOD] p.8, p.10）
+  "decline_tilting_shields", // 放弃 TILTING SHIELDS 响应窗口
   "spend_cp",
   "end_activation",
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
@@ -547,6 +549,16 @@ export interface RollWindowAttackPool {
   hitStat: number;
   lethal: number | null;
   rolledValues: number[];
+  /**
+   * TILTING SHIELDS（[AOD] p.8, p.10）：本池攻击骰结果小于 6 不能保留为 critical success
+   * （Lethal / Rending / Severe 均不生效）。可选键：仅被该装备响应时写入。
+   */
+  noCritConversion?: true;
+  /**
+   * Obscured（[LR] p.2–3）：本池目标被遮蔽——攻击方弃 1 个成功，全部 critical 按 normal 保留，
+   * 且不能改为 critical。可选键：仅目标被遮蔽时写入。
+   */
+  obscured?: true;
 }
 
 /** 防御骰池快照（不含 cover 直接保留的骰子）。 */
@@ -560,6 +572,8 @@ export interface RollWindowDefencePool {
 export interface RollWindowPendingTarget {
   targetId: string;
   coverOverride?: boolean;
+  /** Blast 次要目标沿用主目标的 Obscured 结论（与 coverOverride 同口径）。 */
+  obscuredOverride?: boolean;
 }
 
 export interface ShootRollWindowCommon {
@@ -583,6 +597,8 @@ export interface ShootRollWindowCommon {
   weaponId: string;
   /** 当前序列的掩体结论（已按 coverOverride 或 inCover 计算）。 */
   inCover: boolean;
+  /** 当前序列目标的遮蔽结论（AUSPEX 等已计入）。 */
+  obscured: boolean;
   /** 动作级 Hit 变差（Point-blank shot 等）。 */
   hitWorsen: number;
   malignantAura: boolean;
@@ -649,6 +665,49 @@ export interface PendingWrathOfVengeanceState {
 }
 
 export type PendingRollWindowState = PendingShootRollWindow | PendingFightRollWindow;
+
+/**
+ * TILTING SHIELDS（[AOD] p.8, p.10，Stage 66 补齐）响应窗口：
+ * 友方 ANGEL OF DEATH 干员 fighting 或 retaliating 时，在对手掷出攻击骰之后、任何重掷之前，
+ * 该阵营可使用装备（每 TP 一次）使对手本序列攻击骰结果 <6 不能保留为 critical success。
+ * 窗口保存双方尚未分类 / 重掷的初始骰面；关闭后由 combat.ts 继续自动重掷与后续结算。
+ */
+export interface PendingTiltingShieldsState {
+  actionKind: "fight" | "hatchway_fight" | "on_guard_interrupt";
+  actorId: string;
+  actorTeam: TeamId;
+  counteracting: boolean;
+  interruptedOperativeId?: string;
+  interruptedTeam?: TeamId;
+  attackerTeam: TeamId;
+  defenderTeam: TeamId;
+  attackerId: string;
+  defenderId: string;
+  attackerWeaponId: string;
+  defenderWeaponId: string;
+  shockAssault: boolean;
+  defenderCannotRetaliate: boolean;
+  /** 双方初始攻击骰面（未分类、未自动重掷）。 */
+  attackerInitial: number[];
+  defenderInitial: number[];
+  /** 可响应此窗口的阵营（按起手顺序；每方至多一次使用机会）。 */
+  eligibleTeams: TeamId[];
+  /** 已决定（使用或放弃）的阵营。 */
+  resolvedTeams: TeamId[];
+  /** 已被 Tilting Shields 封锁 <6 转 critical 的攻击骰所属阵营。 */
+  blockedAttackTeams: TeamId[];
+  /** 当前等待响应的阵营。 */
+  turn: TeamId;
+}
+
+/**
+ * AUSPEX（[AOD] p.8，Stage 66 补齐）：本次激活/反制结束前，该 AOD 干员 8″ 内敌方干员不能被遮蔽。
+ * 可选键：只在某阵营使用 AUSPEX 后写入；激活/反制结束、进入下一 TP 时清除。
+ */
+export interface AuspexEffectState {
+  team: TeamId;
+  operativeId: string;
+}
 
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
@@ -726,6 +785,16 @@ export interface GameState {
    * 相关方 CP 足够时写入；旧状态不含该键，状态哈希不变。与 pendingUnendingBloodshed 互斥。
    */
   pendingRollWindow?: PendingRollWindowState;
+  /**
+   * TILTING SHIELDS 响应窗口（Stage 66 补齐）。可选键：仅在 AOD 干员 fighting/retaliating 且
+   * 对手已掷初始攻击骰、装备未用、进入重掷前写入；旧状态不含该键。
+   */
+  pendingTiltingShields?: PendingTiltingShieldsState;
+  /**
+   * AUSPEX 持续效果（Stage 66 补齐；[AOD] p.8）：至本次激活/反制结束，该 AOD 干员 8″ 内
+   * 敌方干员不能被遮蔽。可选键，仅使用后写入。
+   */
+  auspexEffect?: AuspexEffectState;
   /**
    * Infernal Pact（[LG] p.3, p.11）：每队每场一次的使用记录。
    * 可选键：只在某队首次使用后写入（覆盖本局所有阵营的 boolean key）；
@@ -875,6 +944,8 @@ export type ActionSpec =
        * 旧动作缺省不写该键。
        */
       malignantAura?: true;
+      /** AUSPEX（[AOD] p.8）：Shoot 选目标时使用装备（每 TP 一次）；旧动作缺省不写该键。 */
+      auspex?: true;
     }
   | {
       id: string;
@@ -988,6 +1059,8 @@ export type ActionSpec =
         | "skip_unending_bloodshed"
         | "pass_command_reroll"
         | "skip_wrath_of_vengeance"
+        | "use_tilting_shields"
+        | "decline_tilting_shields"
         | "skip_counteract"
         | "pass_gambit"
         | "start_deployment"

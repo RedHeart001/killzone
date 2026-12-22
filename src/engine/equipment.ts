@@ -5,9 +5,12 @@ import type { GameState, Operative, RollWindowAttackPool, TeamId } from "./types
  * 装备规则引擎侧判定（Stage 66 §72；数据原文登记在 `src/data/equipment.ts`）。
  *
  * 引擎不 import 数据层：按装备 id 读取 `GameState.equipment` / `equipmentUsedThisTp`。
- * 两项「每 TP 一次」的装备（Purity Seals / Tilting Shields / Auspex）共用
+ * 三项「每 TP 一次」的装备（Purity Seals / Tilting Shields / Auspex）共用
  * `equipmentUsedThisTp` 记录；Chapter Reliquaries 为常驻被动，不写使用记录。
  */
+
+/** AUSPEX（[AOD] p.8）生效半径：该 AOD 干员 8″ 内敌方干员不能被遮蔽。 */
+export const AUSPEX_RANGE_IN = 8;
 
 /** 该阵营是否装备了某装备选项。 */
 export function teamHasEquipment(state: GameState, team: TeamId, equipmentId: string): boolean {

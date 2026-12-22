@@ -6,6 +6,7 @@ import {
   chooseInitiative,
   counteract,
   dash,
+  declineTiltingShields,
   deploy,
   effectiveMoveIn,
   endActivation,
@@ -458,6 +459,16 @@ function firefightCandidates(
   team: TeamId | null,
 ): void {
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") return;
+  if (state.pendingTiltingShields !== undefined) {
+    // AI 不主动使用一次性装备响应；确定性放弃 TILTING SHIELDS 窗口，由人类经 UI/动作入口使用。
+    out.push(
+      declineTiltingShields(
+        state.pendingTiltingShields.turn,
+        `declineTilting:${state.pendingTiltingShields.turn}`,
+      ),
+    );
+    return;
+  }
   if (state.pendingRollWindow !== undefined) {
     // Command Re-roll：AI 不主动花费 CP，只确定性放弃掷骰窗口；人类经 UI/动作入口使用。
     out.push(

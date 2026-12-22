@@ -91,6 +91,9 @@ export function GameShell() {
   const betaChapterTactics = useGameStore((s) => s.betaChapterTactics);
   const setGameTeams = useGameStore((s) => s.setGameTeams);
   const setChapterTactic = useGameStore((s) => s.setChapterTactic);
+  const alphaEquipment = useGameStore((s) => s.alphaEquipment);
+  const betaEquipment = useGameStore((s) => s.betaEquipment);
+  const toggleEquipment = useGameStore((s) => s.toggleEquipment);
   const alphaCustomRoster = useGameStore((s) => s.alphaCustomRoster);
   const betaCustomRoster = useGameStore((s) => s.betaCustomRoster);
   const importRosterFile = useGameStore((s) => s.importRosterFile);
@@ -104,8 +107,18 @@ export function GameShell() {
         betaTeam,
         alphaChapterTactics,
         betaChapterTactics,
+        alphaEquipment,
+        betaEquipment,
       ),
-    [session.state, alphaTeam, betaTeam, alphaChapterTactics, betaChapterTactics],
+    [
+      session.state,
+      alphaTeam,
+      betaTeam,
+      alphaChapterTactics,
+      betaChapterTactics,
+      alphaEquipment,
+      betaEquipment,
+    ],
   );
   const rosterPicker = useMemo(
     () => buildRosterPickerVM(session, alphaCustomRoster, betaCustomRoster),
@@ -305,6 +318,36 @@ export function GameShell() {
             {teamPicker.chapterTactics.statusText !== null && (
               <p className="panel-hint" data-testid="chapter-tactics-status">
                 {teamPicker.chapterTactics.statusText}
+              </p>
+            )}
+            {(teamPicker.equipment.alpha.enabled || teamPicker.equipment.beta.enabled) && (
+              <div className="new-game-row team-picker-row" data-testid="equipment-picker">
+                {(["alpha", "beta"] as const).map((side) => {
+                  const eq = side === "alpha" ? teamPicker.equipment.alpha : teamPicker.equipment.beta;
+                  if (!eq.enabled) return null;
+                  const label = side === "alpha" ? "Alpha" : "Beta";
+                  return (
+                    <div key={side} className="equipment-side" data-testid={`${side}-equipment`}>
+                      <span>{label} 装备（至多 {teamPicker.equipment.maxSelections} 项）</span>
+                      {teamPicker.equipment.options.map((option) => (
+                        <label key={option.id} title={`${option.name}：${option.text}（${option.source}）`}>
+                          <input
+                            type="checkbox"
+                            data-testid={`${side}-equipment-${option.id}`}
+                            checked={eq.selected.includes(option.id)}
+                            onChange={() => toggleEquipment(side, option.id)}
+                          />
+                          {option.name}
+                        </label>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {teamPicker.equipment.statusText !== null && (
+              <p className="panel-hint" data-testid="equipment-status">
+                {teamPicker.equipment.statusText}
               </p>
             )}
             <p className="panel-hint" data-testid="team-picker-status">

@@ -42,6 +42,7 @@ import {
   setGameTeams,
   setMoveMode,
   setSeedDraft,
+  toggleGameEquipment,
   toggleReportPanel,
   type BoardIntentFetch,
   type MeasureOptions,
@@ -187,6 +188,8 @@ export interface GameActions {
   setGameTeams: (alphaTeam: string, betaTeam: string) => void;
   /** 切换 Chapter Tactic（Stage 43，§48）：只改界面选择，点「新开一局」后生效。 */
   setChapterTactic: (side: "alpha" | "beta", slot: "primary" | "secondary", tacticId: string) => void;
+  /** 切换战前装备选择（Stage 66 补齐）：只改界面选择，点「新开一局」后生效。 */
+  toggleEquipment: (side: "alpha" | "beta", equipmentId: string) => void;
   /** AI 推演一步（只选动作，提交仍走 dispatchAction 单入口；接管开启时只推进受控阵营）。 */
   aiStep: () => void;
   /** AI 自动推演到终局（关闭接管）或到人类回合/终局（开启接管），或步数上限。 */
@@ -243,6 +246,8 @@ export const useGameStore = create<GameStore>()((set) => ({
     }),
   setChapterTactic: (side, slot, tacticId) =>
     set((s) => setGameChapterTactics(s, side, slot, tacticId)),
+  toggleEquipment: (side, equipmentId) =>
+    set((s) => toggleGameEquipment(s, side, equipmentId)),
   importRosterFile: async (side, file) => {
     try {
       const bytes = await readUploadedFileBytes(file);

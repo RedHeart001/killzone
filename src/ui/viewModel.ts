@@ -9,6 +9,9 @@ import {
   defaultOperativeLabel,
   edgeDropZones,
   effectiveMoveFor,
+  equipmentForTeamUI,
+  equipmentName,
+  maxEquipmentSelections,
   inCounteractWindow,
   inferTeamsFromState,
   legalActionsFor,
@@ -149,6 +152,27 @@ export interface ChapterTacticsVM {
   statusText: string | null;
 }
 
+export interface EquipmentOptionVM {
+  id: string;
+  name: string;
+  text: string;
+  source: string;
+}
+
+export interface EquipmentSideVM {
+  enabled: boolean;
+  selected: string[];
+}
+
+export interface EquipmentPickerVM {
+  options: EquipmentOptionVM[];
+  alpha: EquipmentSideVM;
+  beta: EquipmentSideVM;
+  maxSelections: number;
+  /** 任一侧可选时给出当前选择摘要（提示点「新开一局」生效）；都不可选为 null。 */
+  statusText: string | null;
+}
+
 export interface TeamPickerVM {
   alphaTeam: string;
   betaTeam: string;
@@ -162,6 +186,8 @@ export interface TeamPickerVM {
   statusText: string;
   /** Chapter Tactics 选择器（Stage 43，§48）；只列出已接入引擎的选项。 */
   chapterTactics: ChapterTacticsVM;
+  /** Faction Equipment 选择器（Stage 66 补齐）；只列出已接入引擎的选项。 */
+  equipment: EquipmentPickerVM;
 }
 
 export interface TacticSlots {
@@ -182,6 +208,8 @@ export function buildTeamPickerVM(
   betaTeam: string,
   alphaTactics: TacticSlots = EMPTY_TACTIC_SLOTS,
   betaTactics: TacticSlots = EMPTY_TACTIC_SLOTS,
+  alphaEquipment: readonly string[] = [],
+  betaEquipment: readonly string[] = [],
 ): TeamPickerVM {
   const allowed = availableTeamIds();
   const safeAlpha = allowed.includes(alphaTeam) ? alphaTeam : allowed[0] ?? "legionaries";
@@ -218,6 +246,33 @@ export function buildTeamPickerVM(
             : "Beta 无可选",
         ].join("；") + "（点「新开一局」后生效）"
       : null;
+
+  // Faction Equipment（Stage 66 补齐）：只列出已接入的选项；未装备该阵营则不可选。
+  const alphaEquipDefs = equipmentForTeamUI(safeAlpha).filter((e) => e.implemented);
+  const betaEquipDefs = equipmentForTeamUI(safeBeta).filter((e) => e.implemented);
+  const eqSeen = new Set<string>();
+  const equipmentOptions: EquipmentOptionVM[] = [];
+  for (const def of [...alphaEquipDefs, ...betaEquipDefs]) {
+    if (eqSeen.has(def.id)) continue;
+    eqSeen.add(def.id);
+    equipmentOptions.push({ id: def.id, name: def.name, text: def.text, source: def.source });
+  }
+  const alphaEquipIds = new Set(alphaEquipDefs.map((e) => e.id));
+  const betaEquipIds = new Set(betaEquipDefs.map((e) => e.id));
+  const selectedAlphaEquip = alphaEquipment.filter((id) => alphaEquipIds.has(id));
+  const selectedBetaEquip = betaEquipment.filter((id) => betaEquipIds.has(id));
+  const equipmentEnabledAlpha = alphaEquipDefs.length > 0;
+  const equipmentEnabledBeta = betaEquipDefs.length > 0;
+  const equipLabelFor = (ids: readonly string[]): string =>
+    ids.length === 0 ? "未选" : ids.map((id) => equipmentName(id)).join("、");
+  const equipmentStatus =
+    equipmentEnabledAlpha || equipmentEnabledBeta
+      ? [
+          `Alpha：${equipmentEnabledAlpha ? equipLabelFor(selectedAlphaEquip) : "无可选"}`,
+          `Beta：${equipmentEnabledBeta ? equipLabelFor(selectedBetaEquip) : "无可选"}`,
+          `至多 ${maxEquipmentSelections()} 项（点「新开一局」后生效）`,
+        ].join("；")
+      : null;
   return {
     alphaTeam: safeAlpha,
     betaTeam: safeBeta,
@@ -232,6 +287,13 @@ export function buildTeamPickerVM(
       alpha: { enabled: alphaEnabled, primary: alphaTactics.primary, secondary: alphaTactics.secondary },
       beta: { enabled: betaEnabled, primary: betaTactics.primary, secondary: betaTactics.secondary },
       statusText: chapterTacticsStatus,
+    },
+    equipment: {
+      options: equipmentOptions,
+      alpha: { enabled: equipmentEnabledAlpha, selected: selectedAlphaEquip },
+      beta: { enabled: equipmentEnabledBeta, selected: selectedBetaEquip },
+      maxSelections: maxEquipmentSelections(),
+      statusText: equipmentStatus,
     },
   };
 }
@@ -607,7 +669,8 @@ export function describeAction(action: Action, state: GameState, params: RulePar
         spec.malignantAura === true
           ? ` · ${ployDisplayNameForSide(state, findOp(state, action.actorId)?.team ?? action.actorId, "malignant_aura")}`
           : "";
-      return `射击：${actor} → ${targetDisplay(state, spec.targetId)}（${weaponName(state, action.actorId, spec.weaponId)}）${aura}`;
+      const auspex = spec.auspex === true ? " · AUSPEX" : "";
+      return `射击：${actor} → ${targetDisplay(state, spec.targetId)}（${weaponName(state, action.actorId, spec.weaponId)}）${aura}${auspex}`;
     }
     case "fight": {
       const shock =
@@ -661,6 +724,10 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `${teamLabel(action.actorId)} 放弃 Command Re-roll（结束本次掷骰响应）`;
     case "skip_wrath_of_vengeance":
       return `${teamLabel(action.actorId)} 放弃 Wrath of Vengeance 额外动作`;
+    case "use_tilting_shields":
+      return `${teamLabel(action.actorId)} 使用 TILTING SHIELDS（对手本序列攻击骰结果 <6 不能为 critical）`;
+    case "decline_tilting_shields":
+      return `${teamLabel(action.actorId)} 放弃 TILTING SHIELDS 响应`;
     case "counteract":
       return `反制：${actor}（免费 1AP 动作）`;
     case "skip_counteract":
@@ -785,7 +852,10 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
       }
     } else {
       title = `第 ${state.tp} / ${params.turningPoints} TP · 火拼阶段`;
-      if (state.pendingRollWindow !== undefined) {
+      if (state.pendingTiltingShields !== undefined) {
+        const window = state.pendingTiltingShields;
+        subtitle = `TILTING SHIELDS 响应窗口：${teamLabel(window.turn)} 可在对手掷出攻击骰后、重掷前使用（每 TP 一次，0CP），使对手本序列攻击骰结果 <6 不能保留为 critical success，或放弃。`;
+      } else if (state.pendingRollWindow !== undefined) {
         const window = state.pendingRollWindow;
         subtitle = `掷骰响应窗口（Command Re-roll）：${teamLabel(window.turn)} 可支付 ${params.ployCostCp}CP 重掷其一枚己方骰子（每枚骰只能重掷一次），或放弃。${rollWindowDiceSummary(window)}`;
       } else if (state.pendingWrathOfVengeance !== undefined) {
@@ -1372,7 +1442,9 @@ export function buildActionBar(
   selectedOperativeId: string | null,
   moveMode: MovePreviewKind | null,
 ): ActionBarVM {
-  const focusActorId = state.pendingRollWindow
+  const focusActorId = state.pendingTiltingShields
+    ? state.pendingTiltingShields.actorId
+    : state.pendingRollWindow
     ? state.pendingRollWindow.actorId
     : state.pendingWrathOfVengeance
     ? state.pendingWrathOfVengeance.operativeId
@@ -1424,6 +1496,8 @@ export function buildActionBar(
       action.kind === "firefight_ploy" ||
       action.kind === "skip_unending_bloodshed" ||
       action.kind === "skip_wrath_of_vengeance" ||
+      action.kind === "use_tilting_shields" ||
+      action.kind === "decline_tilting_shields" ||
       action.kind === "command_re_roll" ||
       action.kind === "pass_command_reroll"
     ) {
@@ -1480,6 +1554,8 @@ export function buildActionBar(
   let ployHint: string | undefined;
   if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "gambits") {
     ployHint = `Strategy ploy：消耗 ${params.ployCostCp}CP，每个战略诡计每 TP 限一次。`;
+  } else if (state.pendingTiltingShields !== undefined) {
+    ployHint = `TILTING SHIELDS 响应：0CP 使用（每 TP 一次），使对手本序列攻击骰结果 <6 不能保留为 critical success（Lethal / Rending / Severe 停用），或放弃。`;
   } else if (state.pendingRollWindow !== undefined) {
     ployHint = `掷骰响应：支付 ${params.ployCostCp}CP 的 Command Re-roll 重掷自己的一枚骰子（每枚骰只能重掷一次；不受每 TP 一次限制），或放弃。${rollWindowDiceSummary(state.pendingRollWindow)}`;
   } else if (state.pendingWrathOfVengeance !== undefined) {

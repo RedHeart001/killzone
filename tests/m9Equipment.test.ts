@@ -16,7 +16,7 @@ import { PARAMS, ctx, makeDeployedState, TEST_BOLTGUN } from "./fixtures";
  * - 装备选择（`state.equipment`，每队至多 4 项）、每 TP 使用记录（`equipmentUsedThisTp`）、快照校验；
  * - PURITY SEALS：每 TP 一次，AOD 干员 Shoot/Fight/Retaliate 攻击骰 2+ fail 时弃 1 留 1 normal；
  * - CHAPTER RELIQUARIES：Engage order 的 AOD 反制者使用 Wrath of Vengeance 为 0CP；
- * - AUSPEX / TILTING SHIELDS 登记数据并显式标注未接入及原因。
+ * - AUSPEX / TILTING SHIELDS 原登记数据（Stage 66 补齐时已接入，见 `m9EquipmentAuspexTilting.test.ts`）。
  */
 
 const AOD_KEYWORDS = ["ANGEL OF DEATH", "IMPERIUM", "ADEPTUS ASTARTES", "WARRIOR"];
@@ -110,7 +110,7 @@ function counteractState(
 }
 
 describe("Stage 66 装备数据与选择框架（§72）", () => {
-  it("AOD 4 项装备登记：Purity Seals / Chapter Reliquaries 已接入，Auspex / Tilting Shields 显式标注未接入原因", () => {
+  it("AOD 4 项装备登记：Purity Seals / Chapter Reliquaries / Auspex / Tilting Shields 均已接入", () => {
     expect(ANGEL_OF_DEATH_EQUIPMENT).toHaveLength(4);
     expect(ANGEL_OF_DEATH_EQUIPMENT.map((e) => e.id)).toEqual([
       "purity_seals",
@@ -121,14 +121,14 @@ describe("Stage 66 装备数据与选择框架（§72）", () => {
     expect(ANGEL_OF_DEATH_EQUIPMENT.filter((e) => e.implemented).map((e) => e.id)).toEqual([
       "purity_seals",
       "chapter_reliquaries",
+      "auspex",
+      "tilting_shields",
     ]);
     for (const e of ANGEL_OF_DEATH_EQUIPMENT) {
       expect(e.faction).toBe("angels_of_death");
       expect(e.text.length).toBeGreaterThan(20);
-      if (!e.implemented) {
-        expect(e.unimplementedReason && e.unimplementedReason.length > 5).toBe(true);
-        expect(e.effects).toEqual([]);
-      }
+      expect(e.effects.length).toBeGreaterThan(0);
+      expect(e.unimplementedReason).toBeUndefined();
     }
     expect(equipmentForTeam("angels_of_death")).toHaveLength(4);
     expect(equipmentForTeam("legionaries")).toEqual([]);

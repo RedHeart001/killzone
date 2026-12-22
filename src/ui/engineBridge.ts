@@ -28,6 +28,7 @@ import { AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS } from "../data/angelsOfDeath";
 import type { PloyKind } from "../data/team";
 import { TEAM_CHAPTER_TACTICS, TEAM_REGISTRY } from "../data/teams";
 import { normalizeChapterTactics, type Roster } from "../data/roster";
+import { equipmentForTeam, MAX_EQUIPMENT_SELECTIONS } from "../data/equipment";
 import { UNIVERSAL_PLOYS } from "../data/ploys";
 import { exportRos, importRos } from "../data/ros";
 import { exportRosz, importRosz, isZipArchive } from "../data/rosz";
@@ -46,8 +47,10 @@ import {
   reposition,
   shoot,
   strategicGambit,
+  useTiltingShields,
 } from "../engine/actions";
 import { circleFitsOnBoard, pointOnBoard } from "../engine/board";
+import { equipmentUsedThisTp, teamHasEquipment } from "../engine/equipment";
 import { BOARD_EDGES, dropZonePolygon, type BoardEdge } from "../engine/dropZone";
 import {
   actionCost,
@@ -208,6 +211,37 @@ export function chapterTacticName(tacticId: string): string {
     if (found) return found.name;
   }
   return tacticId;
+}
+
+export interface EquipmentChoice {
+  id: string;
+  name: string;
+  text: string;
+  source: string;
+  /** 是否已接入引擎（未接入项界面不提供选择）。 */
+  implemented: boolean;
+}
+
+/** 某支队伍的装备选项表（来自数据层 Faction Equipment；没有则空数组）。 */
+export function equipmentForTeamUI(teamId: string): EquipmentChoice[] {
+  return equipmentForTeam(teamId).map((e) => ({
+    id: e.id,
+    name: e.name,
+    text: e.text,
+    source: e.source,
+    implemented: e.implemented,
+  }));
+}
+
+/** 每队可携带的装备选项上限（界面展示与选择校验共用）。 */
+export function maxEquipmentSelections(): number {
+  return MAX_EQUIPMENT_SELECTIONS;
+}
+
+/** 装备显示名（未知 id 回落 id 本身）。 */
+export function equipmentName(equipmentId: string): string {
+  const found = equipmentForTeam("angels_of_death").find((e) => e.id === equipmentId);
+  return found ? found.name : equipmentId;
 }
 
 /** 队伍 ploy 的只读展示数据（来自数据层 `TeamDefinition.ploys`；成本仍由动作/参数派生）。 */
@@ -557,6 +591,12 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
   } else if (state.subPhase === "firefight") {
     // 掷骰响应窗口（Command Re-roll，Stage 61 §66）：为轮到的阵营生成对其可重掷骰子的候选；
     // 放弃候选由 AI enumerateCandidates（pass_command_reroll）提供；合法性与 CP 由引擎闸门过滤。
+    if (state.pendingTiltingShields !== undefined) {
+      // TILTING SHIELDS（[AOD] p.8, p.10）：为轮到的阵营提供「使用」候选；放弃候选由 AI/候选枚举器提供。
+      const team = state.pendingTiltingShields.turn;
+      out.push(useTiltingShields(team, `rule:useTiltingShields:${team}`));
+      return out;
+    }
     if (state.pendingRollWindow !== undefined) {
       const window = state.pendingRollWindow;
       const team = window.turn;
@@ -677,6 +717,31 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
             shoot(active.id, target.id, params, `rule:malignantAura:${active.id}:${target.id}:${weapon.id}`, {
               weaponId: weapon.id,
               malignantAura: true,
+            }),
+          );
+        }
+      }
+    }
+    // AUSPEX（[AOD] p.8，Stage 66 补齐）：为当前激活/反制中的 ANGEL OF DEATH 干员追加 Shoot 变体
+    // （每个目标 × 远程武器各一条）；装备、每 TP 一次与触发时点由引擎同一套闸门过滤。AI 不生成该变体。
+    if (
+      active &&
+      state.guardWindow === null &&
+      state.pendingMove === null &&
+      active.keywords.includes("ANGEL OF DEATH") &&
+      teamHasEquipment(state, active.team, "auspex") &&
+      !equipmentUsedThisTp(state, active.team, "auspex")
+    ) {
+      const targets = state.operatives
+        .filter((o) => o.team !== active.team && o.deployed && o.woundsCurrent > 0)
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      for (const target of targets) {
+        for (const weapon of active.weapons) {
+          if (weapon.kind !== "ranged") continue;
+          out.push(
+            shoot(active.id, target.id, params, `rule:auspex:${active.id}:${target.id}:${weapon.id}`, {
+              weaponId: weapon.id,
+              auspex: true,
             }),
           );
         }
@@ -1560,6 +1625,7 @@ export function pendingTeam(state: GameState): TeamId | null {
     return state.activeTeam ?? state.initiative;
   }
   // 响应窗口优先：窗口可能属于非当前激活方（如防守方使用 Command Re-roll / 己方 KHORNE 失能前响应）。
+  if (state.pendingTiltingShields !== undefined) return state.pendingTiltingShields.turn;
   if (state.pendingRollWindow !== undefined) return state.pendingRollWindow.turn;
   if (state.pendingWrathOfVengeance !== undefined) return state.pendingWrathOfVengeance.team;
   if (state.pendingUnendingBloodshed !== undefined) return state.pendingUnendingBloodshed.team;

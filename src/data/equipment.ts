@@ -44,9 +44,8 @@ export const ANGEL_OF_DEATH_EQUIPMENT: readonly EquipmentOption[] = [
     faction: "angels_of_death",
     text: "Once per turning point, when a friendly ANGEL OF DEATH operative performs the Shoot action and you're selecting a valid target, you can use this rule. If you do, until the end of the activation/counteraction, enemy operatives within 8\" of that friendly operative cannot be obscured.",
     source: "[AOD] p.8",
-    implemented: false,
-    effects: [],
-    unimplementedReason: "引擎当前没有 Obscured（遮蔽/遮挡）判定与持续到激活/反制结束的临时效果状态（地形模型仅 2D 轮廓，无 Obscuring 规则族）",
+    implemented: true,
+    effects: ["shoot_target_within_8in_cannot_be_obscured_until_activation_or_counteraction_end_once_per_tp"],
   },
   {
     id: "tilting_shields",
@@ -54,9 +53,8 @@ export const ANGEL_OF_DEATH_EQUIPMENT: readonly EquipmentOption[] = [
     faction: "angels_of_death",
     text: "Once per turning point, when a friendly ANGEL OF DEATH operative is fighting or retaliating, after your opponent rolls their attack dice, but before re-rolls, you can use this rule. If you do, your opponent cannot retain attack dice results of less than 6 as critical successes during that sequence (e.g. as a result of the Lethal, Rending or Severe weapon rules).",
     source: "[AOD] p.8, p.10",
-    implemented: false,
-    effects: [],
-    unimplementedReason: "需要「对手掷出攻击骰后、任何自动重掷/Command Re-roll 之前」的独立响应窗口（当前掷骰窗口在自动重掷之后才打开），并需在本序列禁止 Lethal/Rending/Severe 的 <6 转 critical",
+    implemented: true,
+    effects: ["fight_opponent_attack_dice_below_6_cannot_be_critical_until_sequence_end_once_per_tp"],
   },
 ];
 

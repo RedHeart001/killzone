@@ -23,6 +23,8 @@ export interface RuleParams {
   controlRangeIn: number;
   /** 小于该距离不可能有掩体。[LR] p.2「it cannot be in cover while within 2" of the other operative」 */
   coverExemptIn: number;
+  /** 重型地形若位于任一干员该距离以内，则该部分地形不算 intervening（不造成 Obscured）。[LR] p.2 */
+  obscuredExemptIn: number;
   /** 掩体等级阈值——第 3 版是 Light / Heavy 两级，判定口径见 rules-notes §5。 */
   cover: {
     lightRatio: number;
@@ -112,6 +114,7 @@ export const KT3_PARAMS: RuleParams = {
   deployFraction: { numerator: 1, denominator: 3 },
   controlRangeIn: 1,
   coverExemptIn: 2,
+  obscuredExemptIn: 1,
   cover: { lightRatio: 0.75, heavyRatio: 0.5 },
   startCp: 2,
   firstStrategyPhaseCp: 1,
@@ -166,6 +169,7 @@ export function assertComplete(p: Partial<RuleParams> & { cover?: Partial<RulePa
     "deployFraction",
     "controlRangeIn",
     "coverExemptIn",
+    "obscuredExemptIn",
     "cover",
     "startCp",
     "firstStrategyPhaseCp",

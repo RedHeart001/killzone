@@ -6,6 +6,7 @@ import {
   commandReRoll,
   counteract,
   dash,
+  declineTiltingShields,
   deploy,
   endActivation,
   fallBack,
@@ -31,6 +32,7 @@ import {
   spendCp,
   startDeployment,
   strategicGambit,
+  useTiltingShields,
 } from "./actions";
 import { CHAPTER_TACTIC_IDS, isChapterTacticId } from "./chapterTactics";
 import { BOARD_EDGES, type BoardEdge } from "./dropZone";
@@ -90,6 +92,8 @@ const SPEC_KINDS = [
   "command_re_roll",
   "pass_command_reroll",
   "skip_wrath_of_vengeance",
+  "use_tilting_shields",
+  "decline_tilting_shields",
   "skip_counteract",
   "pass_gambit",
   "start_deployment",
@@ -261,6 +265,10 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       if (malignantAura !== undefined && malignantAura !== true) {
         c.fail("action.malignantAura 只能缺省或为 true");
       }
+      const auspex = raw.auspex === undefined ? undefined : raw.auspex;
+      if (auspex !== undefined && auspex !== true) {
+        c.fail("action.auspex 只能缺省或为 true");
+      }
       spec = {
         ...spec,
         targetId,
@@ -269,6 +277,7 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
           ? { secondaryTargetIds }
           : {}),
         ...(malignantAura === true ? { malignantAura: true } : {}),
+        ...(auspex === true ? { auspex: true } : {}),
       };
       break;
     }
@@ -469,6 +478,8 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
     case "skip_unending_bloodshed":
     case "pass_command_reroll":
     case "skip_wrath_of_vengeance":
+    case "use_tilting_shields":
+    case "decline_tilting_shields":
     case "skip_counteract":
     case "pass_gambit":
     case "start_deployment":
@@ -531,6 +542,7 @@ export function actionFromSpec(
           ? { secondaryTargetIds: spec.secondaryTargetIds }
           : {}),
         ...(spec.malignantAura === true ? { malignantAura: true } : {}),
+        ...(spec.auspex === true ? { auspex: true } : {}),
       });
     case "fight":
       return fight(spec.actorId, spec.targetId, params, spec.id, {
@@ -612,6 +624,10 @@ export function actionFromSpec(
       return passCommandReroll(spec.actorId, spec.id);
     case "skip_wrath_of_vengeance":
       return skipWrathOfVengeance(spec.actorId, spec.id);
+    case "use_tilting_shields":
+      return useTiltingShields(spec.actorId, spec.id);
+    case "decline_tilting_shields":
+      return declineTiltingShields(spec.actorId, spec.id);
     case "skip_counteract":
       return skipCounteract(spec.actorId, spec.id);
     case "pass_gambit":

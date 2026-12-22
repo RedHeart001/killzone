@@ -811,11 +811,12 @@ describe("Shoot 序列集成（resolveShootSequence / resolveShoot）", () => {
   });
 
   it("掩体直接保留一颗 cover save，少掷一颗防御骰", () => {
+    // Stage 66 起遮蔽规则接入：掩体墙须整段位于目标 1″ 内，以免同时触发 Obscured。
     const wall = terrain("wall", "blocking", [
-      { x: 17.8, y: 18 },
-      { x: 18, y: 18 },
-      { x: 18, y: 22 },
-      { x: 17.8, y: 22 },
+      { x: 18.5, y: 19.4 },
+      { x: 18.7, y: 19.4 },
+      { x: 18.7, y: 20.6 },
+      { x: 18.5, y: 20.6 },
     ]);
     const s = { ...plain(), terrain: [wall] };
     const att = findOperative(s, "a1")!;

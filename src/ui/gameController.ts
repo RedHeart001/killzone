@@ -10,6 +10,8 @@ import {
   chapterTacticName,
   createUiGame,
   edgeForPoint,
+  equipmentForTeamUI,
+  equipmentName,
   exportSessionSnapshot,
   exportRosterRosText,
   exportRosterRoszBytes,
@@ -23,6 +25,7 @@ import {
   legalActionsFor,
   llmIntentWindow,
   matchTeamsLabel,
+  maxEquipmentSelections,
   measureLine,
   mergeLlmWeights,
   newAiTurn,
@@ -127,6 +130,12 @@ export interface UiState {
   alphaChapterTactics: ChapterTacticSelection;
   betaChapterTactics: ChapterTacticSelection;
   /**
+   * 选定给下一局使用的 Faction Equipment（Stage 66 补齐）：每队至多 4 项，
+   * 只存界面状态；点「新开一局」时由 `resetGame` 传入 `createUiGame` 生效（非该阵营队伍自动忽略）。
+   */
+  alphaEquipment: string[];
+  betaEquipment: string[];
+  /**
    * 选定给下一局使用的自定义军表（Stage 50，§55）：`.ros/.rosz` 导入成功后保存，只存界面状态，
    * 不写入 GameState/快照/回放；点「新开一局」时由 `resetGame` 传入 `createUiGame` 生效。
    * null = 使用对应队伍默认军表。
@@ -212,6 +221,10 @@ export interface InitialUiOptions {
   alphaChapterTactics?: readonly string[];
   /** Beta 侧 Chapter Tactics（Stage 43；仅 Angels of Death 生效，缺省 = 未选）。 */
   betaChapterTactics?: readonly string[];
+  /** Alpha 侧 Faction Equipment（Stage 66 补齐；缺省 = 未选）。 */
+  alphaEquipment?: readonly string[];
+  /** Beta 侧 Faction Equipment（Stage 66 补齐；缺省 = 未选）。 */
+  betaEquipment?: readonly string[];
   /** Alpha 侧自定义军表（Stage 50；缺省 = 默认军表）。 */
   alphaRoster?: Roster<string>;
   /** Beta 侧自定义军表（Stage 50；缺省 = 默认军表）。 */
@@ -229,12 +242,21 @@ export function createInitialUiState(
   const betaChapterTactics = tacticSelectionFromList(teams?.betaChapterTactics);
   const alphaCustomRoster = teams?.alphaRoster ?? null;
   const betaCustomRoster = teams?.betaRoster ?? null;
+  const alphaEquipmentDraft = [...(teams?.alphaEquipment ?? [])];
+  const betaEquipmentDraft = [...(teams?.betaEquipment ?? [])];
+  // 只把该队伍实际可用的装备传进引擎（非 Angels of Death 侧自动忽略，保留界面草稿以便切回）。
+  const alphaEquipmentIds = new Set(equipmentForTeamUI(alphaTeam).filter((e) => e.implemented).map((e) => e.id));
+  const betaEquipmentIds = new Set(equipmentForTeamUI(betaTeam).filter((e) => e.implemented).map((e) => e.id));
+  const alphaEquipment = alphaEquipmentDraft.filter((id) => alphaEquipmentIds.has(id));
+  const betaEquipment = betaEquipmentDraft.filter((id) => betaEquipmentIds.has(id));
   const session = createUiGame({
     seed: trimmed,
     alphaTeam,
     betaTeam,
     alphaChapterTactics: tacticListFromSelection(alphaChapterTactics),
     betaChapterTactics: tacticListFromSelection(betaChapterTactics),
+    ...(alphaEquipment.length > 0 ? { alphaEquipment } : {}),
+    ...(betaEquipment.length > 0 ? { betaEquipment } : {}),
     ...(alphaCustomRoster ? { alphaRoster: alphaCustomRoster } : {}),
     ...(betaCustomRoster ? { betaRoster: betaCustomRoster } : {}),
   });
@@ -246,6 +268,8 @@ export function createInitialUiState(
     betaChapterTactics,
     alphaCustomRoster,
     betaCustomRoster,
+    alphaEquipmentDraft,
+    betaEquipmentDraft,
   );
 }
 
@@ -257,6 +281,8 @@ function uiStateForSession(
   betaChapterTactics: ChapterTacticSelection = { ...EMPTY_TACTIC_SELECTION },
   alphaCustomRoster: Roster<string> | null = null,
   betaCustomRoster: Roster<string> | null = null,
+  alphaEquipment: readonly string[] = [],
+  betaEquipment: readonly string[] = [],
 ): UiState {
   const matchText = matchTeamsLabel(teams.alphaTeam, teams.betaTeam);
   return {
@@ -289,6 +315,8 @@ function uiStateForSession(
     betaTeam: teams.betaTeam,
     alphaChapterTactics: { ...alphaChapterTactics },
     betaChapterTactics: { ...betaChapterTactics },
+    alphaEquipment: [...alphaEquipment],
+    betaEquipment: [...betaEquipment],
     alphaCustomRoster,
     betaCustomRoster,
   };
@@ -1302,6 +1330,8 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
         : "off";
     const { alphaTeam, betaTeam } = inferTeamsFromState(session.state);
     const { alphaChapterTactics, betaChapterTactics } = inferChapterTacticsFromState(session.state);
+    const alphaEquipment = [...(session.state.equipment?.alpha ?? [])];
+    const betaEquipment = [...(session.state.equipment?.beta ?? [])];
     return {
       ...state,
       ...patch,
@@ -1311,6 +1341,8 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       betaTeam,
       alphaChapterTactics: tacticSelectionFromList(alphaChapterTactics),
       betaChapterTactics: tacticSelectionFromList(betaChapterTactics),
+      alphaEquipment,
+      betaEquipment,
       alphaCustomRoster:
         state.alphaCustomRoster && state.alphaCustomRoster.team === alphaTeam
           ? state.alphaCustomRoster
@@ -1364,6 +1396,8 @@ export function resetGame(state: UiState, seed?: string): UiState {
       betaTeam: state.betaTeam,
       alphaChapterTactics: tacticListFromSelection(state.alphaChapterTactics),
       betaChapterTactics: tacticListFromSelection(state.betaChapterTactics),
+      ...(state.alphaEquipment.length > 0 ? { alphaEquipment: state.alphaEquipment } : {}),
+      ...(state.betaEquipment.length > 0 ? { betaEquipment: state.betaEquipment } : {}),
       ...(state.alphaCustomRoster ? { alphaRoster: state.alphaCustomRoster } : {}),
       ...(state.betaCustomRoster ? { betaRoster: state.betaCustomRoster } : {}),
     });
@@ -1457,6 +1491,52 @@ export function setGameChapterTactics(
   return side === "alpha"
     ? { ...state, ...patch, alphaChapterTactics: next, error: null, notice: detail }
     : { ...state, ...patch, betaChapterTactics: next, error: null, notice: detail };
+}
+
+/**
+ * 切换战前装备选择（Stage 66 补齐）：只改界面草稿，不重开对局；
+ * 点「新开一局」时由 `resetGame` 传入 `createUiGame` 生效。
+ * 仅允许当前所选队伍已接入的装备；每队至多 `maxEquipmentSelections()` 项，不可重复。
+ */
+export function toggleGameEquipment(
+  state: UiState,
+  side: "alpha" | "beta",
+  equipmentId: string,
+): UiState {
+  const teamId = side === "alpha" ? state.alphaTeam : state.betaTeam;
+  const allowed = equipmentForTeamUI(teamId)
+    .filter((e) => e.implemented)
+    .map((e) => e.id);
+  if (!allowed.includes(equipmentId)) {
+    return rejectWithLog(
+      state,
+      "切换装备被拒绝",
+      `队伍 ${teamId} 没有可用装备：${equipmentId}`,
+    );
+  }
+  const key = side === "alpha" ? "alphaEquipment" : "betaEquipment";
+  const current = state[key];
+  let next: string[];
+  if (current.includes(equipmentId)) {
+    next = current.filter((id) => id !== equipmentId);
+  } else {
+    if (current.length >= maxEquipmentSelections()) {
+      return rejectWithLog(
+        state,
+        "切换装备被拒绝",
+        `每队最多选择 ${maxEquipmentSelections()} 项装备`,
+      );
+    }
+    next = [...current, equipmentId];
+  }
+  const sideLabel = side === "alpha" ? "Alpha" : "Beta";
+  const selectedLabel =
+    next.length === 0 ? "未选" : next.map((id) => equipmentName(id)).join("、");
+  const detail = `${sideLabel} 装备：${selectedLabel}；点「新开一局」后生效（当前对局不受影响）`;
+  const patch = appendLog(state, "info", "切换装备", detail);
+  return side === "alpha"
+    ? { ...state, ...patch, alphaEquipment: next, error: null, notice: detail }
+    : { ...state, ...patch, betaEquipment: next, error: null, notice: detail };
 }
 
 export type RosterSide = "alpha" | "beta";
