@@ -737,6 +737,16 @@ export interface GameState {
    * 可选键：旧状态/旧回放不含该键，状态哈希不变；每 TP Ready step 清零。
    */
   movedThisTp?: Record<TeamId, string[]>;
+  /**
+   * 战前装备选择（Stage 66 §72）：每队至多 4 项，id 见 `src/data/equipment.ts`。
+   * 可选键：只有至少一方选择了装备时才写入；旧状态不含该键、哈希不变。
+   */
+  equipment?: Record<TeamId, string[]>;
+  /**
+   * 装备「每 TP 一次」效果的使用记录（Stage 66 §72：Purity Seals 等）；
+   * 首次使用时写全队键，进入下一 TP 时清除。旧状态不含该键。
+   */
+  equipmentUsedThisTp?: Record<TeamId, string[]>;
   /** 任务给定的双方部署区（英寸坐标多边形）；deploy 只认这里。 */
   dropZones: Record<TeamId, Point[]>;
   operatives: Operative[];

@@ -1,5 +1,6 @@
 import { KT3_PARAMS, assertComplete, type RuleParams } from "../engine/params";
 import type { GameState } from "../engine/types";
+import { normalizeEquipmentForTeam } from "./equipment";
 import { assertValidRoster, rosterToOperatives, type Roster } from "./roster";
 import type { TeamRegistry } from "./team";
 import { TEAM_REGISTRY } from "./teams";
@@ -31,6 +32,8 @@ export interface OpenPlaySetup<R extends string = string> {
   baseRadiusIn?: number;
   /** 队伍注册表覆盖（M9 数据驱动；默认内置 TEAM_REGISTRY）。 */
   teams?: TeamRegistry;
+  /** 战前装备选择（Stage 66 §72；每队至多 4 项，按队伍可用的 Faction Equipment 校验）。 */
+  equipment?: { alpha?: readonly string[]; beta?: readonly string[] };
 }
 
 export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySetup<R>): GameState {
@@ -51,6 +54,13 @@ export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySet
     baseRadiusIn: setup.baseRadiusIn,
     teams: registry,
   });
+  const alphaEquipment = normalizeEquipmentForTeam(
+    setup.alpha.team,
+    setup.equipment?.alpha ?? [],
+  );
+  const betaEquipment = normalizeEquipmentForTeam(setup.beta.team, setup.equipment?.beta ?? []);
+  const equipmentSelected = alphaEquipment.length > 0 || betaEquipment.length > 0;
+
   const seen = new Set<string>();
   for (const op of [...alphaOps, ...betaOps]) {
     if (seen.has(op.id)) throw new Error(`双方干员 id 重复：${op.id}（跨队 id 必须唯一）`);
@@ -89,5 +99,8 @@ export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySet
     cp: { alpha: params.startCp, beta: params.startCp },
     cpLedger: [],
     rng: { seed: setup.seed, drawn: 0 },
+    ...(equipmentSelected
+      ? { equipment: { alpha: alphaEquipment, beta: betaEquipment } }
+      : {}),
   };
 }

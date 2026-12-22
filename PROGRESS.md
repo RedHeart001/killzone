@@ -5,23 +5,22 @@
 > 最新 HEAD：`c353ff2`（Stage 65）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
-## 0. 最近完成：Stage 65（Angels of Death WRATH OF VENGEANCE，已实现并验收）
+## 0. 最近完成：Stage 66（装备系统地基 + Angels of Death Faction Equipment，部分实现）
 
-> 记录时间：2026-12-22。按 `PLAN.md` 顺序推进，Stage 65 已通过本地全量验收；Angels of Death 8 条 ploy 至此全部接入。
+> 记录时间：2026-12-22。按 `PLAN.md` 顺序推进，Stage 66 通过本地全量验收；4 项 AOD 装备中 2 项已接入效果，2 项因引擎规则缺口显式登记未接入。
 
-- **规则依据**：`[AOD] p.7` WRATH OF VENGEANCE（Firefight 1CP）：友方 ANGEL OF DEATH 干员反制时，可免费执行一个额外 1AP 动作，且两个动作必须不同。
-- **实现**：
-  - `src/engine/types.ts`：新增 `PendingWrathOfVengeanceState`；可选状态 `pendingWrathOfVengeance`（反制首动作后的响应窗口）与 `wrathExtraAction`（已授予的额外免费动作）；新增动作 `skip_wrath_of_vengeance`。
-  - `src/engine/engine.ts`：`finishCounteractionAction` 统一处理反制收尾（普通、掷骰窗口关闭、Unending 响应后）：AOD + 未用 + CP 足够时开 Wrath 窗口；使用后授予额外动作；额外动作完成后结束反制。`activationGate` 独占放行窗口动作、校验额外动作 kind 不同、其余反制限制沿用；`advanceTurn`/`enterTurningPoint` 清理可选键；`firefightPloyTriggerError` 校验独立使用/窗口/阵营/已用。
-  - `src/engine/actions.ts`：`skipWrathOfVengeance` 工厂（0CP 结束反制）；`firefight_ploy("wrath_of_vengeance")` 窗口使用转为 `wrathExtraAction` 并写 `firefightPloysUsed`。
-  - `src/engine/actionSpec.ts` / `snapshot.ts`：`skip_wrath_of_vengeance` spec 校验/重建；快照校验两个可选窗口字段（互斥、反制中、AOD 干员一致）。
-  - `src/ui/engineBridge.ts` / `viewModel.ts`：窗口候选（ploy + 放弃）、`pendingTeam`、阶段提示/描述/成本/Ploy 分组、聚焦反制干员。
-  - AI：`enumerateCandidates` 窗口期只确定性放弃，`fallbackAction` 与 `utility` 同步；与 CR 窗口经 `finishRollWindowAction` 衔接。
-  - `src/data/ploys.ts`：`wrath_of_vengeance` 标 `implemented: true`。
+- **已完成**：
+  - 装备框架：`src/data/equipment.ts`（4 项 AOD 装备数据 + 选择校验：每队至多 4 项、未知/重复/非本队拒绝）；`GameState` 可选 `equipment` / `equipmentUsedThisTp`；`OpenPlaySetup.equipment` 与 `createUiGame` 的 `alphaEquipment`/`betaEquipment` 选项；`enterTurningPoint` 清理使用记录；快照校验两键；`src/engine/equipment.ts` 引擎侧判定。
+  - `PURITY SEALS`：AOD 干员 Shoot/Fight/Retaliate 攻击骰 2+ fail 时弃 1 留 1 normal（每 TP 一次、0CP，自动口径），接入 Shoot 一次性/窗口路径与 Fight 一次/窗口路径（CR 窗口关闭后结算）。
+  - `CHAPTER RELIQUARIES`：Wrath of Vengeance 在该阵营装备且反制者 Engage order 时 0CP（仍写 `firefightPloysUsed`、不扣 CP/不写台账）。
+- **未完成（显式缺口）**：
+  - `AUSPEX`：缺 Obscured 判定与激活/反制期临时效果状态，仅登记数据并标注 `implemented: false`。
+  - `TILTING SHIELDS`：缺「对手掷攻击骰后、任何重掷前」的响应窗口与临时禁用 Lethal/Rending/Severe <6 转 critical，仅登记数据并标注 `implemented: false`。
+  - 新开一局表单 UI 尚无装备选择控件（仅状态/API 支持）。
 - **测试与验收**：
-  - 新增 `tests/m9WrathOfVengeance.test.ts`（6 项）+ `tests/m9WrathUi.test.tsx`（1 项 jsdom）；更新既有 AOD implemented/显示断言。
-  - `pnpm typecheck` 通过；`pnpm test` **84 文件 / 825 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
-- **推送状态**：Stage 65 提交 `d020917`/`c353ff2` 已推送至 `origin/main`。
+  - 新增 `tests/m9Equipment.test.ts`（8 项）。
+  - `pnpm typecheck` 通过；`pnpm test` **85 文件 / 833 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+- **推送状态**：Stage 66 提交后推送至 `origin/main`。
 - **当前分支**：`main`。
 
 ## 1. 当前验证基线
@@ -29,7 +28,7 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **84 个测试文件 / 825 项全部通过** |
+| `pnpm test` | **85 个测试文件 / 833 项全部通过** |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
@@ -127,10 +126,13 @@
 | 61A/61B | Command Re-roll + 通用掷骰后响应窗口：可选 `pendingRollWindow`（Shoot 攻击/防御骰、Fight 双方攻击骰交替）、`command_re_roll` / `pass_command_reroll`（1CP/次、不写 firefightPloysUsed、每骰一次、可多次不同骰）、CP 用尽自动关闭、窗口关闭后继续原结算与收尾；UI 候选/阶段提示/成本、AI 只确定性 pass、单阵营接管 pendingTeam 修正；快照/回放/旧回放兼容 | `10af942` |
 | 62 | Angels of Death `AND THEY SHALL KNOW NO FEAR`：Strategy 1CP，友方 ANGEL OF DEATH 无视 Injured 的 Move −2″/Hit +1（含武器）；`ignoresInjuredStats` 合并 IMPLACABLE 口径并接入 Move/Hit/QUICKSILVER 非叠加判定与 AI 观测/期望；未接入 ploy 不再出现在候选 | `59c3525` |
 | 63 | Angels of Death `INDOMITUS`（Strategy，2+ fail 弃 1 留 1 normal；按 PDF 左栏更正为 Strategy 而非 Firefight）+ `TRANSHUMAN PHYSIOLOGY`（Firefight，防御骰窗口内 1 normal→critical，含 cover normal，`converted` 骰不可再 CR）；窗口开/留条件扩展、快照/UI/AI 同步 | `a7bacd5` |
+| 66 | 装备系统地基 + AOD Faction Equipment：可选 `equipment`/`equipmentUsedThisTp` 与选择校验、快照；`PURITY SEALS`（攻击骰 2+ fail 弃 1 留 1 normal，每 TP 一次）与 `CHAPTER RELIQUARIES`（Engage 反制者 Wrath 0CP）已接入；`AUSPEX`/`TILTING SHIELDS` 登记数据并标注未接入原因 | 见 `git log` |
 | 65 | Angels of Death `WRATH OF VENGEANCE`：反制首动作后响应窗口（可选 1CP 使用或放弃）；使用后授予一个额外免费 1AP 动作（须与首个动作 kind 不同），完成后结束反制；窗口/收尾/快照/UI/AI 全接入；AOD 8 条 ploy 全部接入 | `d020917` |
 | 64 | Angels of Death `COMBAT DOCTRINE` / `ADJUST DOCTRINE` / `ADAPTIVE TACTICS`：三种 Doctrine 的条件 Balanced（Devastator >6″ / Tactical ≤6″ / Assault fight/retaliate）；新增可选 `combatDoctrine` / `adaptiveTactics` 状态与 TP 结束还原；Strategy/Firefight 候选与 ActionSpec、快照校验、UI 描述同步 | `1dad238` |
 
 ### Stage 28–61 关键约定
+
+- Stage 66（§72）：`equipment` / `equipmentUsedThisTp` 可选状态、`OpenPlaySetup.equipment` / `createUiGame` 选项、快照校验；`PURITY SEALS` 在 Shoot（一次性、窗口关闭后）与 Fight（一次/窗口）攻击骰结算 2+ fail 弃 1 留 1 normal（每 TP 一次、写使用记录）；`CHAPTER RELIQUARIES` 让 Engage 的 AOD 反制者使用 Wrath 0CP；`AUSPEX`（缺 Obscured/临时效果）与 `TILTING SHIELDS`（缺重掷前窗口与禁用 Lethal/Rending/Severe）仅登记并标 `implemented: false`；装备选择表单 UI 未接；旧状态/快照/回放与冻结 133 步回放哈希不变。
 
 - Stage 65（§71）：新增可选 `pendingWrathOfVengeance` / `wrathExtraAction` 与动作 `skip_wrath_of_vengeance`；AOD 干员反制首个 1AP 动作后（AOD、未用过、CP 足够）打开窗口，`firefight_ploy("wrath_of_vengeance")`（1CP、写 `firefightPloysUsed`）授予一个额外免费 1AP 动作（kind 须不同于首个动作），完成后结束反制；放弃免费结束反制；`finishCounteractionAction` 统一普通/掷骰窗口/Unending 后收尾；`advanceTurn`/`enterTurningPoint` 清理；快照校验；旧状态/快照/回放与冻结 133 步回放哈希不变。
 
@@ -225,7 +227,6 @@
 
 ### 后续推进顺序（Stage 65 后）
 
-- **Stage 66（§72）**：装备系统地基 + Angels of Death Faction Equipment（Purity Seals / Auspex / Tilting Shields / Chapter Reliquaries 分批）。
 - **Stage 67（§73）**：Angels of Death 数据卡专属能力（先重新校录原文，再分批；依赖 64/66）。
 - **S3 任务模式**：待获得可复核坐标来源（或社区坐标数据并核对）与补齐 Hivesprawl 特殊地形规则后再推进；S4 数据卡专属能力与 S6 的 contest 几何校准按资料完备度穿插推进。
 - 注：因 Stage 61 拆为 §66（61A）与 §67（61B），`PLAN.md` 中 Stage 62 起的 `rules-notes` 编号相应各顺延 +1。

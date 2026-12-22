@@ -59,6 +59,7 @@ import {
   hasInterveningLightOrHeavyTerrainToEdge,
   neutralKillzoneEdges,
 } from "./missionGeometry";
+import { wrathOfVengeanceCpCost } from "./equipment";
 import { adaptiveTacticsError, applyAdaptiveTacticsSwap, ignoresInjuredStats } from "./ploys";
 import { MARK_OF_CHAOS_KEYWORDS, markMoveBonusIn } from "./marks";
 import { KT3_PARAMS, type RuleParams } from "./params";
@@ -2105,18 +2106,27 @@ export function firefightPloy(
     ...(success !== undefined ? { success } : {}),
     ...(doctrine !== undefined ? { doctrine } : {}),
   };
+  const wrathDiscount = ployId === "wrath_of_vengeance";
   return {
     id,
     kind: "firefight_ploy",
     actorId: teamId,
     cpReason: "firefight_ploy",
     cost: { ap: 0, cp: params.ployCostCp },
+    ...(wrathDiscount
+      ? {
+          effectiveCost(state: GameState, prm: RuleParams) {
+            return { ap: 0, cp: wrathOfVengeanceCpCost(state, prm) };
+          },
+        }
+      : {}),
     spec,
     canExecute(state) {
       if (!state.teams.includes(teamId)) return false;
       if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
       if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) return false;
-      if ((state.cp[teamId] ?? 0) < params.ployCostCp) return false;
+      const cpNeeded = wrathDiscount ? wrathOfVengeanceCpCost(state, params) : params.ployCostCp;
+      if ((state.cp[teamId] ?? 0) < cpNeeded) return false;
       if (ployId === "unending_bloodshed") {
         const pending = state.pendingUnendingBloodshed;
         if (!pending || pending.team !== teamId || success === undefined) return false;

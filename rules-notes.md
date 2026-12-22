@@ -3063,3 +3063,39 @@
 - UI（jsdom）：窗口显示 1CP 的 WRATH OF VENGEANCE 与免费放弃按钮，点击 ploy 扣 CP、写已用并授予额外动作。
 - 同步更新既有 AOD implemented/显示断言（`tests/m9AodPloys.test.ts`、`tests/m9AodDoctrines.test.ts`、`tests/m9AodNoFear.test.ts`、`tests/m9Ploys.test.ts`）。
 - `pnpm typecheck`、`pnpm test`（84 文件 825 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 72. M9 打磨切片：装备系统地基 + Angels of Death Faction Equipment（Stage 66，部分实现）
+
+依据：`[AOD] p.7–8` FACTION EQUIPMENT 四项原文（p.10 勘误说明 TILTING SHIELDS 的时点为「after your opponent rolls their attack dice, but before re-rolls」）。本阶段完成装备框架与其中两项效果；**AUSPEX 与 TILTING SHIELDS 只登记数据并显式标注未接入及原因**（不伪造效果，见下）。
+
+### 72.1 装备框架
+
+- 数据 `src/data/equipment.ts`：`EquipmentOption`、`ANGEL_OF_DEATH_EQUIPMENT`（4 项：purity_seals / chapter_reliquaries 已接入；auspex / tilting_shields `implemented: false` 并带 `unimplementedReason`）、`MAX_EQUIPMENT_SELECTIONS = 4`、`equipmentForTeam`（仅 AOD 有 Faction Equipment）、`normalizeEquipmentForTeam`（未知/重复/非本队装备拒绝；至多 4 项）。
+- 状态 `GameState` 新增可选 `equipment?: Record<TeamId, string[]>`（仅至少一方选择时写入，未选旧状态不写键）与 `equipmentUsedThisTp?: Record<TeamId, string[]>`（「每 TP 一次」装备使用记录，首次使用时写全队键，`enterTurningPoint` 清除）。
+- 开局：`OpenPlaySetup.equipment?: { alpha?, beta? }` 校验后写入；`createUiGame` 新增 `alphaEquipment` / `betaEquipment` 选项透传。**缺口**：新开一局表单 UI 尚无装备选择控件（仅 API/状态层支持），记入 PROGRESS。
+- 快照：`validateState` 校验 `equipment`（全队键、字符串数组、最多 4 项、无重复、非空）与 `equipmentUsedThisTp`（全队键字符串数组）；畸形拒绝。
+- 引擎侧判定在 `src/engine/equipment.ts`（引擎不 import 数据层，按装备 id 读取状态）：`teamHasEquipment`、`equipmentUsedThisTp`、`markEquipmentUsedThisTp`、`applyPuritySealsToAttackPool`、`wrathOfVengeanceCpCost`。
+
+### 72.2 PURITY SEALS（[AOD] p.7，已接入）
+
+- 原文：「Once per turning point, when a friendly ANGEL OF DEATH operative is shooting, fighting or retaliating, if you roll two or more fails, you can discard one of them to retain another as a normal success instead.」
+- 口径：仅友方 ANGEL OF DEATH 干员；0CP；每队每 TP 一次（写入 `equipmentUsedThisTp`）；攻击骰最终确定（CR 窗口关闭后 / 一次性结算）时若骰池 fail ≥ 2，自动弃 1 fail 并把另 1 fail 保留为 normal（骰子 `state: "normal"` + `converted: true`，与 Indomitus / Transhuman 口径一致）；仅作用于攻击骰（Shoot 攻击骰、Fight 攻击方 fighting / 防守方 retaliating 的攻击骰），不影响防御骰。
+- 接入点：Shoot `startShootSequence`（无窗口分支）、`resumeShootAttack`（CR 窗口关闭后）、`resolveShootSequence`（一次性路径，改用 `rollAttackDiceWithPool` + `finalizeAttackPool`）；Fight `resolveFight` / `resolveFightWithRollWindows`（无窗口分支）/ `resumeFightAttack`，通过 `finalizeFightAttackResults` 在重算双方攻击骰前结算。
+
+### 72.3 CHAPTER RELIQUARIES（[AOD] p.8，已接入）
+
+- 原文：「You can use the Wrath of Vengeance firefight ploy for 0CP if the specified friendly operative has any Engage order.」
+- 口径：仅在 Wrath of Vengeance 的 `pendingWrathOfVengeance` 响应窗口内，若该阵营装备 `chapter_reliquaries` 且反制干员 `order === "engage"`，则该次 `firefight_ploy("wrath_of_vengeance")` 成本为 0CP（`effectiveCost` 返回 `cp: 0`）；仍写 `firefightPloysUsed`、仍受每 TP 每方一次限制；不扣 CP、不写 CP 台账。Conceal（如通过 counteractAnyOrder）不减免。`actionCostText` 显示「免费」。
+
+### 72.4 未接入项（显式缺口）
+
+- **AUSPEX**（[AOD] p.8）：效果为「Shoot 选合法目标时使用，直至本次激活/反制结束，该干员 8″ 内敌方干员不能被 obscured」。引擎当前没有 Obscured（遮挡/遮蔽）判定与「持续到激活/反制结束的临时效果」状态（地形模型仅 2D 轮廓，Obscuring 规则族未建模），无法产生真实效果，故仅登记数据并标 `implemented: false`。
+- **TILTING SHIELDS**（[AOD] p.8, p.10）：效果为「AOD 干员 fighting/retaliating 时，对手掷攻击骰后、重掷前，直到该序列结束对手不能用 <6 的结果作为 critical success（如 Lethal / Rending / Severe）」。需要「掷骰后、任何自动重掷/CR 之前」的独立响应窗口（当前掷骰窗口在自动重掷之后才打开）并需临时禁用 Lethal/Rending/Severe 的 <6 转 critical，工程量与风险较大，本阶段未接入；仅登记数据并标 `implemented: false`。
+
+### 72.5 测试与验收（新增 `tests/m9Equipment.test.ts` 8 项；全量 85 文件 833 项）
+
+- 数据与框架：4 项装备登记与 implemented 标记/未接入原因；合法/未知/重复/非本队选择校验；`createUiGame` 写入 `equipment`、未选不写键。
+- Purity Seals：Shoot 一次性路径（2 fail → 3 normal，使用记录；同 TP 第二次不生效；未装备/非 AOD/仅 1 fail 不生效）；Shoot 掷骰窗口路径（窗口期间未结算，pass 关闭后写入使用记录）；Fight fighting 与 retaliating 均可触发；与 Shoot 共用每 TP 一次；下一 TP 清除记录后可再次生效。
+- Chapter Reliquaries：装备且 Engage → Wrath 0CP、无 CP 台账、仍写 firefightPloysUsed、授予额外动作；未装备仍 1CP；Conceal order 不减免。
+- 快照/重放：含装备与使用记录的状态导出导入哈希一致、逐步 `replayGame` 一致；重复装备/未知阵营字段被拒；旧状态不含新键。
+- `pnpm typecheck`、`pnpm test`（85 文件 833 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。

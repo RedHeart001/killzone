@@ -685,6 +685,27 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
       stringArrayAt(firefightPloysUsed[team], `state.firefightPloysUsed.${team}`);
     }
   }
+  if (state.equipment !== undefined) {
+    const path = "state.equipment";
+    const record = teamKeysRecordAt(state.equipment, teams, path);
+    for (const team of teams) {
+      const list = stringArrayAt(record[team], `${path}.${team}`);
+      if (list.length > 4) throw new SnapshotError(`快照字段 ${path}.${team} 最多 4 项装备`);
+      if (new Set(list).size !== list.length) {
+        throw new SnapshotError(`快照字段 ${path}.${team} 含重复装备`);
+      }
+      for (const id of list) {
+        if (id.trim() === "") throw new SnapshotError(`快照字段 ${path}.${team} 含空装备 id`);
+      }
+    }
+  }
+  if (state.equipmentUsedThisTp !== undefined) {
+    const path = "state.equipmentUsedThisTp";
+    const record = teamKeysRecordAt(state.equipmentUsedThisTp, teams, path);
+    for (const team of teams) {
+      stringArrayAt(record[team], `${path}.${team}`);
+    }
+  }
   if (state.combatDoctrine !== undefined) {
     const path = "state.combatDoctrine";
     const record = recordAt(state.combatDoctrine, path);

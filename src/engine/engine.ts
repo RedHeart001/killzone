@@ -367,6 +367,7 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   if (state.wrathExtraAction !== undefined) delete state.wrathExtraAction;
   // QUICKSILVER SPEED 的「本 TP 移动过」记录随新 TP 重置（仅键存在时删除）。
   if (state.movedThisTp !== undefined) delete state.movedThisTp;
+  if (state.equipmentUsedThisTp !== undefined) delete state.equipmentUsedThisTp;
   // ADAPTIVE TACTICS 的临时副战规在 TP 结束还原；COMBAT DOCTRINE 随本 TP 结束失效（Stage 64 §70）。
   revertAdaptiveTactics(state);
   if (state.combatDoctrine !== undefined) delete state.combatDoctrine;

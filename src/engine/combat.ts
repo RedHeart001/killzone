@@ -1,5 +1,6 @@
 import { baseGap } from "../geometry";
 import { countAssistingOperatives } from "./assist";
+import { applyPuritySealsToAttackPool } from "./equipment";
 import { applyStun, coverProfile, findOperative, inControlRange, inCover, isInjured, isVisible } from "./engine";
 import type { RuleParams } from "./params";
 import {
@@ -336,6 +337,17 @@ export function rollAttackDiceWithPool(
     rolledValues: [...rolledValues],
   };
   return { attack: attackResultFromPool(op, weapon, pool), pool };
+}
+
+/** 攻击骰池最终确定（CR 窗口关闭/一次性结算时）：先结算 Purity Seals，再重算结果。 */
+function finalizeAttackPool(
+  state: GameState,
+  op: Operative,
+  weapon: Weapon,
+  pool: RollWindowAttackPool,
+): AttackDiceResult {
+  applyPuritySealsToAttackPool(state, op, pool);
+  return attackResultFromPool(op, weapon, pool);
 }
 
 export function rollAttackDice(
@@ -866,7 +878,8 @@ export function resolveShootSequence(
   // QUICKSILVER SPEED 第二段：移动过的友方 LEGIONARY SLAANESH 被 6" 外射击时，敌方武器 Hit 变差 1；
   // 不与 Injured 叠加（攻击方已 Injured 则不再额外变差）。
   const hitWorsen = (opts.hitWorsen ?? 0) + quicksilverShootWorsen(state, attacker, target);
-  const attack = rollAttackDice(attacker, attackWeapon, params, roller, hitWorsen, 0, state);
+  const attackBundle = rollAttackDiceWithPool(attacker, attackWeapon, params, roller, hitWorsen, 0, state);
+  const attack = finalizeAttackPool(state, attacker, attackWeapon, attackBundle.pool);
 
   const dev = applyDevastating(state, attackerId, targetId, auraWeapon, attack.criticals, observer);
 
@@ -1569,7 +1582,8 @@ function startShootSequence(
     };
     return;
   }
-  finishShootAttackStage(state, plan, current, remaining, seqCover, attack, params, roller, observer);
+  const finalAttack = finalizeAttackPool(state, attacker, attackWeapon, pool);
+  finishShootAttackStage(state, plan, current, remaining, seqCover, finalAttack, params, roller, observer);
 }
 
 function continueShootAfterSequence(
@@ -1680,7 +1694,7 @@ function resumeShootAttack(
   const baseWeapon = attacker.weapons.find((w) => w.id === window.weaponId);
   if (!baseWeapon) throw new Error("resolveShoot：找不到武器");
   const { attackWeapon } = shootEffectiveWeapons(state, attacker, target, baseWeapon, window.malignantAura);
-  const attackResult = attackResultFromPool(attacker, attackWeapon, window.attackPool);
+  const attackResult = finalizeAttackPool(state, attacker, attackWeapon, window.attackPool);
   const current: RollWindowPendingTarget = { targetId: window.targetId, coverOverride: window.inCover };
   finishShootAttackStage(
     state,
@@ -2338,6 +2352,35 @@ function rollFightPools(
   };
 }
 
+/**
+ * Fight 攻击骰最终确定（CR 窗口关闭或一次性结算）：结算 PURITY SEALS 后按既有口径
+ * 重算双方攻击骰结果（含 Shock Assault 临时 Shock 与 Marks 武器修正）。
+ */
+function finalizeFightAttackResults(
+  state: GameState,
+  attacker: Operative,
+  defender: Operative,
+  attackerWeapon: Weapon,
+  defenderWeapon: Weapon,
+  opts: FightResolutionOptions,
+  pools: FightRollPools,
+): { attackerAttack: AttackDiceResult; defenderAttack: AttackDiceResult } {
+  const attackerFightWeapon =
+    opts.shockAssault === true && !hasRule(attackerWeapon, "shock")
+      ? { ...attackerWeapon, rules: [...attackerWeapon.rules, { type: "shock" as const }] }
+      : attackerWeapon;
+  applyPuritySealsToAttackPool(state, attacker, pools.attackerPool);
+  if (!opts.defenderCannotRetaliate) {
+    applyPuritySealsToAttackPool(state, defender, pools.defenderPool);
+  }
+  const attackerMarkWeapon = markAttackWeapon(attacker, attackerFightWeapon, defender);
+  const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
+  return {
+    attackerAttack: attackResultFromPool(attacker, attackerMarkWeapon, pools.attackerPool),
+    defenderAttack: attackResultFromPool(defender, defenderMarkWeapon, pools.defenderPool),
+  };
+}
+
 export function resolveFight(
   state: GameState,
   attackerId: string,
@@ -2359,6 +2402,18 @@ export function resolveFight(
     roller,
     opts,
   );
+  const attacker = findOperative(state, attackerId);
+  const defender = findOperative(state, defenderId);
+  if (!attacker || !defender) throw new Error("resolveFight：攻击方或目标不存在");
+  const results = finalizeFightAttackResults(
+    state,
+    attacker,
+    defender,
+    attackerWeapon,
+    defenderWeapon,
+    opts,
+    pools,
+  );
   return resolveFightFromAttackDice(
     state,
     attackerId,
@@ -2367,8 +2422,8 @@ export function resolveFight(
     defenderWeapon,
     params,
     roller,
-    pools.attackerAttack,
-    pools.defenderAttack,
+    results.attackerAttack,
+    results.defenderAttack,
     opts,
     observer,
   );
@@ -2444,6 +2499,15 @@ export function resolveFightWithRollWindows(
     };
     return null;
   }
+  const results = finalizeFightAttackResults(
+    state,
+    attacker,
+    defender,
+    attackerWeapon,
+    defenderWeapon,
+    opts,
+    pools,
+  );
   return resolveFightFromAttackDice(
     state,
     attackerId,
@@ -2452,8 +2516,8 @@ export function resolveFightWithRollWindows(
     defenderWeapon,
     params,
     roller,
-    pools.attackerAttack,
-    pools.defenderAttack,
+    results.attackerAttack,
+    results.defenderAttack,
     opts,
     observer,
   );
@@ -2478,6 +2542,10 @@ function resumeFightAttack(
       : attackerWeapon;
   const attackerMarkWeapon = markAttackWeapon(attacker, attackerFightWeapon, defender);
   const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
+  applyPuritySealsToAttackPool(state, attacker, window.attackerPool);
+  if (!window.defenderCannotRetaliate) {
+    applyPuritySealsToAttackPool(state, defender, window.defenderPool);
+  }
   const attackerAttack = attackResultFromPool(attacker, attackerMarkWeapon, window.attackerPool);
   const defenderAttack = attackResultFromPool(defender, defenderMarkWeapon, window.defenderPool);
   resolveFightFromAttackDice(

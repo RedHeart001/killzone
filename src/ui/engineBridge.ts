@@ -426,6 +426,9 @@ export function inferChapterTacticsFromState(state: GameState): {
 }
 
 export interface CreateUiGameOptions {
+  /** 战前装备选择（Stage 66 §72；仅对应队伍可用的 Faction Equipment 可填）。 */
+  alphaEquipment?: readonly string[];
+  betaEquipment?: readonly string[];
   seed?: string;
   params?: RuleParams;
   /** Alpha 侧队伍 id（缺省 "legionaries"；Stage 41 队伍选择）。 */
@@ -478,6 +481,16 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
     alpha: alphaRoster,
     beta: betaRoster,
     params,
+    ...(options.alphaEquipment !== undefined || options.betaEquipment !== undefined
+      ? {
+          equipment: {
+            ...(options.alphaEquipment !== undefined
+              ? { alpha: options.alphaEquipment }
+              : {}),
+            ...(options.betaEquipment !== undefined ? { beta: options.betaEquipment } : {}),
+          },
+        }
+      : {}),
   });
   const replay = createReplay(seed, params.edition);
   return { state, replay, params, seed, initial: state, rosters: { alpha: alphaRoster, beta: betaRoster } };
