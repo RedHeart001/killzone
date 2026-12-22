@@ -609,8 +609,10 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `${actor} 花费 ${spec.cpCost}CP（${spec.reason}）`;
     case "strategic_gambit":
       return `${teamLabel(action.actorId)} 使用战略诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}`;
-    case "firefight_ploy":
-      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}`;
+    case "firefight_ploy": {
+      const target = spec.targetId !== undefined ? `（目标：${targetDisplay(state, spec.targetId)}）` : "";
+      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${target}`;
+    }
   }
   void params;
   return `${actor} · ${action.kind}`;

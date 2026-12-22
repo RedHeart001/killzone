@@ -237,6 +237,17 @@ export interface Operative {
   teleportedThisActivation: boolean;
   /** 临时 APL 减少列表；有效 APL 计算与激活结束递减见 engine.ts。 */
   aplPenalties: AplPenalty[];
+  /**
+   * Mutability and Change（[LG] p.7, p.11）：本次激活 APL 加成（通常 +1）。
+   * 可选字段：只在该 ploy 使用时写入，激活结束/开始新激活/Ready step/新 TP 时清除；
+   * 旧状态/旧快照不写该键 ⇒ 状态哈希不变。
+   */
+  aplBonusThisActivation?: number;
+  /**
+   * Mutability and Change（[LG] p.7, p.11）：本次激活不能重复同一动作（优先于 repeatExceptions
+   * 与 Astartes 的 Shoot/Fight 例外）。与 aplBonusThisActivation 同生命周期，仅使用时写入。
+   */
+  repeatLockedThisActivation?: boolean;
   /** Guard 动作后进入 on guard（[TW] p.7）；执行任何动作/被设置上场/order 改变/下 TP 开始/未打断 control range 内敌方动作时结束。 */
   onGuard: boolean;
   /** 本 TP 以 on guard 打断过：本 TP 不能 counteract（[UL] p.8 FAQ）。 */
@@ -681,7 +692,14 @@ export type ActionSpec =
     }
   | { id: string; kind: "choose_initiative"; actorId: string; chosenTeam: TeamId }
   | { id: string; kind: "strategic_gambit"; actorId: string; ployId: string }
-  | { id: string; kind: "firefight_ploy"; actorId: string; ployId: string }
+  | {
+      id: string;
+      kind: "firefight_ploy";
+      actorId: string;
+      ployId: string;
+      /** Sickening Captivation 等需要目标的 firefight ploy；旧动作缺省不写该键。 */
+      targetId?: string;
+    }
   | {
       /**
        * 数据卡专属动作（M9 打磨 §25）：`abilityId` 指向一份注册的数据卡能力定义；

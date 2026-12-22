@@ -36,6 +36,7 @@ import {
   expireAplPenaltiesOnActivationEnd,
   expireStunOnActivationEnd,
   findOperative,
+  firefightPloyTriggerError,
   inControlRange,
   isInjured,
   openGuardWindowAfterAction,
@@ -1423,6 +1424,9 @@ export function endActivation(actorId: string, id = `endAct:${actorId}`): Action
       op.activationStarted = false;
       op.breachAtReducedCost = false; // 激活结束，减费 Breach 互斥只限本次激活
       op.teleportedThisActivation = false; // 激活结束，传送每激活限一次只限本次激活
+      // Mutability and Change 只持续到本次激活结束（仅字段存在时才删除）。
+      if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
+      if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
       // Shockwave token：带 token 的 operative expended 时移除（[HG] p.2 TP3；§36）
       op.statuses.delete(SHOCKWAVE_TOKEN);
       next.pendingMove = null;
@@ -1458,6 +1462,8 @@ export function counteract(actorId: string, id = `counteract:${actorId}`): Actio
         delete op.astartesRepeatUsed; // 反制是新的动作窗口：重算 Astartes 限次
         op.breachAtReducedCost = false; // 新的 counteraction 重置减费 Breach 互斥
         op.teleportedThisActivation = false; // 反制不是上一次激活：重置传送限次（反制只允许一个动作，故至多传送一次）
+        if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
+        if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
       }
       return next;
     },
@@ -1508,6 +1514,8 @@ export function setOrder(actorId: string, order: "engage" | "conceal", id = `ord
       delete op.astartesRepeatUsed; // Astartes 每次激活限次重置（缺省不写该键）
       op.breachAtReducedCost = false; // 新激活重置减费 Breach 互斥
       op.teleportedThisActivation = false; // 新激活重置传送限次
+      if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
+      if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
       next.activeOperativeId = op.id;
       next.guardWindow = null;
       next.guardInterruptUsed = false; // 新激活：每个敌方激活可被打断一次（[TW] p.7）
@@ -1747,6 +1755,8 @@ export function chooseInitiative(
         delete op.astartesRepeatUsed; // Ready step：Astartes 本次激活限次清零
         op.breachAtReducedCost = false;
         op.teleportedThisActivation = false;
+        if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
+        if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
         op.counteractedThisTp = false;
         op.onGuard = false;
         op.cannotCounteractThisTp = false;
@@ -1873,17 +1883,42 @@ export function strategicGambit(
   };
 }
 
+/** `firefightPloy` 的可选参数（第 4 参数对象形式，或兼容旧调用的字符串 id）。 */
+export interface FirefightPloyOptions {
+  /** Sickening Captivation 必需的目标干员 id。 */
+  targetId?: string;
+  /** 动作 id；未提供时按 team/ploy/target 生成。 */
+  id?: string;
+}
+
 /**
  * 使用一个 FIREFIGHT PLOY：1CP，除 Command Re-roll 外每种每 TP 每方限一次。
  * actorId 为阵营 id（玩家在用 ploy，不是某枚干员做动作）；结算窗口由具体 ploy 原文决定。
+ *
+ * 兼容两种调用：`firefightPloy(team, ploy, params, id, options?)`（旧 4 参数）
+ * 与 `firefightPloy(team, ploy, params, { targetId?, id? })`。
  */
 export function firefightPloy(
   teamId: string,
   ployId: string,
   params: RuleParams,
-  id = `flow:firefightPloy:${teamId}:${ployId}`,
+  idOrOptions?: string | FirefightPloyOptions,
+  maybeOptions?: FirefightPloyOptions,
 ): Action {
-  const spec: ActionSpec = { id, kind: "firefight_ploy", actorId: teamId, ployId };
+  const idOption = typeof idOrOptions === "string" ? idOrOptions : idOrOptions?.id;
+  const options =
+    typeof idOrOptions === "object" && idOrOptions !== null ? idOrOptions : maybeOptions;
+  const targetId = options?.targetId;
+  const id =
+    idOption ??
+    `flow:firefightPloy:${teamId}:${ployId}${targetId !== undefined ? `:${targetId}` : ""}`;
+  const spec: ActionSpec = {
+    id,
+    kind: "firefight_ploy",
+    actorId: teamId,
+    ployId,
+    ...(targetId !== undefined ? { targetId } : {}),
+  };
   return {
     id,
     kind: "firefight_ploy",
@@ -1895,10 +1930,22 @@ export function firefightPloy(
       if (!state.teams.includes(teamId)) return false;
       if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
       if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) return false;
-      return (state.cp[teamId] ?? 0) >= params.ployCostCp;
+      if ((state.cp[teamId] ?? 0) < params.ployCostCp) return false;
+      return firefightPloyTriggerError(state, teamId, ployId, targetId) === null;
     },
     apply(state) {
       const next = cloneState(state);
+      if (ployId === "mutability_and_change") {
+        const active =
+          next.activeOperativeId !== null ? findOperative(next, next.activeOperativeId) : undefined;
+        if (!active) return { aborted: true, reason: "Mutability and Change 没有当前激活干员" };
+        active.aplBonusThisActivation = (active.aplBonusThisActivation ?? 0) + 1;
+        active.repeatLockedThisActivation = true;
+      } else if (ployId === "sickening_captivation") {
+        if (targetId === undefined || !applyAplPenalty(next, targetId, 1)) {
+          return { aborted: true, reason: "Sickening Captivation 无法对目标施加 APL 惩罚" };
+        }
+      }
       const previous = next.firefightPloysUsed;
       const updated: Record<string, string[]> = {};
       for (const team of next.teams) updated[team] = [...(previous?.[team] ?? [])];

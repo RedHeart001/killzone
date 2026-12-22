@@ -74,12 +74,17 @@ export interface OperativeView {
   cannotRetaliate: boolean;
   stunTurns: number;
   aplPenalties: AplPenalty[];
+  /** Mutability and Change（[LG] p.7, p.11）：本次激活 APL 加成（仅己方视图；缺省视为 0）。 */
+  aplBonusThisActivation?: number;
+  /** Mutability and Change（[LG] p.7, p.11）：本次激活重复动作锁（仅己方视图）。 */
+  repeatLockedThisActivation?: boolean;
   deployed: boolean;
 }
 
 /**
  * 敌方公开视图。刻意不包含 order、activationStarted、aplSpent、actionsUsed、
- * weaponsUsed、weaponUses、repeatExceptions、aplPenalties、stunTurns。
+ * weaponsUsed、weaponUses、repeatExceptions、aplPenalties、stunTurns、
+ * astartesRepeatUsed、aplBonusThisActivation、repeatLockedThisActivation。
  */
 export interface EnemyView {
   id: string;
@@ -224,6 +229,12 @@ function operativeView(op: Operative): OperativeView {
     cannotRetaliate: op.cannotRetaliate,
     stunTurns: op.stunTurns,
     aplPenalties: op.aplPenalties.map((p) => ({ ...p })),
+    ...(op.aplBonusThisActivation !== undefined
+      ? { aplBonusThisActivation: op.aplBonusThisActivation }
+      : {}),
+    ...(op.repeatLockedThisActivation !== undefined
+      ? { repeatLockedThisActivation: op.repeatLockedThisActivation }
+      : {}),
     deployed: op.deployed,
   };
 }
@@ -442,6 +453,8 @@ const FORBIDDEN_ENEMY_KEYS = [
   "repeatExceptions",
   "astartesRepeatUsed",
   "aplPenalties",
+  "aplBonusThisActivation",
+  "repeatLockedThisActivation",
   "stunTurns",
   "breachAtReducedCost",
   "teleportedThisActivation",

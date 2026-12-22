@@ -373,6 +373,12 @@ function validateOperative(raw: unknown, path: string, teams: readonly string[])
       seenTactics.add(id);
     });
   }
+  if ("aplBonusThisActivation" in op && op.aplBonusThisActivation !== undefined) {
+    integerAt(op.aplBonusThisActivation, `${path}.aplBonusThisActivation`, 1);
+  }
+  if ("repeatLockedThisActivation" in op && op.repeatLockedThisActivation !== undefined) {
+    booleanAt(op.repeatLockedThisActivation, `${path}.repeatLockedThisActivation`);
+  }
   const aplPenalties = arrayAt(op.aplPenalties, `${path}.aplPenalties`);
   aplPenalties.forEach((rawPenalty, index) => {
     const penaltyPath = `${path}.aplPenalties[${index}]`;

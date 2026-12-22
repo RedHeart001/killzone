@@ -484,7 +484,17 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
       const used = state.firefightPloysUsed?.[team] ?? [];
       for (const ploy of ploysForTeam(teamDefOf(team))) {
         if (ploy.kind !== "firefight" || used.includes(ploy.id)) continue;
-        out.push(firefightPloy(team, ploy.id, params));
+        if (ploy.id === "sickening_captivation") {
+          // 每个可能的敌方目标一个候选；可见性、4″ 距离与 SLAANESH 激活窗口由引擎过滤。
+          const targets = state.operatives
+            .filter((o) => o.team !== team && o.deployed && o.woundsCurrent > 0)
+            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+          for (const target of targets) {
+            out.push(firefightPloy(team, ploy.id, params, { targetId: target.id }));
+          }
+        } else {
+          out.push(firefightPloy(team, ploy.id, params));
+        }
       }
     }
   }

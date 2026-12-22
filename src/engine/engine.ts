@@ -63,14 +63,15 @@ export function isInjured(op: Operative): boolean {
 }
 
 /**
- * 生效 APL：Stun 期间 −1（[LR] p.3），并叠加临时 APL 减少（如 Breach，[TW] p.4）。
- * 名字类规则后续可再叠加其他修正；下限 0。
- * Chapter Tactic RESOLUTE（[AOD] p.4）：忽略任何对 APL 属性的改动（Stun 与 aplPenalties 都不扣）。
+ * 生效 APL：Stun 期间 −1（[LR] p.3），并叠加临时 APL 减少（如 Breach，[TW] p.4）
+ * 与 Mutability and Change 的本次激活 +1（[LG] p.7, p.11）。名字类规则可再叠加其他修正；下限 0。
+ * Chapter Tactic RESOLUTE（[AOD] p.4）：忽略任何对 APL 属性的改动（Stun、aplPenalties 与 APL 加成都不计）。
  */
 export function effectiveApl(op: Operative): number {
   if (tacticIgnoresAplChanges(op)) return Math.max(0, op.aplBase);
+  const bonus = op.aplBonusThisActivation ?? 0;
   const penalty = op.aplPenalties.reduce((sum, p) => sum + p.amount, 0);
-  return Math.max(0, op.aplBase - (op.statuses.has("stunned") ? 1 : 0) - penalty);
+  return Math.max(0, op.aplBase + bonus - (op.statuses.has("stunned") ? 1 : 0) - penalty);
 }
 
 export function aplRemaining(op: Operative): number {
@@ -105,7 +106,7 @@ export function expireStunOnActivationEnd(op: Operative): void {
 }
 
 /**
- * 施加「APL −amount 直到其下次激活结束」（如 Breach，[TW] p.4）。
+ * 施加「APL −amount 直到其下次激活结束」（如 Breach，[TW] p.4；Sickening Captivation，[LG] p.8）。
  * 时长口径与 Stun 相同（[UL] p.8）：若在自身激活中被施加，则本次与下次激活都受影响。
  */
 export function applyAplPenalty(state: GameState, targetId: string, amount = 1): boolean {
@@ -368,6 +369,9 @@ export function enterTurningPoint(state: GameState, tp: number): void {
     op.cannotCounteractThisTp = false;
     op.cannotRetaliate = false;
     op.teleportedThisActivation = false;
+    // Mutability and Change 只持续到本次激活结束；跨 TP 清理（仅字段存在时才删除）。
+    if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
+    if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
   }
   // transmitting 只持续到下个 TP 开始（[HG] p.2 MISSION ACTION · INITIATE TRANSMISSION；§32）
   for (const objective of state.objectives) {
@@ -477,6 +481,8 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
       op.cannotCounteractThisTp = false;
       op.cannotRetaliate = false;
       op.teleportedThisActivation = false;
+      if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
+      if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
     }
     state.result = computeBattleResult(state);
     return;
@@ -513,6 +519,8 @@ export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam:
 /** 同一动作一次激活只能做一次，除非规则给了例外。[LR] p.1；例外如 [LG] p.6 的 Astartes */
 export function canRepeat(op: Operative, kind: ActionKind): boolean {
   if (!op.actionsUsed.has(kind)) return true;
+  // Mutability and Change（[LG] p.7, p.11）：本次激活不能重复同一动作，优先于所有重复例外。
+  if (op.repeatLockedThisActivation) return false;
   if (op.repeatExceptions.has(kind)) return true;
   // Astartes（[AOD] p.5 / [LG] p.6）：每次激活可做两次 Shoot 或两次 Fight（各至多 2 次，不能 2+2）。
   if (op.astartes?.repeat === "shoot_fight_max2") {
@@ -679,6 +687,7 @@ const OBJECTIVE_CONTROL_ACTIONS: readonly ActionKind[] = [
   "on_guard_interrupt",
   "breach",
   "operate_hatch",
+  "firefight_ploy", // Mutability +1 APL / Sickening −1 APL 会改变 contest APL
   "end_activation", // 激活结束可能移除 Stun / APL 惩罚，改变 contest APL
   "unique",
 ];
@@ -689,6 +698,63 @@ const OBJECTIVE_CONTROL_ACTIONS: readonly ActionKind[] = [
  */
 export function actionCost(action: Action, state: GameState, params: RuleParams): ActionCost {
   return action.effectiveCost ? { ...action.cost, ...action.effectiveCost(state, params) } : action.cost;
+}
+
+/**
+ * 已接入规则的两条 Legionaries Firefight ploy 的触发窗口/目标校验（[LG] p.7–8）。
+ * 其余 firefight ploy 仍是 Stage 51 的框架占位（未接入效果），维持任意 Firefight 时点可用。
+ * 供 activationGate 与 actions.firefightPloy.canExecute 共用，保证闸门/动作/UI 同口径。
+ */
+export function firefightPloyTriggerError(
+  state: GameState,
+  teamId: TeamId,
+  ployId: string,
+  targetId?: string,
+): string | null {
+  if (ployId !== "mutability_and_change" && ployId !== "sickening_captivation") return null;
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+    return `${ployId} 只在 Firefight 子阶段合法`;
+  }
+  if (!state.teams.includes(teamId)) return `未知阵营 ${teamId}`;
+  if (state.guardWindow !== null) return `等待 ${state.guardWindow} 处理 on guard 打断窗口`;
+  if (state.pendingMove !== null) {
+    return `必须先完成 ${state.pendingMove.actorId} 的剩余移动（finish_move）`;
+  }
+  if (state.counteracting) return "反制不是激活，不能使用该 firefight ploy";
+  if (state.activeOperativeId === null) return `${ployId} 需要在友方干员激活中使用`;
+  const active = findOperative(state, state.activeOperativeId);
+  if (!active) return `找不到当前激活干员 ${state.activeOperativeId}`;
+  if (active.team !== teamId) {
+    return `当前激活的是 ${active.team} 的干员，${teamId} 不能使用 ${ployId}`;
+  }
+  if (!active.activationStarted || active.activationState !== "ready" || active.order === null) {
+    return `${active.id} 不在激活中`;
+  }
+  if (ployId === "mutability_and_change") {
+    if (!active.keywords.includes("LEGIONARY") || !active.keywords.includes("TZEENTCH")) {
+      return "Mutability and Change 只能用于友方 LEGIONARY TZEENTCH 干员";
+    }
+    // 原文「when ... is activated」：在选定 order 开始激活之后、第一个动作之前使用。
+    if (active.actionsUsed.size > 0 || active.aplSpent > 0 || active.weaponsUsed.length > 0) {
+      return "Mutability and Change 必须在干员执行任何动作之前使用";
+    }
+    return null;
+  }
+  // Sickening Captivation（[LG] p.8）
+  if (!active.keywords.includes("LEGIONARY") || !active.keywords.includes("SLAANESH")) {
+    return "Sickening Captivation 只能用于友方 LEGIONARY SLAANESH 干员";
+  }
+  if (targetId === undefined || targetId.trim() === "") {
+    return "Sickening Captivation 需要选择一个敌方目标";
+  }
+  const target = findOperative(state, targetId);
+  if (!target) return `找不到目标干员 ${targetId}`;
+  if (target.team === active.team) return "Sickening Captivation 的目标必须是敌方干员";
+  if (!target.deployed) return `目标 ${target.id} 尚未部署`;
+  if (target.woundsCurrent <= 0) return `目标 ${target.id} 已失能`;
+  if (!isVisible(state, active, target)) return `目标 ${target.id} 对 ${active.id} 不可见`;
+  if (baseGap(active, target) > 4) return `目标 ${target.id} 不在 ${active.id} 的 4″ 内`;
+  return null;
 }
 
 /**
@@ -764,7 +830,13 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     if (state.phase !== "turning_point") return "firefight_ploy 只在 turning_point 阶段合法";
     if (state.subPhase !== "firefight") return "firefight_ploy 只在 Firefight 子阶段合法";
     if (!state.teams.includes(action.actorId)) return `未知阵营 ${action.actorId}`;
-    return null;
+    const spec = action.spec?.kind === "firefight_ploy" ? action.spec : null;
+    return firefightPloyTriggerError(
+      state,
+      action.actorId,
+      spec?.ployId ?? "",
+      spec?.targetId,
+    );
   }
   if (action.kind === "counteract") {
     if (state.phase !== "turning_point" || state.subPhase !== "firefight") {

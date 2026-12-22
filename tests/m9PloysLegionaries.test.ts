@@ -547,12 +547,14 @@ function moveOnce(): GameState {
 }
 
 describe("Stage 52 数据与兼容性（§57）", () => {
-  it("IMPLACABLE 与 QUICKSILVER SPEED 已标记 implemented 并登记 effects；其余 4 条仍显式未接入", () => {
+  it("IMPLACABLE 与 QUICKSILVER SPEED 已标记 implemented 并登记 effects；Stage 54 后仅剩 2 条未接入", () => {
     expect(LEGIONARY_PLOYS.filter((p) => p.implemented).map((p) => p.id)).toEqual([
       "blood_for_the_blood_god",
       "implacable",
       "quicksilver_speed",
       "fickle_fates",
+      "mutability_and_change",
+      "sickening_captivation",
     ]);
     for (const id of ["implacable", "quicksilver_speed"]) {
       const ploy = LEGIONARY_PLOYS.find((p) => p.id === id)!;
@@ -560,12 +562,7 @@ describe("Stage 52 数据与兼容性（§57）", () => {
       expect(ploy.effects.length).toBeGreaterThan(0);
       expect(ployDisplayName("legionaries", id)).toBe(ploy.name);
     }
-    for (const id of [
-      "unending_bloodshed",
-      "mutability_and_change",
-      "malignant_aura",
-      "sickening_captivation",
-    ]) {
+    for (const id of ["unending_bloodshed", "malignant_aura"]) {
       const ploy = LEGIONARY_PLOYS.find((p) => p.id === id)!;
       expect(ploy.implemented).toBe(false);
       expect(ploy.effects).toEqual([]);

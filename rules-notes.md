@@ -303,7 +303,7 @@
   - **Mutability and Change**：TZEENTCH 友方激活时，本激活 APL +1 但同一动作不能做两次；WARRIOR 本 TP 不能改关键词 [LG] p.7, p.11
   - **Malignant Aura**：NURGLE 友方射击选目标时，本动作内对 3" 内敌方（含次要目标）远程武器获得 Piercing 1 [LG] p.8
   - **Sickening Captivation**：SLAANESH 友方激活中做动作前后，选 4" 内可见敌方，其下次激活结束前 APL −1 [LG] p.8
-- **Stage 53（§58）现状**：Ploy 框架与 8 条数据不变；**Blood for the Blood God 第一段**（非 KHORNE 友方 LEGIONARY 攻击方本次序列首次实际 strike +1 伤害、上限 7，Block 不消耗，不含 retaliating）与 **Fickle Fates 第二段**（ready 友方 LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success）已接入；连同 Stage 51/52 的其余段落，4 条 Strategy ploy 的全部效果均已接入，并修正 `fickle_fates.text` 误含的 Quicksilver Speed 第三段；剩余 4 条 Firefight ploy 与 Firefight ploy 触发窗口/目标校验、Command Re-roll、Angels of Death ploys 未实现（详见 §56.3、§57、§58）。
+- **Stage 54（§59）现状**：Ploy 框架与 8 条数据不变；**Mutability and Change**（TZEENTCH 友方激活开始前使用：本次激活 APL +1，且不能重复同一动作；WARRIOR 的 Marks of Chaos 关键词保护待 S5）与 **Sickening Captivation**（SLAANESH 友方激活中动作前后使用：选 4" 内可见敌方，其下次激活结束前 APL −1）已接入并补目标/触发窗口校验；连同 Stage 51–53 的其余段落，4 条 Strategy ploy 与 2 条 Firefight ploy 的全部已登记效果均已接入；剩余 Unending Bloodshed、Malignant Aura 两条 Firefight ploy 效果与其触发窗口校验、Command Re-roll、Angels of Death ploys 未实现（详见 §56.3、§57、§58、§59）。
 - **Faction equipment**：
   - **Warded Armour（STRATEGIC GAMBIT）**：选一名友方 LEGIONARY，直到下个 Strategy phase 的 Ready step，其 Save 变为 2+ [LG] p.8
   - **Tainted Rounds**：每 TP 一次，友方 LEGIONARY 做 Shoot 选 bolt pistol / boltgun 时，该动作结束前武器获得 Rending [LG] p.8
@@ -2540,4 +2540,53 @@
 - Blood for the Blood God 第一段：非 KHORNE LEGIONARY 攻击方首次 normal strike +1、后续回到基础伤害，日志与 `damageToDefender` / `DamageObserver` 一致；首次 critical strike +1 且结果上限 7（不出现 8）；首次行动 Block 不消耗加成、随后首次 strike 仍 +1；固定策略按加成后伤害判定击倒（5 血目标用 normal 5 而非 critical 5）；仅攻击方触发、防守方即使符合条件且本队已用 ploy 也不加成；排除 KHORNE / 非 LEGIONARY / 未使用 / 仅敌方使用；KHORNE 只按第二段 +1 不与第一段叠加。
 - Fickle Fates 第二段：`[6,1,1]`（Save 3+）由 critical 1 / fail 2 转为 critical 1 / normal 1 / fail 1，且不传 `state` 时保持原结果；无 critical（`[5,1,1]`、仅 cover normal）不转换；无 fail（`[6,5,4]`）不转换；目标非 ready、缺 `LEGIONARY` / `TZEENTCH`、未用 ploy 或仅敌方使用时均不转换；端到端射击（攻击骰 2 normal、防御骰 `[6,1,1]`）由受 3 伤害变为全部挡下 0 伤害。
 - 数据与兼容：两条 Strategy ploy 的 `effects` 标签更新；`fickle_fates.text` 仅两段且不含 injured 句、`quicksilver_speed.text` 保留该句；4 条 Strategy ploy 均 `implemented: true`、4 条 Firefight ploy 仍显式未接入；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（67 文件 701 项）、`pnpm build` 通过。
+
+## 59. M9 打磨切片：Legionaries Firefight ploy 第一批（Stage 54，已实现）
+
+依据：`[LG] p.7–8` Legionaries FIREFIGHT PLOYS 原文与 `[LG] p.11` 勘误；本阶段接入 **Mutability and Change** 与 **Sickening Captivation**，并为这两条 ploy 补上触发窗口/目标校验与 `firefight_ploy` 可选 `targetId`。不改变 Strategy ploy、其余两条未接入 Firefight ploy 的框架占位口径、成本与动作框架；新增可选状态键仅在使用对应 ploy 时写入，旧状态、开放对战与冻结旧回放状态哈希不变。
+
+### 59.1 规则原文与口径（`[LG] p.7–8, p.11`）
+
+- **MUTABILITY AND CHANGE**（`[LG] p.7, p.11`）：
+  - 勘误后原文：「Use this firefight ploy when a friendly LEGIONARY TZEENTCH operative is activated. Until the end of that operative's activation, add 1 to its APL stat, but it cannot perform the same action more than once. If it's a WARRIOR operative, that operative's Marks of Chaos keyword cannot be changed during this turning point (see Infernal Pact additional rule).」
+  - 触发条件（引擎 `firefightPloyTriggerError` 与 `firefightPloy.canExecute` 共用）：处于 `turning_point` 的 `firefight` 子阶段；无 `guardWindow`、无 `pendingMove`、非 `counteracting`；当前激活干员属于使用方，`activationStarted === true`、`activationState === "ready"`、`order !== null`，且 `keywords` 同时含 `LEGIONARY` 与 `TZEENTCH`；尚未执行任何动作（`actionsUsed.size === 0`、`aplSpent === 0`、`weaponsUsed.length === 0`）。即按「选定 order 开始激活之后、第一个动作之前」的时点使用。
+  - 效果：写入当前激活干员 `aplBonusThisActivation += 1` 与 `repeatLockedThisActivation = true`。`effectiveApl` 把加成计入 APL（`aplBase + bonus - Stun - aplPenalties`，下限 0），本次激活可花费到原本 APL +1 的 AP；`canRepeat` 在干员已经做过该动作时优先于 `repeatExceptions` 与 Astartes 的 Shoot/Fight 限次返回 `false`（即不能重复任何同一动作；尚未做过的动作不受影响）。
+  - **WARRIOR 的 Marks of Chaos 关键词保护**：依赖尚未接入的 Marks of Chaos / Infernal Pact（S5），当前不实现；`src/data/ploys.ts` 以 `warrior_marks_of_chaos_lock_pending_s5` effect 显式挂起，待 S5 接入后补上，不伪造行为。
+  - RESOLUTE（`[AOD] p.4`）按既有口径忽略任何 APL 属性改动，因此 +1 也不计入生效 APL（但状态字段仍如实写入、重复锁仍生效）。
+  - 生命周期：`aplBonusThisActivation` / `repeatLockedThisActivation` 为可选键，只在使用时写入；在 `endActivation`、`counteract`、`setOrder`（新激活）、`chooseInitiative` 的 Ready step、`enterTurningPoint`、`endTurningPoint` 的 `game_end` 分支均**仅在键存在时删除**。旧状态与旧快照不含这些键 ⇒ 哈希不变。
+- **SICKENING CAPTIVATION**（`[LG] p.8`）：
+  - 原文：「Use this firefight ploy during a friendly LEGIONARY SLAANESH operative's activation, before or after it performs an action. Select one enemy operative visible to and within 4" of that friendly operative. Until the end of that enemy operative's next activation, subtract 1 from its APL stat.」
+  - 触发条件：与 Mutability 相同的子阶段/无 `guardWindow`/无 `pendingMove`/非 `counteracting`/当前激活干员属于使用方且处于激活中；当前激活干员 `keywords` 同时含 `LEGIONARY` 与 `SLAANESH`。动作前或动作后均可使用（不要求 `actionsUsed` / `aplSpent` / `weaponsUsed` 为空）。
+  - 目标校验：必须通过 ActionSpec / 工厂显式提供 `targetId`；目标须存在、属于敌方、已部署、存活（`woundsCurrent > 0`）、对当前激活干员可见（`isVisible`，走 Blocking 地形/access point 墙的既有视线口径）、且基座边缘距离 `baseGap(active, target) <= 4"`（恰为 4" 合法）。目标在 4" 外、不可见、未部署、失能、友方或缺少 `targetId` 均被引擎拒绝且不扣 CP、不改状态。
+  - 效果：调用既有 `applyAplPenalty(next, targetId, 1)` 给目标追加 `{ amount: 1, activationsRemaining: 1 }`（该 ploy 使用于友方激活中，敌方目标不属于自身激活，故为 1；惩罚保留至目标下一次激活结束，由 `expireAplPenaltiesOnActivationEnd` 递减/移除）。若目标本 TP 已 expended，惩罚保留到下个 TP 其下次激活结束；RESOLUTE 目标按 `effectiveApl` 忽略该 −1（惩罚仍登记）。
+  - **on guard 窗口口径**：`activationGate` 在 `guardWindow !== null` 时只放行 `skip_guard` 与 `on_guard_interrupt`，因此友方干员动作后若触发敌方 on guard 打断窗口，Sickening Captivation 在该窗口期间不可用；须待窗口处理完后使用（若激活仍在进行）。这是既有全局窗口闸门的工程口径，未为 Sickening 单独开口子。
+
+### 59.2 实现（`types.ts`、`data/ploys.ts`、`engine.ts`、`actions.ts`、`actionSpec.ts`、`snapshot.ts`、`ui/engineBridge.ts`、`ui/viewModel.ts`、`ai/observation.ts`、`ai/utility.ts`）
+
+- 状态字段（`src/engine/types.ts`）：`Operative` 新增可选 `aplBonusThisActivation?: number`、`repeatLockedThisActivation?: boolean`；`ActionSpec` 的 `firefight_ploy` 新增可选 `targetId?: string`。均只在有值时写入，旧状态/旧动作不含这些键。
+- 数据（`src/data/ploys.ts`）：`mutability_and_change` 与 `sickening_captivation` 改为 `implemented: true`，`effects` 分别为 `["tzeentch_apl_plus_1_no_repeat", "warrior_marks_of_chaos_lock_pending_s5"]` 与 `["slaanesh_enemy_visible_within_4_apl_minus_1"]`；`unending_bloodshed`、`malignant_aura` 维持 `implemented: false`、`effects: []` 与框架占位（任意 Firefight 时点可用，界面仍标注「效果未接入」）。
+- 引擎（`src/engine/engine.ts`）：
+  - 导出 `firefightPloyTriggerError(state, teamId, ployId, targetId?)`：只对 `mutability_and_change` / `sickening_captivation` 校验触发窗口与目标，其余 ploy 返回 `null` 维持框架兼容；`activationGate` 的 `firefight_ploy` 分支与 `firefightPloy.canExecute` 共用它，保证闸门、动作与界面候选同口径（非法提交在 `apply` 前被拦，不扣 CP）。
+  - `effectiveApl` 计入 `aplBonusThisActivation`；`canRepeat` 在 `actionsUsed.has(kind)` 后先检查 `repeatLockedThisActivation`，再走 `repeatExceptions` / Astartes；`OBJECTIVE_CONTROL_ACTIONS` 加入 `firefight_ploy`，任务模式下 APL 变动（+1 / −1）后触发 `refreshObjectiveControl`；`enterTurningPoint` / `endTurningPoint` 的 `game_end` 清理新键。
+- 动作（`src/engine/actions.ts`）：`FirefightPloyOptions` 支持 `targetId?` 与 `id?`，`firefightPloy` 兼容旧 `(team, ploy, params, id?)` 与 `(team, ploy, params, { targetId?, id? })` 两种调用；带目标时默认 id 为 `flow:firefightPloy:<team>:<ploy>:<targetId>`；`spec` 仅在提供 `targetId` 时写入该键。`apply` 中 Mutability 写当前激活干员的 APL +1 与重复锁，Sickening 调用 `applyAplPenalty(..., 1)`；`endActivation` / `counteract` / `setOrder` / Ready step 清理两个新键。
+- 动作参数与快照（`src/engine/actionSpec.ts`、`src/engine/snapshot.ts`）：`checkActionSpec` 的 `firefight_ploy` 接受可选非空字符串 `targetId`，`actionFromSpec` 重建时透传；`validateOperative` 校验 `aplBonusThisActivation` 为 ≥1 的整数、`repeatLockedThisActivation` 为布尔（非法形状抛 `SnapshotError`）。
+- 界面（`src/ui/engineBridge.ts`、`src/ui/viewModel.ts`）：`ployCandidates` 对 `sickening_captivation` 枚举敌方已部署存活干员（按 id 排序）各生成一个带 `targetId` 的候选，由引擎合法集过滤；不新增地图点选目标模式。`describeAction` 对带 `targetId` 的 `firefight_ploy` 追加「（目标：<干员名>）」，无目标候选不加后缀。
+- AI（`src/ai/observation.ts`、`src/ai/utility.ts`）：`OperativeView` 条件复制两个新可选字段；`FORBIDDEN_ENEMY_KEYS` 加入两键防止己方私有信息泄漏到敌方视图；`effectiveAplOf` 计入 `aplBonusThisActivation`（与引擎 `effectiveApl` 同口径，RESOLUTE 仍直接返回 `aplBase`）。AI 候选仍不生成 `firefight_ploy`，旧 AI 对局与回放不变。
+
+### 59.3 口径与仍缺（截至 Stage 54）
+
+- Mutability 的「激活时」按引擎流程取「`setOrder` 选定 order 后、首个动作前」：`activationStarted`、`activationState === "ready"`、`order !== null` 且尚未消耗 AP/动作/武器；若官方 FAQ 对未来出现「激活前/部署时」类窗口另有解释，再单独评估。
+- Mutability 与 Astartes / `repeatExceptions` 的冲突按「不能重复同一动作」更具体且为本 ploy 限制，优先于 Astartes 与一般重复例外；尚未做过的动作不受限。
+- Mutability 的 WARRIOR 条款（本 TP Marks of Chaos 关键词不能改）依赖 S5 Marks of Chaos；当前以 effect 标签挂起，不实现关键词变更阻断。
+- Sickening 的「next activation」沿用既有 `applyAplPenalty` 时长口径（与 Stun / Breach 相同：目标不在自身激活中时为 1 次激活结束；若在自身激活中施加则为 2，但本 ploy 的目标是敌方，实际不会进入该分支）；目标已 expended 时惩罚跨 TP 保留至其下次激活结束。RESOLUTE 忽略 APL 改动仍登记惩罚对象。
+- Sickening 的 4" 按 `baseGap`（基座边缘间距）判定，恰好 4" 合法；可见性沿用 `isVisible`（Blocking 地形与 access point 墙），不引入 3D 瞄准线。
+- on guard 窗口期间按既有 `activationGate` 口径拦截 Sickening（见 §59.1）；未为 Sickening 单独放宽。
+- 框架仍缺：**Unending Bloodshed**（`[LG] p.7`）与 **Malignant Aura**（`[LG] p.8`）两条 Firefight ploy 尚未接入效果，也无各自触发窗口/目标校验（仍为任意 Firefight 时点可用的框架占位，界面显式标注「效果未接入」）；Command Re-roll 与 Angels of Death ploys 未接入；S5 Marks of Chaos 被动与 Infernal Pact、Faction Equipment、数据卡专属能力未接入（§56.6 / §57.3 / §58.3 / §53.3 的旧缺口除已接入部分外仍适用）。
+
+### 59.4 测试（新增 `tests/m9PloysStage54.test.ts` 11 项；更新 `tests/m9Ploys.test.ts`、`tests/m9PloysLegionaries.test.ts`、`tests/m9PloysStage53.test.ts`、`tests/m9PloysUi.test.tsx`；全量 68 文件 712 项）
+
+- Mutability：TZEENTCH 激活前使用扣 1CP、写 `firefightPloysUsed` 与 APL +1 / 重复锁，用后候选消失且重复提交被拒；APL +1 可花到第 4 点 AP，第 4 点 AP 的 1AP 动作无加成时被 APL 闸门拒绝；重复动作被拦且状态哈希不变；`canRepeat` 中重复锁优先于 `repeatExceptions` 与 Astartes 限次；非 LEGIONARY/TZEENTCH、已做动作（`actionsUsed` / `aplSpent` / `weaponsUsed`）、`pendingMove`、`counteracting`、未激活、敌方激活、`guardWindow`、Strategy 子阶段、CP 不足均拒绝且不扣费；RESOLUTE 忽略 +1；`setOrder` / `endActivation` / `counteract` / `chooseInitiative` Ready step / `enterTurningPoint` / `game_end` 仅删已有键，旧状态无键。
+- Sickening：必须显式 `targetId`（缺省拒绝）；友方、未部署、失能、Blocking 地形不可见、距离 >4" 拒绝且不扣 CP，恰好 4" 合法；动作前后均可用；关键词、`counteracting`、`pendingMove`、`guardWindow`、CP 不足、每 TP 限一次、敌方激活等拒绝；目标写 `aplPenalties: [{ amount: 1, activationsRemaining: 1 }]` 且 `effectiveApl` −1，`a1` 结束激活后保留、`b1` 激活结束后清除恢复；RESOLUTE 目标忽略 −1；`firefight_ploy` spec `targetId` 往返重放与快照；ActionSpec 非法 `targetId` 形状被拒。
+- 数据/桥接/AI/任务：数据两条 `implemented: true` 与 `effects` 标签、另两条仍未接入；`ployCandidates` 为每个合法敌方目标生成带 `targetId` 候选、`describeAction` 追加目标名、无目标候选不加；Mutability 状态字段在快照/重放中往返，非法 `aplBonusThisActivation` / `repeatLockedThisActivation` 形状被快照拒绝；AI 己方视图带新字段、敌方视图不含且通过 `assertObservationSafe`，`scoreAction` 的 APL 效率计入 +1、RESOLUTE 不计；任务模式 `firefight_ploy` 触发 controller 刷新（Mutability +1 与 Sickening −1 均使 objective 控制权由平手变己方控制）。
+- 兼容与验收：开放对战与旧状态不含新键、哈希不变；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（68 文件 712 项）、`pnpm build` 通过。
 

@@ -348,9 +348,18 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       spec = { ...spec, chosenTeam: c.nonEmptyString(raw.chosenTeam, "action.chosenTeam") };
       break;
     }
-    case "strategic_gambit":
-    case "firefight_ploy": {
+    case "strategic_gambit": {
       spec = { ...spec, ployId: c.nonEmptyString(raw.ployId, "action.ployId") };
+      break;
+    }
+    case "firefight_ploy": {
+      const ployId = c.nonEmptyString(raw.ployId, "action.ployId");
+      const targetId = c.optionalNonEmptyString(raw.targetId, "action.targetId");
+      spec = {
+        ...spec,
+        ployId,
+        ...(targetId !== undefined ? { targetId } : {}),
+      };
       break;
     }
     case "unique": {
@@ -477,7 +486,13 @@ export function actionFromSpec(
     case "strategic_gambit":
       return strategicGambit(spec.actorId, spec.ployId, params, spec.id);
     case "firefight_ploy":
-      return firefightPloy(spec.actorId, spec.ployId, params, spec.id);
+      return firefightPloy(
+        spec.actorId,
+        spec.ployId,
+        params,
+        spec.id,
+        spec.targetId !== undefined ? { targetId: spec.targetId } : {},
+      );
     case "guard":
       return guard(spec.actorId, params, spec.id);
     case "end_activation":

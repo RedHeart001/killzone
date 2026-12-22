@@ -99,8 +99,12 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
       "If it's a WARRIOR operative, that operative's Marks of Chaos keyword cannot be changed during this turning point (see Infernal Pact additional rule).",
     ].join("\n"),
     source: "[LG] p.7, p.11",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: [
+      "tzeentch_apl_plus_1_no_repeat",
+      // WARRIOR 的 Marks of Chaos 关键词保护依赖尚未接入的 Marks of Chaos / Infernal Pact（S5）。
+      "warrior_marks_of_chaos_lock_pending_s5",
+    ],
   },
   {
     id: "malignant_aura",
@@ -123,7 +127,7 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
     phase: "firefight:activation",
     text: "Use this firefight ploy during a friendly LEGIONARY SLAANESH operative's activation, before or after it performs an action. Select one enemy operative visible to and within 4\" of that friendly operative. Until the end of that enemy operative's next activation, subtract 1 from its APL stat.",
     source: "[LG] p.8",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["slaanesh_enemy_visible_within_4_apl_minus_1"],
   },
 ];

@@ -156,9 +156,14 @@ describe("Stage 51 ploy 数据模型与校验（§56）", () => {
       expect(ploy.phase.trim().length).toBeGreaterThan(0);
       expect(ploy.implemented).toBe(ploy.effects.length > 0);
     }
-    expect(
-      LEGIONARY_PLOYS.filter((p) => p.implemented).map((p) => p.id),
-    ).toEqual(["blood_for_the_blood_god", "implacable", "quicksilver_speed", "fickle_fates"]);
+    expect(LEGIONARY_PLOYS.filter((p) => p.implemented).map((p) => p.id)).toEqual([
+      "blood_for_the_blood_god",
+      "implacable",
+      "quicksilver_speed",
+      "fickle_fates",
+      "mutability_and_change",
+      "sickening_captivation",
+    ]);
 
     expect(LEGIONARIES_TEAM.ploys).toBe(LEGIONARY_PLOYS);
     expect(validateTeamDefinition(LEGIONARIES_TEAM)).toEqual([]);
@@ -569,11 +574,14 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
     });
   });
 
-  it("Firefight 子阶段：legalActionsFor 列出双方未用的 firefight ploy（4+4），CP/已用/阶段过滤", () => {
+  it("Firefight 子阶段：legalActionsFor 列出双方未用的框架 firefight ploy（2+2），CP/已用/阶段过滤", () => {
+    // Stage 54 起 Mutability and Change / Sickening Captivation 按触发窗口与关键词收窄；
+    // 默认夹具 a1 不带 TZEENTCH / SLAANESH，仅剩两条仍在框架占位放行的 ploy。
+    const FRAMEWORK_PLOYS = ["unending_bloodshed", "malignant_aura"];
     const state = makeDeployedState({ cp: { alpha: 2, beta: 2 } });
     const legal = legalActionsFor(state, KT3_PARAMS);
     const fire = legal.filter((a) => a.kind === "firefight_ploy");
-    expect(fire).toHaveLength(FIREFIGHT_PLOYS.length * 2);
+    expect(fire).toHaveLength(FRAMEWORK_PLOYS.length * 2);
     expect(new Set(fire.map((a) => a.actorId))).toEqual(new Set(["alpha", "beta"]));
     for (const team of ["alpha", "beta"]) {
       expect(
@@ -584,7 +592,7 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
             return spec?.kind === "firefight_ploy" ? spec.ployId : "";
           })
           .sort(),
-      ).toEqual([...FIREFIGHT_PLOYS].sort());
+      ).toEqual([...FRAMEWORK_PLOYS].sort());
     }
 
     const noCpAlpha = makeDeployedState({ cp: { alpha: 0, beta: 2 } });
@@ -592,7 +600,7 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
       (a) => a.kind === "firefight_ploy",
     );
     expect(limited.filter((a) => a.actorId === "alpha")).toHaveLength(0);
-    expect(limited.filter((a) => a.actorId === "beta")).toHaveLength(FIREFIGHT_PLOYS.length);
+    expect(limited.filter((a) => a.actorId === "beta")).toHaveLength(FRAMEWORK_PLOYS.length);
     const rejected = commit(noCpAlpha, firefightPloy("alpha", "unending_bloodshed", KT3_PARAMS), ctx);
     expect(rejected).toMatchObject({ ok: false, reason: "illegal" });
     if (!rejected.ok) expect(rejected.hash).toBe(stateHash(noCpAlpha));
@@ -604,9 +612,9 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
     const fireUsed = legalActionsFor(usedBeta, KT3_PARAMS).filter(
       (a) => a.kind === "firefight_ploy",
     );
-    expect(fireUsed.filter((a) => a.actorId === "alpha")).toHaveLength(FIREFIGHT_PLOYS.length);
+    expect(fireUsed.filter((a) => a.actorId === "alpha")).toHaveLength(FRAMEWORK_PLOYS.length);
     expect(fireUsed.filter((a) => a.actorId === "beta")).toHaveLength(
-      FIREFIGHT_PLOYS.length - 1,
+      FRAMEWORK_PLOYS.length - 1,
     );
 
     // Strategy 轮次不可使用 firefight_ploy；反之 Firefight 子阶段不可使用 strategic_gambit
@@ -793,7 +801,8 @@ describe("Stage 51 桥接与视图派生（§56）", () => {
     const bar = buildActionBar(state, KT3_PARAMS, legal, null, null);
     const ploySection = bar.sections.find((s) => s.id === "ploy")!;
     expect(ploySection.hint).toContain("Firefight ploy");
-    expect(ploySection.options).toHaveLength(8);
+    // 默认夹具仅两条框架占位 ploy 可在双方行动（Stage 54 收窄后的合法集见 §59 测试）
+    expect(ploySection.options).toHaveLength(4);
     expect(ploySection.options.every((o) => o.kind === "firefight_ploy")).toBe(true);
     expect(ploySection.options.every((o) => o.costText === `${KT3_PARAMS.ployCostCp}CP`)).toBe(
       true,

@@ -500,13 +500,10 @@ describe("Stage 53 数据与兼容性（§58）", () => {
       "implacable",
       "quicksilver_speed",
       "fickle_fates",
-    ]);
-    for (const id of [
-      "unending_bloodshed",
       "mutability_and_change",
-      "malignant_aura",
       "sickening_captivation",
-    ]) {
+    ]);
+    for (const id of ["unending_bloodshed", "malignant_aura"]) {
       const ploy = LEGIONARY_PLOYS.find((p) => p.id === id)!;
       expect(ploy.implemented).toBe(false);
       expect(ploy.effects).toEqual([]);
