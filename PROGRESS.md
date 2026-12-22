@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`b6cc178`（Stage 58）
+> 最新 HEAD：`27cc360`（Stage 59）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 0. 最近完成：Stage 59（Unending Bloodshed，已实现并验收）
@@ -24,7 +24,7 @@
   - `tests/repro.test.ts` 的 1000 次可复现重任务显式给 20s 超时，避免全量并行 worker 下调度抖动误报（断言口径不变）。
   - `pnpm typecheck` 通过；`pnpm test` **73 文件 / 762 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
 - **推送状态**：此前 `git push origin main` 两次因 `schannel: failed to receive handshake, SSL/TLS connection failed` 失败；Stage 58 与 Stage 59 的本地提交均待网络恢复后推送（当前本地 `main` 领先 `origin/main`）。
-- **当前分支**：`main`；工作区干净（除文档收尾提交）。
+- **当前分支**：`main`；工作区干净。
 
 ## 1. 当前验证基线
 
@@ -124,7 +124,7 @@
 | 56 | NURGLE Disgusting Vigour（LEGIONARY NURGLE 受到 Normal Dmg ≥3 时逐枚 normal 命中 / 每次 normal strike 掷 1D6，5+ 该次 −1；critical / Devastating / Hot / Breach 不受影响；射击逐目标含 Blast/Torrent 次要目标、Fight 双方与固定策略同口径；不新增状态字段、保持旧回放哈希） | `0bc66c5` |
 | 57 | Infernal Pact + Mutability WARRIOR 锁（每队每场一次，当前激活 LEGIONARY WARRIOR 在首个动作前可把 Marks of Chaos 关键词改为另一个 Mark，0AP/0CP 非干员动作；Mutability 用于 WARRIOR 时写本 TP 锁并拒绝 Infernal Pact，锁跨激活保留至 TP 清理；新可选字段 `infernalPactUsed` / `marksLockedThisTp` 仅按需写入） | `86eea0d` |
 | 58 | Malignant Aura：LEGIONARY NURGLE 的 Shoot 可选变体额外 1CP，本动作逐目标 3″ 内远程武器 Piercing 1；主目标与 Blast/Torrent 次要目标独立判定，复用 Implacable 扫描；UI 普通/光环 Shoot 双选项，反制可用，AI 不生成 | `b6cc178` |
-| 59 | Unending Bloodshed：Fight/Hatchway/on guard 中 LEGIONARY KHORNE 失能、移出战场前打开真实响应窗口（可选 normal/critical 未结算成功反击或放弃，1CP 仅使用时扣、每 TP 每方一次；双 KHORNE 依次响应；响应后才移除并接续原收尾；AI 只确定性放弃） | 见 `git log` |
+| 59 | Unending Bloodshed：Fight/Hatchway/on guard 中 LEGIONARY KHORNE 失能、移出战场前打开真实响应窗口（可选 normal/critical 未结算成功反击或放弃，1CP 仅使用时扣、每 TP 每方一次；双 KHORNE 依次响应；响应后才移除并接续原收尾；AI 只确定性放弃） | `27cc360` |
 
 ### Stage 28–59 关键约定
 
