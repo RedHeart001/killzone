@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`HEAD`（Stage 62）
+> 最新 HEAD：`59c3525`（Stage 62）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 0. 最近完成：Stage 62（Angels of Death AND THEY SHALL KNOW NO FEAR，已实现并验收）
@@ -19,7 +19,7 @@
 - **测试与验收**：
   - 新增 `tests/m9AodNoFear.test.ts`（6 项）：数据与候选过滤、Strategy 提交/重复拒绝、Move/Hit 恢复与未使用/敌方仍受罚、下一 TP 恢复、AI obs/期望同口径、快照/重放一致；同步更新 `tests/m9AodPloys.test.ts` 的 implemented 列表。
   - `pnpm typecheck` 通过；`pnpm test` **78 文件 / 801 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
-- **推送状态**：Stage 62 feat + docs 提交后推送至 `origin/main`。
+- **推送状态**：Stage 62 提交 `59c3525`（feat + 文档）已推送至 `origin/main`。
 - **当前分支**：`main`。
 
 ## 1. 当前验证基线
@@ -123,7 +123,7 @@
 | 59 | Unending Bloodshed：Fight/Hatchway/on guard 中 LEGIONARY KHORNE 失能、移出战场前打开真实响应窗口（可选 normal/critical 未结算成功反击或放弃，1CP 仅使用时扣、每 TP 每方一次；双 KHORNE 依次响应；响应后才移除并接续原收尾；AI 只确定性放弃） | `27cc360` |
 | 60 | Angels of Death ploys 数据 + Shock Assault：登记 8 条 [AOD] ploy（仅 Shock Assault 接入）；Charge 后的同激活 Fight 可选变体额外 1CP，近战武器获 Shock、首次实际 Strike +1 伤害上限 7、Block 不消耗；独立 ploy 拒绝、AI 不生成、UI 标 1AP + 1CP | `fd93bf2` |
 | 61A/61B | Command Re-roll + 通用掷骰后响应窗口：可选 `pendingRollWindow`（Shoot 攻击/防御骰、Fight 双方攻击骰交替）、`command_re_roll` / `pass_command_reroll`（1CP/次、不写 firefightPloysUsed、每骰一次、可多次不同骰）、CP 用尽自动关闭、窗口关闭后继续原结算与收尾；UI 候选/阶段提示/成本、AI 只确定性 pass、单阵营接管 pendingTeam 修正；快照/回放/旧回放兼容 | `10af942` |
-| 62 | Angels of Death `AND THEY SHALL KNOW NO FEAR`：Strategy 1CP，友方 ANGEL OF DEATH 无视 Injured 的 Move −2″/Hit +1（含武器）；`ignoresInjuredStats` 合并 IMPLACABLE 口径并接入 Move/Hit/QUICKSILVER 非叠加判定与 AI 观测/期望；未接入 ploy 不再出现在候选 | 见 `git log` |
+| 62 | Angels of Death `AND THEY SHALL KNOW NO FEAR`：Strategy 1CP，友方 ANGEL OF DEATH 无视 Injured 的 Move −2″/Hit +1（含武器）；`ignoresInjuredStats` 合并 IMPLACABLE 口径并接入 Move/Hit/QUICKSILVER 非叠加判定与 AI 观测/期望；未接入 ploy 不再出现在候选 | `59c3525` |
 
 ### Stage 28–61 关键约定
 
