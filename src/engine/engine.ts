@@ -3,6 +3,7 @@ import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
 import { stateHash } from "./canonical";
 import { tacticIgnoresAplChanges } from "./chapterTactics";
+import { MARK_OF_CHAOS_KEYWORDS, markOfChaos } from "./marks";
 import type { RuleParams } from "./params";
 import { markMovedThisTp } from "./ploys";
 import { teleportPadControlRangeLink } from "./teleport";
@@ -372,6 +373,8 @@ export function enterTurningPoint(state: GameState, tp: number): void {
     // Mutability and Change 只持续到本次激活结束；跨 TP 清理（仅字段存在时才删除）。
     if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
     if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
+    // WARRIOR 的 Mark 锁持续到本 TP 结束（[LG] p.7, p.11）；新 TP 开始清理（仅键存在时删除）。
+    if (op.marksLockedThisTp !== undefined) delete op.marksLockedThisTp;
   }
   // transmitting 只持续到下个 TP 开始（[HG] p.2 MISSION ACTION · INITIATE TRANSMISSION；§32）
   for (const objective of state.objectives) {
@@ -483,6 +486,7 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
       op.teleportedThisActivation = false;
       if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
       if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
+      if (op.marksLockedThisTp !== undefined) delete op.marksLockedThisTp;
     }
     state.result = computeBattleResult(state);
     return;
@@ -921,6 +925,36 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     if (state.counteracting) return `${op.id} 正在反制，做完 1AP 动作后会自动结束`;
     if (state.activeOperativeId !== op.id || !op.activationStarted) {
       return `${op.id} 不是当前激活中的干员`;
+    }
+    return null;
+  }
+  if (action.kind === "infernal_pact") {
+    if (state.counteracting) return "反制不是激活，不能使用 Infernal Pact";
+    if (!op.deployed) return `${op.id} 尚未部署`;
+    if (state.activeOperativeId !== op.id) return `${op.id} 不是当前激活中的干员`;
+    if (!op.activationStarted || op.activationState !== "ready" || op.order === null) {
+      return `${op.id} 不在激活中`;
+    }
+    if (!op.keywords.includes("LEGIONARY") || !op.keywords.includes("WARRIOR")) {
+      return "Infernal Pact 只能用于友方 LEGIONARY WARRIOR 干员";
+    }
+    // 原文「when ... is activated」：在选定 order 开始激活之后、第一个动作之前使用。
+    if (op.actionsUsed.size > 0 || op.aplSpent > 0 || op.weaponsUsed.length > 0) {
+      return "Infernal Pact 必须在干员执行任何动作之前使用";
+    }
+    if (op.marksLockedThisTp === true) {
+      return `${op.id} 本 TP 的 Marks of Chaos 已被 Mutability and Change 锁定`;
+    }
+    if (state.infernalPactUsed?.[op.team] === true) {
+      return `${op.team} 本场战斗已经使用过 Infernal Pact`;
+    }
+    const spec = action.spec?.kind === "infernal_pact" ? action.spec : null;
+    if (!spec) return "Infernal Pact 缺少动作参数";
+    if (!(MARK_OF_CHAOS_KEYWORDS as readonly string[]).includes(spec.mark)) {
+      return `Infernal Pact 的目标 Mark 非法：${spec.mark}`;
+    }
+    if (markOfChaos(op) === spec.mark) {
+      return `${op.id} 已经是 ${spec.mark}，Infernal Pact 必须改成另一个 Mark`;
     }
     return null;
   }

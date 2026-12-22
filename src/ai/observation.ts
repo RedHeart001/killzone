@@ -78,13 +78,15 @@ export interface OperativeView {
   aplBonusThisActivation?: number;
   /** Mutability and Change（[LG] p.7, p.11）：本次激活重复动作锁（仅己方视图）。 */
   repeatLockedThisActivation?: boolean;
+  /** Mutability and Change（[LG] p.7, p.11）：WARRIOR 本 TP 的 Mark 锁（仅己方视图）。 */
+  marksLockedThisTp?: boolean;
   deployed: boolean;
 }
 
 /**
  * 敌方公开视图。刻意不包含 order、activationStarted、aplSpent、actionsUsed、
  * weaponsUsed、weaponUses、repeatExceptions、aplPenalties、stunTurns、
- * astartesRepeatUsed、aplBonusThisActivation、repeatLockedThisActivation。
+ * astartesRepeatUsed、aplBonusThisActivation、repeatLockedThisActivation、marksLockedThisTp。
  */
 export interface EnemyView {
   id: string;
@@ -235,6 +237,7 @@ function operativeView(op: Operative): OperativeView {
     ...(op.repeatLockedThisActivation !== undefined
       ? { repeatLockedThisActivation: op.repeatLockedThisActivation }
       : {}),
+    ...(op.marksLockedThisTp !== undefined ? { marksLockedThisTp: op.marksLockedThisTp } : {}),
     deployed: op.deployed,
   };
 }
@@ -455,6 +458,7 @@ const FORBIDDEN_ENEMY_KEYS = [
   "aplPenalties",
   "aplBonusThisActivation",
   "repeatLockedThisActivation",
+  "marksLockedThisTp",
   "stunTurns",
   "breachAtReducedCost",
   "teleportedThisActivation",

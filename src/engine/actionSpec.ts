@@ -13,6 +13,7 @@ import {
   firefightPloy,
   guard,
   hatchwayFight,
+  infernalPact,
   initiateTransmission,
   onGuardInterrupt,
   operateHatch,
@@ -28,6 +29,7 @@ import {
   strategicGambit,
 } from "./actions";
 import { BOARD_EDGES, type BoardEdge } from "./dropZone";
+import { MARK_OF_CHAOS_KEYWORDS } from "./marks";
 import type { RuleParams } from "./params";
 import { getUniqueAbility, uniqueAction, type UniqueAbilityRegistry } from "./unique";
 import type { Action, ActionKind, ActionSpec, Point, SpendCpReason } from "./types";
@@ -73,6 +75,7 @@ const SPEC_KINDS = [
   "choose_initiative",
   "strategic_gambit",
   "firefight_ploy",
+  "infernal_pact",
   "guard",
   "end_activation",
   "counteract",
@@ -362,6 +365,11 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       };
       break;
     }
+    case "infernal_pact": {
+      const mark = c.oneOf(raw.mark, MARK_OF_CHAOS_KEYWORDS, "action.mark");
+      spec = { ...spec, mark: mark ?? "KHORNE" };
+      break;
+    }
     case "unique": {
       const abilityId = c.nonEmptyString(raw.abilityId, "action.abilityId");
       const targetId = c.optionalNonEmptyString(raw.targetId, "action.targetId");
@@ -493,6 +501,8 @@ export function actionFromSpec(
         spec.id,
         spec.targetId !== undefined ? { targetId: spec.targetId } : {},
       );
+    case "infernal_pact":
+      return infernalPact(spec.actorId, spec.mark, spec.id);
     case "guard":
       return guard(spec.actorId, params, spec.id);
     case "end_activation":

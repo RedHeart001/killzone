@@ -2641,3 +2641,41 @@
   - 同种子（`nurgle-repro-23`）两次 `stateDiceRoller` 结果一致，`rng.drawn = 7`（2 攻击骰 + 3 防御骰 + 2 枚 Disgusting Vigour 掷骰）。
 - 兼容与验收：旧状态/开放对战字段与哈希不变；冻结旧回放 133 步终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（69 文件 730 项）、`pnpm build` 通过。
 
+## 62. M9 打磨切片：Infernal Pact + Mutability 的 WARRIOR Mark 锁（Stage 57，已实现）
+
+依据：`[LG] p.3, p.11` WARRIOR 数据卡规则（含勘误）Infernal Pact 原文：「Once per battle, when a friendly LEGIONARY WARRIOR operative is activated, you can use this rule. If you do, change that operative's Marks of Chaos keyword.」；`[LG] p.7, p.11` Mutability and Change 第二句：「If it's a WARRIOR operative, that operative's Marks of Chaos keyword cannot be changed during this turning point (see Infernal Pact additional rule).」。本阶段补齐 §59.3 挂起的 Mutability WARRIOR 条款（数据标签由 `warrior_marks_of_chaos_lock_pending_s5` 替换为 `warrior_marks_of_chaos_lock_this_tp`），并接入 Infernal Pact；不新增规则数值来源。
+
+### 62.1 规则原文与口径
+
+- **Infernal Pact 归属**：WARRIOR 数据卡规则（`src/data/legionaries.ts` 的 `warrior.abilities` 已含 `infernal_pact`），不是 ploy；0AP / 0CP，不扣 CP、不写 CP 流水；`ActionSpec` 携带 `mark` 供回放重建。
+- **触发窗口**：Firefight 子阶段、当前激活的正是该干员、`activationStarted && activationState === "ready" && order !== null`、非 `counteracting`、无 `guardWindow` / `pendingMove`、且尚未执行任何动作（`actionsUsed.size === 0 && aplSpent === 0 && weaponsUsed.length === 0`）——即 `setOrder` 选定 order 后、第一个动作前，与 Mutability 的「when ... is activated」同一窗口口径。
+- **关键词要求**：该干员 `keywords` 同时含 `LEGIONARY` 与 `WARRIOR`（Angels of Death 的 WARRIOR 无 LEGIONARY，不适用）；且须已部署。
+- **Mark 要求**：目标 `mark` 必须是 `MARK_OF_CHAOS_KEYWORDS` 五者之一，且不同于当前 `markOfChaos(op)`；同 Mark 被拒；当前无 Mark 的异常状态允许追加（正常军表必有一个 Mark）。
+- **每队每场一次**：`GameState.infernalPactUsed?: Record<TeamId, boolean>` 只在某队首次使用时写入，写时覆盖本局所有阵营 key；不随 TP 清除；对方阵营仍可使用自己的那一次。
+- **效果**：把该干员 `keywords` 中所有 Mark 关键词替换为单一新 Mark（保留其余关键词顺序与首个 Mark 的位置；异常多 Mark 时其余旧 Mark 删除）；替换后 `markOfChaos` 与 Marks of Chaos 被动（`markAttackWeapon` / `markMoveBonusIn`）立即按新 Mark 生效。
+- **不是干员动作**：`infernal_pact` 不在 `OPERATIVE_ACTIONS`，不写 `actionsUsed` / `aplSpent` / `weaponsUsed`，不计入重复动作限次与 Astartes 计数；`payCost` 仅处理 0AP/0CP。
+- **Mutability 的 WARRIOR 锁**：`firefight_ploy("mutability_and_change")` 结算时若当前激活干员关键词含 `WARRIOR`，写 `Operative.marksLockedThisTp = true`；该干员在本 TP 内使用 Infernal Pact 会被拒绝。锁只作用于被使用 Mutability 的那一名干员；在新 TP 开始（`enterTurningPoint`）、Ready step（`chooseInitiative`）、`game_end`（`endTurningPoint`）仅键存在时清除；激活结束（`endActivation`）与开始新激活（`setOrder`）不清理，因为规则持续「本 TP」而非「本次激活」。非 WARRIOR 使用 Mutability 不写该键。
+- **两条规则的互斥**：同一 WARRIOR 的激活开始窗口内，先使用 Mutability（要求 TZEENTCH）则 Mark 被锁、Infernal Pact 被拒；先使用 Infernal Pact 改成非 TZEENTCH 则 Mutability 不再满足关键词。两条都逆序可验证。
+- **可选字段**：`infernalPactUsed` 与 `marksLockedThisTp` 只在有内容时写入；旧状态/旧快照/开放对战不含这些键，状态哈希不变。
+
+### 62.2 实现（`types.ts`、`actions.ts`、`engine.ts`、`actionSpec.ts`、`snapshot.ts`、`data/ploys.ts`、`ui/engineBridge.ts`、`ui/viewModel.ts`、`ai/observation.ts`、`ai/utility.ts`）
+
+- 状态与动作参数（`src/engine/types.ts`）：`ACTION_KINDS` 新增 `infernal_pact`；`ActionSpec` 新增 `{ id, kind: "infernal_pact", actorId, mark }`；`GameState.infernalPactUsed?: Record<TeamId, boolean>`；`Operative.marksLockedThisTp?: boolean`。
+- 动作（`src/engine/actions.ts`）：新增 `infernalPact(actorId, mark, id?)` 工厂（默认 id `rule:infernalPact:<actorId>:<mark>`，0AP，`apply` 就地替换全部 Mark 关键词并写 `infernalPactUsed` 全队记录）；`firefightPloy("mutability_and_change").apply` 对 WARRIOR 写 `marksLockedThisTp = true`；`chooseInitiative` Ready step 清除 `marksLockedThisTp`。
+- 引擎闸门（`src/engine/engine.ts`）：`activationGate` 的 `infernal_pact` 分支校验上文窗口、WARRIOR/LEGIONARY、首动作前、每队一次、Mutability 锁、Mark 白名单与同 Mark；`enterTurningPoint` 与 `endTurningPoint` 的 `game_end` 分支仅键存在时清除 `marksLockedThisTp`。`infernal_pact` 不列入 `OPERATIVE_ACTIONS` / `OBJECTIVE_CONTROL_ACTIONS`（不改变 APL contest，不是动作台账）。
+- 动作参数与快照（`src/engine/actionSpec.ts`、`src/engine/snapshot.ts`）：`SPEC_KINDS`、`checkActionSpec`（`action.mark` 走 `MARK_OF_CHAOS_KEYWORDS` 白名单）、`actionFromSpec` 重建 `infernalPact`；`validateOperative` 校验 `marksLockedThisTp` 为 boolean；`validateState` 校验 `infernalPactUsed` 覆盖全队 key 且值为 boolean。
+- 数据（`src/data/ploys.ts`）：`mutability_and_change.effects` 的挂起标签改为 `warrior_marks_of_chaos_lock_this_tp`；`unending_bloodshed` / `malignant_aura` 仍为 `implemented: false`、`effects: []`。
+- 界面（`src/ui/engineBridge.ts`、`src/ui/viewModel.ts`）：`ployCandidates` 在 Firefight 子阶段为当前激活的 LEGIONARY WARRIOR（未用过且未锁）按其余 Mark 各生成一个 `infernal_pact` 候选，由引擎 `legalActions` 过滤；`describeAction` 输出「<干员> 使用 Infernal Pact：Mark → <MARK>」；`buildActionBar` 归入「通用动作」区，成本显示「免费」。
+- AI（`src/ai/observation.ts`、`src/ai/utility.ts`）：`OperativeView` 己方视图条件带 `marksLockedThisTp?`，敌方视图不带且 `FORBIDDEN_ENEMY_KEYS` 列入该键；`KIND_PRIORITY` 与 `scoreAction` 补 `infernal_pact`（0CP 不产生 CP 惩罚）。AI 候选枚举器保持不生成 `infernal_pact`，旧 AI 对局与冻结回放不变。
+
+### 62.3 测试（新增 `tests/m9InfernalPact.test.ts` 11 项；更新 `tests/m9PloysStage54.test.ts` 的 Mutability effects 断言；全量 70 文件 741 项）
+
+- 数据与入口：WARRIOR 数据卡 `keywords` 含 LEGIONARY/WARRIOR、`abilities` 含 `infernal_pact`；Mutability effects 标签已替换。
+- 合法使用：UI 候选按其余 4 个 Mark 生成且 `enumerateCandidates`（AI）不生成；提交后关键词就地替换、`infernalPactUsed` 全队记录、CP/CP 流水/AP/动作台账均不变、原状态与新可选键不污染；用后候选消失、重复提交被拒且哈希不变；`describeAction` 与 `buildActionBar` 文案/免费成本正确。
+- 被动生效：TZEENTCH → KHORNE 后近战 Severe / 远程不再 Severe；→ SLAANESH 后 Move +1；异常多 Mark 时只保留单个新 Mark 且其余关键词顺序不变；同首个 Mark 拒绝。
+- 每队每场一次：Alpha 用后 Alpha 其他 WARRIOR 被拒，Beta 仍可用；`infernalPactUsed` 跨 TP 保留。
+- 拒绝矩阵：0CP 仍可用；非 WARRIOR / 非 LEGIONARY、未激活 / 未选 order / expended、`actionsUsed` / `aplSpent` / `weaponsUsed` 非空、反制、guard 窗口、`pendingMove`、Strategy 子阶段、非当前激活者、已用、`marksLockedThisTp`、未部署、同 Mark、非 Mark 关键词（闸门与 ActionSpec 双重拒绝）均不扣成本不改哈希；先改 Mark 后 Mutability 被关键词拒绝。
+- Mutability 锁：WARRIOR 写入锁并拒绝 Infernal Pact（非 WARRIOR 不写键）；锁只作用于该干员；`endActivation` / 新 `setOrder` 不清除，`enterTurningPoint(2)` / Ready step `chooseInitiative` / `game_end` 清除且仅删已有键。
+- 快照/回放/AI：`checkActionSpec` 合法与非法 `mark`；`actionFromSpec`、快照导出导入、`replayGame` 往返哈希一致；非法 `marksLockedThisTp` 类型与 `infernalPactUsed` 缺阵营/非布尔/未知阵营被 `SnapshotError` 拒绝；旧状态无新键、哈希不变；AI 己方视图带锁、敌方不泄漏且手动注入被 `assertObservationSafe` 拦截；旧观测无键；效用 `infernal_pact` 0CP。
+- 兼容与验收：旧状态/开放对战哈希不变；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（70 文件 741 项）、`pnpm build` 通过。
+

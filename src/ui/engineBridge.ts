@@ -39,6 +39,7 @@ import {
   fallBack,
   finishMove,
   firefightPloy,
+  infernalPact,
   reposition,
   strategicGambit,
 } from "../engine/actions";
@@ -61,6 +62,7 @@ import {
   overlapsAt,
   SHOCKWAVE_TOKEN,
 } from "../engine/engine";
+import { MARK_OF_CHAOS_KEYWORDS, markOfChaos } from "../engine/marks";
 import { KT3_PARAMS, type RuleParams } from "../engine/params";
 import { appendStep, createReplay, createReplaySession, recordWeights, replayGame } from "../engine/replay";
 import { buildReport, type BattleReport } from "../engine/report";
@@ -495,6 +497,23 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
         } else {
           out.push(firefightPloy(team, ploy.id, params));
         }
+      }
+    }
+    // Infernal Pact（[LG] p.3, p.11）：当前激活的 LEGIONARY WARRIOR 可改 Mark。
+    // 激活开始窗口、每队每场一次与 Mutability 的 WARRIOR 本 TP 锁交给引擎闸门过滤。
+    const active =
+      state.activeOperativeId !== null ? findOperative(state, state.activeOperativeId) : undefined;
+    if (
+      active &&
+      active.keywords.includes("LEGIONARY") &&
+      active.keywords.includes("WARRIOR") &&
+      state.infernalPactUsed?.[active.team] !== true &&
+      active.marksLockedThisTp !== true
+    ) {
+      const current = markOfChaos(active);
+      for (const mark of MARK_OF_CHAOS_KEYWORDS) {
+        if (mark === current) continue;
+        out.push(infernalPact(active.id, mark));
       }
     }
   }

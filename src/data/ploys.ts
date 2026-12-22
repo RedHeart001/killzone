@@ -102,8 +102,8 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
     implemented: true,
     effects: [
       "tzeentch_apl_plus_1_no_repeat",
-      // WARRIOR 的 Marks of Chaos 关键词保护依赖尚未接入的 Marks of Chaos / Infernal Pact（S5）。
-      "warrior_marks_of_chaos_lock_pending_s5",
+      // Stage 57（§62）：WARRIOR 的 Marks of Chaos 关键词在本 TP 内不能改变（Infernal Pact 附加规则）。
+      "warrior_marks_of_chaos_lock_this_tp",
     ],
   },
   {

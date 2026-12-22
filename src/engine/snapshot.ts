@@ -379,6 +379,9 @@ function validateOperative(raw: unknown, path: string, teams: readonly string[])
   if ("repeatLockedThisActivation" in op && op.repeatLockedThisActivation !== undefined) {
     booleanAt(op.repeatLockedThisActivation, `${path}.repeatLockedThisActivation`);
   }
+  if ("marksLockedThisTp" in op && op.marksLockedThisTp !== undefined) {
+    booleanAt(op.marksLockedThisTp, `${path}.marksLockedThisTp`);
+  }
   const aplPenalties = arrayAt(op.aplPenalties, `${path}.aplPenalties`);
   aplPenalties.forEach((rawPenalty, index) => {
     const penaltyPath = `${path}.aplPenalties[${index}]`;
@@ -637,6 +640,17 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     const movedThisTp = teamKeysRecordAt(state.movedThisTp, teams, "state.movedThisTp");
     for (const team of teams) {
       stringArrayAt(movedThisTp[team], `state.movedThisTp.${team}`);
+    }
+  }
+  // 可选键：旧状态不含该键；存在时必须覆盖本局所有阵营且值为 boolean。
+  if (state.infernalPactUsed !== undefined) {
+    const infernalPactUsed = teamKeysRecordAt(
+      state.infernalPactUsed,
+      teams,
+      "state.infernalPactUsed",
+    );
+    for (const team of teams) {
+      booleanAt(infernalPactUsed[team], `state.infernalPactUsed.${team}`);
     }
   }
 

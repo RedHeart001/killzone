@@ -59,6 +59,7 @@ export const ACTION_KINDS = [
   "breach", // Close Quarters 任务动作，2AP，可减至 1AP（[TW] p.4）
   "initiate_transmission", // Hivestorm 任务动作，1AP（[HG] p.2；[W-CR] objective 控制口径）
   "unique",
+  "infernal_pact", // LEGIONARY WARRIOR 激活开始时改 Mark（[LG] p.3, p.11；0AP/0CP，不算干员动作）
   "finish_move", // 嵌入 Operate Hatch 的 Dash/Reposition 剩余移动（0AP，不算新动作；[TW] p.3）
   "on_guard_interrupt", // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
   "skip_guard", // 放弃 on guard 打断窗口
@@ -248,6 +249,12 @@ export interface Operative {
    * 与 Astartes 的 Shoot/Fight 例外）。与 aplBonusThisActivation 同生命周期，仅使用时写入。
    */
   repeatLockedThisActivation?: boolean;
+  /**
+   * Mutability and Change（[LG] p.7, p.11）：WARRIOR 在本 TP 内不能改变 Marks of Chaos
+   * （Infernal Pact 附加规则）。可选字段：只在 Mutability 用于 WARRIOR 时写入；
+   * 新 TP / game_end 清理，旧状态/旧快照不写该键 ⇒ 状态哈希不变。
+   */
+  marksLockedThisTp?: boolean;
   /** Guard 动作后进入 on guard（[TW] p.7）；执行任何动作/被设置上场/order 改变/下 TP 开始/未打断 control range 内敌方动作时结束。 */
   onGuard: boolean;
   /** 本 TP 以 on guard 打断过：本 TP 不能 counteract（[UL] p.8 FAQ）。 */
@@ -517,6 +524,12 @@ export interface GameState {
    */
   firefightPloysUsed?: Record<TeamId, string[]>;
   /**
+   * Infernal Pact（[LG] p.3, p.11）：每队每场一次的使用记录。
+   * 可选键：只在某队首次使用后写入（覆盖本局所有阵营的 boolean key）；
+   * 旧状态/旧快照不含该键 ⇒ 状态哈希不变。
+   */
+  infernalPactUsed?: Record<TeamId, boolean>;
+  /**
    * 本 TP 各阵营「做过移动动作」的干员 id（仅该阵营本 TP 已用 quicksilver_speed 时条件写入）。
    * 可选键：旧状态/旧回放不含该键，状态哈希不变；每 TP Ready step 清零。
    */
@@ -699,6 +712,16 @@ export type ActionSpec =
       ployId: string;
       /** Sickening Captivation 等需要目标的 firefight ploy；旧动作缺省不写该键。 */
       targetId?: string;
+    }
+  | {
+      /**
+       * Infernal Pact（[LG] p.3, p.11）：激活开始时把友方 LEGIONARY WARRIOR 的
+       * Marks of Chaos 关键词改为 `mark`；0AP/0CP，每队每场一次。
+       */
+      id: string;
+      kind: "infernal_pact";
+      actorId: string;
+      mark: string;
     }
   | {
       /**

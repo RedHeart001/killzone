@@ -50,7 +50,7 @@ import {
   neutralKillzoneEdges,
 } from "./missionGeometry";
 import { implacableIgnoresInjured } from "./ploys";
-import { markMoveBonusIn } from "./marks";
+import { MARK_OF_CHAOS_KEYWORDS, markMoveBonusIn } from "./marks";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
 import {
@@ -1761,6 +1761,8 @@ export function chooseInitiative(
         op.teleportedThisActivation = false;
         if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
         if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
+        // Mutability and Change 的 WARRIOR Mark 锁只持续「本 TP」，Ready step 清理（仅键存在时删除）。
+        if (op.marksLockedThisTp !== undefined) delete op.marksLockedThisTp;
         op.counteractedThisTp = false;
         op.onGuard = false;
         op.cannotCounteractThisTp = false;
@@ -1945,6 +1947,8 @@ export function firefightPloy(
         if (!active) return { aborted: true, reason: "Mutability and Change 没有当前激活干员" };
         active.aplBonusThisActivation = (active.aplBonusThisActivation ?? 0) + 1;
         active.repeatLockedThisActivation = true;
+        // WARRIOR 本 TP 不能再改 Marks of Chaos（[LG] p.7, p.11；由 Infernal Pact 附加规则判定）。
+        if (active.keywords.includes("WARRIOR")) active.marksLockedThisTp = true;
       } else if (ployId === "sickening_captivation") {
         if (targetId === undefined || !applyAplPenalty(next, targetId, 1)) {
           return { aborted: true, reason: "Sickening Captivation 无法对目标施加 APL 惩罚" };
@@ -1955,6 +1959,48 @@ export function firefightPloy(
       for (const team of next.teams) updated[team] = [...(previous?.[team] ?? [])];
       updated[teamId] = [...(updated[teamId] ?? []), ployId];
       next.firefightPloysUsed = updated;
+      return next;
+    },
+  };
+}
+
+/**
+ * Infernal Pact（[LG] p.3, p.11）：每队每场一次，在友方 LEGIONARY WARRIOR 干员激活开始时，
+ * 把该干员的 Marks of Chaos 关键词改为另一个 Mark。0AP/0CP，不是干员动作（不记 AP/动作台账）。
+ * 窗口、WARRIOR 条件、每队一次与 Mutability 的 WARRIOR 本 TP 锁由引擎闸门判定
+ * （activationGate + 共用 firefightPloyTriggerError 的窗口口径）。
+ */
+export function infernalPact(
+  actorId: string,
+  mark: string,
+  id = `rule:infernalPact:${actorId}:${mark}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "infernal_pact", actorId, mark };
+  return {
+    id,
+    kind: "infernal_pact",
+    actorId,
+    cost: { ap: 0 },
+    spec,
+    canExecute: () => true,
+    apply(state) {
+      const next = cloneState(state);
+      const op = findOperative(next, actorId);
+      if (!op) return { aborted: true, reason: `找不到干员 ${actorId}` };
+      // 就地替换所有旧 Mark 关键词为新 Mark（保留其余关键词顺序与首个 Mark 的位置）。
+      let replaced = false;
+      op.keywords = op.keywords.flatMap((keyword) => {
+        if (!(MARK_OF_CHAOS_KEYWORDS as readonly string[]).includes(keyword)) return [keyword];
+        if (replaced) return [];
+        replaced = true;
+        return [mark];
+      });
+      if (!replaced) op.keywords = [...op.keywords, mark];
+      const previous = next.infernalPactUsed;
+      const updated: Record<string, boolean> = {};
+      for (const team of next.teams) updated[team] = previous?.[team] === true;
+      updated[op.team] = true;
+      next.infernalPactUsed = updated;
       return next;
     },
   };

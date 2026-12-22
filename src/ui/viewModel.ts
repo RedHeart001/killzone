@@ -613,6 +613,8 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       const target = spec.targetId !== undefined ? `（目标：${targetDisplay(state, spec.targetId)}）` : "";
       return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${target}`;
     }
+    case "infernal_pact":
+      return `${actor} 使用 Infernal Pact：Mark → ${spec.mark}`;
   }
   void params;
   return `${actor} · ${action.kind}`;

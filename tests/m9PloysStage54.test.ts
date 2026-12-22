@@ -581,7 +581,7 @@ describe("Stage 54 数据、桥接、动作参数、快照与 AI 观测（§59�
     expect(mutability.implemented).toBe(true);
     expect(mutability.effects).toEqual([
       "tzeentch_apl_plus_1_no_repeat",
-      "warrior_marks_of_chaos_lock_pending_s5",
+      "warrior_marks_of_chaos_lock_this_tp",
     ]);
     expect(mutability.text).toContain("Marks of Chaos keyword cannot be changed");
     const sickening = LEGIONARY_PLOYS.find((p) => p.id === "sickening_captivation")!;
