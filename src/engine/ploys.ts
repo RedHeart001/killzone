@@ -67,6 +67,26 @@ export function implacableIgnoresInjured(
 }
 
 /**
+ * AND THEY SHALL KNOW NO FEAR（[AOD] p.6，Stage 62 §68）：友方 ANGEL OF DEATH 干员
+ * 无视 Injured 带来的属性变化（含武器属性；[LR] p.2 的 Move −2″ 与 Hit +1）。
+ */
+export function aodIgnoresInjured(
+  state: GameState | undefined,
+  op: Operative,
+): boolean {
+  return (
+    !!state &&
+    op.keywords.includes("ANGEL OF DEATH") &&
+    teamUsedStrategyPloy(state, op.team, "and_they_shall_know_no_fear")
+  );
+}
+
+/** 汇总所有「无视 Injured 属性变化」的阵营 ploy（IMPLACABLE / AND THEY SHALL KNOW NO FEAR）。 */
+export function ignoresInjuredStats(state: GameState | undefined, op: Operative): boolean {
+  return implacableIgnoresInjured(state, op) || aodIgnoresInjured(state, op);
+}
+
+/**
  * FICKLE FATES 第二段（[LG] p.7）：敌方射击 ready 的友方 LEGIONARY TZEENTCH 干员时，
  * Roll Defence Dice 步骤若保有 critical success，可将一枚 fail 保留为 normal success。
  */

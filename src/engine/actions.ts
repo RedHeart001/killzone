@@ -57,7 +57,7 @@ import {
   hasInterveningLightOrHeavyTerrainToEdge,
   neutralKillzoneEdges,
 } from "./missionGeometry";
-import { implacableIgnoresInjured } from "./ploys";
+import { ignoresInjuredStats } from "./ploys";
 import { MARK_OF_CHAOS_KEYWORDS, markMoveBonusIn } from "./marks";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
@@ -115,7 +115,7 @@ export function missionMoveDeltaIn(state: GameState | null | undefined): number 
  */
 export function effectiveMoveIn(op: Operative, params: RuleParams, state?: GameState): number {
   const injured =
-    isInjured(op) && !implacableIgnoresInjured(state, op) ? params.injured.movePenaltyIn : 0;
+    isInjured(op) && !ignoresInjuredStats(state, op) ? params.injured.movePenaltyIn : 0;
   const base = op.moveIn + missionMoveDeltaIn(state) + markMoveBonusIn(op) - injured;
   return Math.max(0, base);
 }

@@ -499,7 +499,7 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
     if (team !== null) {
       const used = state.gambitsUsed[team] ?? [];
       for (const ploy of ploysForTeam(teamDefOf(team))) {
-        if (ploy.kind !== "strategy" || used.includes(ploy.id)) continue;
+        if (ploy.kind !== "strategy" || !ploy.implemented || used.includes(ploy.id)) continue;
         out.push(strategicGambit(team, ploy.id, params));
       }
     }
@@ -547,7 +547,7 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
     for (const team of state.teams) {
       const used = state.firefightPloysUsed?.[team] ?? [];
       for (const ploy of ploysForTeam(teamDefOf(team))) {
-        if (ploy.kind !== "firefight" || used.includes(ploy.id)) continue;
+        if (ploy.kind !== "firefight" || !ploy.implemented || used.includes(ploy.id)) continue;
         // Malignant Aura 的原文时点是 Shoot 选目标时：只生成 Shoot 变体，不生成独立 ploy。
         // Shock Assault 只在 Charge 后的 Fight 动作生成变体，不生成独立 ploy。
         // Unending Bloodshed 只在失能前响应窗口由上面生成带成功骰的候选。

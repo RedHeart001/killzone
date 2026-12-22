@@ -2847,3 +2847,34 @@
 
 - 新增 `tests/m9CommandReRoll.test.ts`（21 项）与 `tests/m9CommandReRollUi.test.tsx`（3 项 jsdom）；新增测试辅助 `tests/rollWindowHelpers.ts`。
 - `pnpm typecheck` 通过；`pnpm test` **77 文件 / 795 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 68. M9 打磨切片：Angels of Death AND THEY SHALL KNOW NO FEAR（Stage 62，已实现）
+
+依据：`[AOD] p.6` AND THEY SHALL KNOW NO FEAR 原文：「You can ignore any changes to the stats of friendly ANGEL OF DEATH operatives from being injured (including their weapons' stats).」；Injured 定义 `[LR] p.2`：剩余伤口少于起始值一半时，Move −2″、武器 Hit +1（变差 1）。不引入新的数值来源。
+
+### 68.1 规则口径
+
+- **Strategy ploy 框架**：1CP，在 Strategy phase 的 gambit 轮次由 `strategic_gambit` 选择；`gambitsUsed` 记录本 TP 每方每种一次，`enterTurningPoint` 清空；与既有 Legionaries Strategy ploy 同一套记录与 CP 台账（`cpReason: "strategic_gambit"`）。效果持续到本 TP 结束（由 `gambitsUsed` 生命周期决定，不写额外状态字段）。
+- **生效范围**：`aodIgnoresInjured(state, op)` 要求 `op.keywords` 含 `ANGEL OF DEATH` 及该方 `gambitsUsed` 含 `and_they_shall_know_no_fear`；`ignoresInjuredStats` 合并 IMPLACABLE 与本题 ploy。忽略 Injured 带来的全部属性变化：
+  - Move：`effectiveMoveIn` 不再扣 `params.injured.movePenaltyIn`（-2″）；其余来源（任务每 TP 修正、Mark、SLAANESH +1″）照常叠加；
+  - Hit：`effectiveHitStat` 不再加 `params.injured.hitPenalty`（含 Shoot / Fight / Hot / Overwatch 等所有走该函数的路径）；Fight assist 与额外修正照常；
+  - 不与 QUICKSILVER SPEED 的非叠加口径冲突：`quicksilverShootWorsen` 与 `rollFightPools` 的「已 Injured 则不再额外变差」改为「实际承受 Injured 惩罚时」才不叠加——无视 Injured 的一方仍可被 QUICKSILVER 变差 1。
+- **不涉及**：非 Injured 来源的属性修正（Stun、APL 减少、任务修正等）；敌方或未使用该 ploy 的 AOD 干员照常承受 Injured。
+
+### 68.2 实现与界面/AI
+
+- `src/data/ploys.ts`：`and_they_shall_know_no_fear` 置 `implemented: true`、`effects: ["aod_ignore_injured_stat_changes"]`。
+- `src/engine/ploys.ts`：新增 `aodIgnoresInjured` 与 `ignoresInjuredStats`；`src/engine/actions.ts`（`effectiveMoveIn`）、`src/engine/weapons.ts`（`effectiveHitStat`）、`src/engine/combat.ts`（QUICKSILVER 两处非叠加判定）改用合并判定。
+- `src/ui/engineBridge.ts`：`ployCandidates` 跳过 `implemented: false` 的 ploy（Strategy 与 Firefight 两分支），未接入效果不再作为可选动作出现；已接入项描述/成本沿用既有 `ployDisplayName` / `describeAction` / `actionCostText`。`and_they_shall_know_no_fear` 描述为「Alpha 使用战略诡计：AND THEY SHALL KNOW NO FEAR」，成本「1CP」。
+- AI：`src/ai/observation.ts` 在 `observe` 时为每个干员计算 `ignoresInjured`，仅在生效时写入视图（`OperativeView`/`EnemyView` 可选字段；旧观测无该键、哈希不变）；`src/ai/utility.ts` 的 `CombatantView.ignoresInjured` 使 `isInjuredView` 返回 false，Hit 期望与引擎同口径。AI 候选枚举仍不生成 `strategic_gambit`（AI 不主动使用 Strategy ploy），旧 AI 对局不变。
+- 兼容：不新增 `GameState` 字段；旧状态、旧快照、旧回放与冻结 133 步回放哈希不变。
+
+### 68.3 测试与验收（新增 `tests/m9AodNoFear.test.ts` 6 项；全量 78 文件 801 项）
+
+- 数据/候选：`implemented`、effects、`ployDisplayName`；AOD Strategy gambit 候选只含已接入的 `and_they_shall_know_no_fear`（`combat_doctrine` / `adaptive_tactics` 未接入不出现），成本 1CP、描述含名称。
+- 使用：`strategicGambit` 提交扣 1CP、写 `strategic_gambit` 台账与 `gambitsUsed`、交换 `activeTeam`；同 TP 重复使用被拒且哈希不变。
+- 效果：Injured AOD 使用后 Move 4→6、Hit 4→3（`effectiveHitStat` 与 `rollAttackDice` 的 `hitStat`）；未传 state 保持旧值；敌方 LEGIONARY 与未使用 ploy 的敌方 AOD 仍受罚；进入下一 TP `gambitsUsed` 清空后惩罚恢复。
+- AI：`observe` 仅给生效干员标 `ignoresInjured`；`attackExpectation` 的 normal 期望提升到与健康干员一致。
+- 快照/重放：提交后导出导入哈希一致、`replayGame` 一致；新夹具不含 `ignoresInjured`。
+- 同步更新 `tests/m9AodPloys.test.ts` 的 AOD `implemented` 列表断言（加入 `and_they_shall_know_no_fear`）。
+- `pnpm typecheck`、`pnpm test`（78 文件 801 项）、`pnpm build` 全部通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。

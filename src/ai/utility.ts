@@ -130,6 +130,8 @@ export interface CombatantView {
   chapterTactics?: string[];
   /** 数据卡关键词（公开信息；Stage 49 §54：与引擎共用 assist 阻挡判定，Butcher 用）。 */
   keywords?: string[];
+  /** 无视 Injured 属性变化（IMPLACABLE / AND THEY SHALL KNOW NO FEAR；Stage 62 §68）。 */
+  ignoresInjured?: boolean;
   /** 是否已部署（AI 视角字段；Stage 49 §54：未部署不能 assist）。 */
   deployed?: boolean;
   /** 本次激活已执行动作（仅己方视图有；用于 SHARPSHOOTER 的「未做移动」条件）。 */
@@ -171,6 +173,7 @@ export interface FightExpectation {
 }
 
 function isInjuredView(v: CombatantView): boolean {
+  if (v.ignoresInjured === true) return false;
   return v.woundsCurrent < v.woundsMax / 2;
 }
 

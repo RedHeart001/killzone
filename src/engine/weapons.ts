@@ -1,5 +1,5 @@
 import { isInjured } from "./engine";
-import { implacableIgnoresInjured } from "./ploys";
+import { ignoresInjuredStats } from "./ploys";
 import type { RuleParams } from "./params";
 import type { GameState, MoveActionKind, Operative, Weapon, WeaponRule } from "./types";
 
@@ -118,7 +118,7 @@ export function effectiveHitStat(
   state?: GameState,
 ): number {
   const injuredPenalty =
-    isInjured(op) && !implacableIgnoresInjured(state, op) ? params.injured.hitPenalty : 0;
+    isInjured(op) && !ignoresInjuredStats(state, op) ? params.injured.hitPenalty : 0;
   return weapon.hit + injuredPenalty + extraWorsen - extraImprove;
 }
 

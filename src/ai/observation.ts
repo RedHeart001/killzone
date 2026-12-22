@@ -1,4 +1,5 @@
 import { hashJson } from "../engine/canonical";
+import { ignoresInjuredStats } from "../engine/ploys";
 import type { RuleParams } from "../engine/params";
 import type {
   AccessPointFeature,
@@ -66,6 +67,8 @@ export interface OperativeView {
   astartesRepeatUsed?: { shoot: number; fight: number; firstShootWeaponId?: string };
   /** Chapter Tactics（[AOD] p.4–5）：公开的队伍选择信息（无则空数组）。 */
   chapterTactics: string[];
+  /** 无视 Injured 属性变化（IMPLACABLE / AND THEY SHALL KNOW NO FEAR；仅生效时写入）。 */
+  ignoresInjured?: boolean;
   keywords: string[];
   breachAtReducedCost: boolean;
   teleportedThisActivation: boolean;
@@ -105,6 +108,8 @@ export interface EnemyView {
   deployed: boolean;
   /** Chapter Tactics（公开的队伍选择信息；无则空数组）。 */
   chapterTactics: string[];
+  /** 无视 Injured 属性变化（IMPLACABLE / AND THEY SHALL KNOW NO FEAR；仅生效时写入）。 */
+  ignoresInjured?: boolean;
   /** 数据卡关键词（公开信息；Stage 49 §54：AI 估值与引擎共用 assist 阻挡判定）。 */
   keywords: string[];
   counteractedThisTp: boolean;
@@ -189,7 +194,7 @@ function cloneTeleportPads(list: TeleportPadFeature[]): TeleportPadFeature[] {
   return list.map((p) => ({ ...p, position: clonePoint(p.position) }));
 }
 
-function operativeView(op: Operative): OperativeView {
+function operativeView(op: Operative, ignoresInjured: boolean): OperativeView {
   return {
     id: op.id,
     team: op.team,
@@ -223,6 +228,7 @@ function operativeView(op: Operative): OperativeView {
         }
       : {}),
     chapterTactics: [...(op.chapterTactics ?? [])],
+    ...(ignoresInjured ? { ignoresInjured: true } : {}),
     keywords: [...op.keywords],
     breachAtReducedCost: op.breachAtReducedCost,
     teleportedThisActivation: op.teleportedThisActivation,
@@ -242,7 +248,7 @@ function operativeView(op: Operative): OperativeView {
   };
 }
 
-function enemyView(op: Operative): EnemyView {
+function enemyView(op: Operative, ignoresInjured: boolean): EnemyView {
   return {
     id: op.id,
     team: op.team,
@@ -259,6 +265,7 @@ function enemyView(op: Operative): EnemyView {
     activationState: op.activationState,
     deployed: op.deployed,
     chapterTactics: [...(op.chapterTactics ?? [])],
+    ...(ignoresInjured ? { ignoresInjured: true } : {}),
     keywords: [...op.keywords],
     counteractedThisTp: op.counteractedThisTp,
     cannotCounteractThisTp: op.cannotCounteractThisTp,
@@ -394,8 +401,9 @@ export function observe(
   const mine: OperativeView[] = [];
   const enemies: EnemyView[] = [];
   for (const op of state.operatives) {
-    if (op.team === perspective) mine.push(operativeView(op));
-    else enemies.push(enemyView(op));
+    const ignoresInjured = ignoresInjuredStats(state, op);
+    if (op.team === perspective) mine.push(operativeView(op, ignoresInjured));
+    else enemies.push(enemyView(op, ignoresInjured));
   }
   const objectives: ObjectiveView[] = state.objectives.map((o) => ({
     id: o.id,

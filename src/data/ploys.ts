@@ -165,8 +165,8 @@ export const ANGEL_OF_DEATH_PLOYS: readonly TeamPloy[] = [
     phase: "strategy",
     text: "You can ignore any changes to the stats of friendly ANGEL OF DEATH operatives from being injured (including their weapons' stats).",
     source: "[AOD] p.6",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["aod_ignore_injured_stat_changes"],
   },
   {
     id: "adaptive_tactics",

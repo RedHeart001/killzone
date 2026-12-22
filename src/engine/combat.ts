@@ -5,6 +5,7 @@ import type { RuleParams } from "./params";
 import {
   bloodForBloodGodFirstStrike,
   fickleFatesDefenceRetain,
+  ignoresInjuredStats,
   implacableDefenceMods,
   quicksilverMoved,
   quicksilverWorsensMeleeHit,
@@ -771,7 +772,7 @@ function quicksilverShootWorsen(
   if (!target.keywords.includes("LEGIONARY") || !target.keywords.includes("SLAANESH")) return 0;
   if (!quicksilverMoved(state, target)) return 0;
   if (baseGap(attacker, target) <= 6) return 0;
-  if (isInjured(attacker)) return 0;
+  if (isInjured(attacker) && !ignoresInjuredStats(state, attacker)) return 0;
   return 1;
 }
 
@@ -2176,10 +2177,12 @@ function rollFightPools(
   );
   // QUICKSILVER SPEED 第一段：移动过的友方 LEGIONARY 参与近战时，敌方近战武器 Hit 变差 1；
   // 不与 Injured 叠加（被变差一方已 Injured 则不再额外变差）。
+  const attackerInjured = isInjured(attacker) && !ignoresInjuredStats(state, attacker);
+  const defenderInjured = isInjured(defender) && !ignoresInjuredStats(state, defender);
   const attackerHitWorsen =
-    quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !isInjured(attacker) ? 1 : 0;
+    quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !attackerInjured ? 1 : 0;
   const defenderHitWorsen =
-    quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !isInjured(defender) ? 1 : 0;
+    quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !defenderInjured ? 1 : 0;
   const attackerMarkWeapon = markAttackWeapon(attacker, attackerFightWeapon, defender);
   const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
   const attackerBundle = rollAttackDiceWithPool(

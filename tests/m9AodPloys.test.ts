@@ -134,7 +134,7 @@ function isShockVariant(action: Action): boolean {
 }
 
 describe("Stage 60 Angels of Death ploys 数据（§65，[AOD] p.6–7）", () => {
-  it("登记 8 条官方 ploy（4 Strategy + 4 Firefight），仅 Shock Assault 已接入", () => {
+  it("登记 8 条官方 ploy（4 Strategy + 4 Firefight），已接入 AND THEY SHALL KNOW NO FEAR 与 Shock Assault", () => {
     expect(ANGEL_OF_DEATH_PLOYS).toHaveLength(8);
     expect(ANGEL_OF_DEATH_PLOYS.filter((p) => p.kind === "strategy").map((p) => p.id)).toEqual([
       "combat_doctrine",
@@ -155,8 +155,11 @@ describe("Stage 60 Angels of Death ploys 数据（§65，[AOD] p.6–7）", () =
       expect(ploy.text.length).toBeGreaterThan(20);
     }
     expect(ANGEL_OF_DEATH_PLOYS.filter((p) => p.implemented).map((p) => p.id)).toEqual([
+      "and_they_shall_know_no_fear",
       "shock_assault",
     ]);
+    const noFear = ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "and_they_shall_know_no_fear")!;
+    expect(noFear.effects).toEqual(["aod_ignore_injured_stat_changes"]);
     const shock = ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "shock_assault")!;
     expect(shock.effects).toEqual(["charged_activation_fight_shock_and_first_strike_plus_1_cap_7"]);
     expect(TEAM_REGISTRY.angels_of_death!.ploys).toBe(ANGEL_OF_DEATH_PLOYS);
