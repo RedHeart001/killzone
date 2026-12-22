@@ -3343,3 +3343,72 @@
 3. Hivesprawl 特殊地形规则与现有引擎动作集的对应：攀爬/Electrified 触发条件、Obscuring「wholly intervening」的精确判定、Vantage/Ceiling/门/地板缺口对 visibility/cover/移动的影响；是否需先实现攀爬/高度模型。
 4. 现有两队（Legionaries / Angels of Death）archetype：Security、Seek & Destroy 各 3 张 Tac Op 可先接；Recon/Infiltration 留数据占位。
 5. 现有引擎 `missionRules` 的 Hivestorm 口径与 Approved Ops 的差异（Transmission 标记规则、VP 上限、Primary Op 追加、kill grade 触发时点与失能顺序、双方同时失能/平局）。
+
+## 75. M9 打磨：LEGIONARIES 数据卡专属能力（Stage 68，已实现）
+
+依据：本地官方 PDF `data/sources/official/teams/legionaries.pdf`（gitignored）p.1–3 数据卡——**能力文本框使用自定义字体，`data/parsed/legionaries*.txt` 抽出为乱码**；能力原文经 Warhammer Community 官方团队规则页 `eng_kt_teamrules_legionaries_jan25`（含 Update 1.0 勘误）与 BattleScribe 数据（newrecruit / ktdash）交叉转录，标注为二手转录、待官方卡包核对。本节补全 §54 的 Butcher 条款与整体缺口清单。
+
+### 75.1 口径总则
+
+- **能力归属按数据卡印刷关键词推导**（`src/engine/abilities.ts` `hasLegionaryAbility`，与 Stage 67 AOD 同口径）：ASPIRING CHAMPION → In the Eyes of the Gods；CHOSEN → Daemonic Aura / Soul Gorge；ANOINTED → Unleash Daemon；BALEFIRE ACOLYTE → Siphon Life；BUTCHER → Devastating Onslaught；ICON BEARER → Icon Bearer / Favoured of the Dark Gods；SHRIVETALON → Vicious Reflexes / Horrifying Dismemberment / Grisly Mark；WARRIOR → Infernal Pact（Stage 57 已接入）。9 张数据卡中这些关键词组合唯一确定角色。
+- **门控**：`GameState.legionaryAbilities?: true`（可选键）。`OpenPlaySetup.legionaryAbilities` 缺省启用 ⇒ `createOpenPlayGame` 写入 true（UI `createUiGame`、`createMissionGame`、AI `runAiGame`、`playGame` 等新对局构建器同口径）；冻结旧回放等历史口径显式传 `false` 时不写键（与 `baseRadiusIn: 1` 的显式历史覆盖同惯例）⇒ 所有被动能力不触发、动作不可用，**旧状态 / 旧快照 / 冻结 133 步回放哈希不变**。导入 Stage 68 之前的旧快照不含该键 ⇒ 能力不生效；`restoreSessionSnapshot` 的 initial 重建因此哈希不一致时按既有口径退化为终局快照口径（与 Stage 66 `equipment` 的可选键门控一致）。
+- **数据登记**：`src/data/legionaries.ts` 新增 `LEGIONARY_ABILITY_RULES`（12 项 `{id,name,text,source,implemented,unimplementedReason?,effects}`）与 `LEGIONARY_IMPLEMENTED_ABILITY_IDS`（8 项）。
+- **中央击杀钩子**：`combat.ts` `handleKillTriggers(state, killerId, victimId, kind)` 由 `recordDamage` 在目标刚扣到 0 伤时调用（任何伤害来源：shoot / fight / devastating / hot / breach；双方位姿仍可读，随后才 `removeIncapacitated`）。Eyes of the Gods 任何来源触发；Horrifying Dismemberment 仅 `kind === "fight"`。
+
+### 75.2 IN THE EYES OF THE GODS（Aspiring Champion，每 TP 一次）
+
+- 原文（官方 Jan-25 团队规则页口径；ktdash 等转写为「每次激活」版本，按官方版实现）：「Once per Turning Point, if this operative incapacitates an enemy operative, add 1 to its APL stat until the end of the Turning Point.」
+- 状态：`eyesOfTheGodsUsed?: Partial<Record<TeamId, true>>`（TP 级，`enterTurningPoint` / Ready step / `game_end` 清理）+ `Operative.aplBonusThisTp?: number`（可选键；RESOLUTE 经 `effectiveApl` 既有口径忽略）。
+- 结算：击杀钩子中 Champion 阵营未用 → 写使用记录、`aplBonusThisTp += 1`；`effectiveApl = base + aplBonusThisActivation + aplBonusThisTp − Stun − penalties`（下限 0）。
+
+### 75.3 DAEMONIC AURA（Chosen）
+
+- 原文：「Whenever an enemy operative performs the Fall Back action while within control range of this operative, you can use this rule. If you do, roll one D6: on a 3+, that enemy operative cannot perform that action during that activation/counteraction (the AP spent on it is refunded).」
+- 实现：`fallBack.apply` 开头（传送与非传送两分支前）检查「敌方 CHOSEN 在场、Fall Back 者在其 control range 内」→ 掷 1D6，3+ 时返回 `{aborted, reason}`。`commit` 对 aborted 的语义是「什么都不做」：动作未发生、AP 未消耗、RNG 消耗随克隆状态一并丢弃。
+- **口径（工程近似，记入待核对）**：确定性引擎下同一局面重试得到同一掷点——即「该局面的 aura 掷骰」是状态的确定函数；玩家改变局面（或被其他效果移动）后才会重新掷。`canExecute` 不预掷（候选仍出现，提交时以 detail 说明）。
+
+### 75.4 SOUL GORGE（Chosen，Update 1.0）
+
+- 原文（Update 1.0）：「After this operative fights or retaliates, if it isn't incapacitated, but it incapacitated an enemy operative or inflicted Critical Dmg during that sequence, it regains up to D3+1 lost wounds.」
+- 实现：`maybeSoulGorge` 在 Fight 序列**完全结束**的两条收尾路径结算（`resolveFightFromAttackDice` 最终返回前、`settleUnendingBloodshed` 最终返回前；Unending Bloodshed 暂停点不结算）。条件：Chosen 未失能 且（对手在本次移除的失能名单中 或 本序列 log 中 Chosen 有 critical strike）。固定策略：回复 `min(已损伤口, D3+1)`（D3 = ceil(D6/2)）。
+- 击杀归属口径：对「对手」的全部伤害都来自对手的战斗打击（Chosen 的 strikes / devastating-to-target），故「对手在失能名单」即 Chosen 击杀；对第三方的 Devastating 击杀不纳入（近似，见 75.8）。
+
+### 75.5 UNLEASH DAEMON（Anointed，每场一次）
+
+- 原文（Update 1.0 后合并）：「Once per battle, when this operative is activated, you can use this rule. If you do, until the end of the battle: this operative cannot perform the Pick Up Marker or mission actions (excluding Operate Hatch); Normal and Critical Dmg of 4 or more inflicts 1 less damage on this operative (NURGLE：单枚攻击骰的伤害合计至多 −1)；its daemonic claw has the Ceaseless and Lethal 5+ weapon rules.」
+- 动作：新 ActionKind `unleash_daemon`（0AP；`activationGate` 要求 Firefight、非反制、当前激活者即使用者；`canExecute` 另查 ANOINTED 关键词、每场一次、门控）。写 `unleashDaemonUsed` / `unleashDaemonActive`（按干员 id；整场保留）。任务 marker 禁令在开放对战引擎无效果（未建模，见 75.7）。
+- 伤害减免：`unleashDaemonReduceDamage` 覆盖射击主/次要目标（`resolveShootSequence`、`finishShootDefenceStage`）、Fight strike（`resolveFightFromAttackDice` 循环、`settleUnendingBloodshed`）、Devastating（toTarget 与 toOthers）。NURGLE 与 Disgusting Vigour 的「合计至多 −1」：strike 路径按该枚骰的 vigour 结果精确判定；射击路径 vigour 为整段合计，按「任一枚被 vigour 减过则跳过 daemon 减免」整段近似（见 75.8）。
+- 武器增强：`withDaemonClawRules` 在 Fight 掷骰武器准备（`prepareFightRolls`，经 `markAttackWeapon` 后）为 `daemonic_claw` 追加 Ceaseless + Lethal 5+（去重）；仅影响掷骰阶段（分类/重掷），结果与伤害武器不变。
+
+### 75.6 SIPHON LIFE（Balefire Acolyte）
+
+- 原文：「When you select this weapon, you can use this rule. If you do, at the start of the Resolve Attack Dice step, select one friendly LEGIONARY operative visible to and within 6" of this operative. For each attack die you resolve during that step that inflicts damage, that friendly operative regains 1 lost wound, or D3 lost wounds if it was a critical success. You cannot use this weapon rule more than once per Turning Point.」
+- **不改数据武器档案**（`siphon_life` 不写入 `life_siphon` / `fell_dagger` 的 rules 数组，避免冻结回放的武器哈希变化）；引擎按 `isSiphonLifeWeapon`（门控 + BALEFIRE ACOLYTE 关键词 + 固定武器 id）推导。快照武器规则白名单仍登记 `siphon_life` 以备未来数据驱动。
+- 目标选择固定策略：可见、基座间距 ≤6″、未满血的友方 LEGIONARY（含 Acolyte 自己）中缺伤口最多者，并列取 id 最小；无候选时**不使用**（不消耗每 TP 一次）。
+- 结算：`siphonLifeUsedThisTp`（TP 级）——射击两条路径按未挡住骰计数（normal 各回 1、critical 逐骰掷 D3）；Fight 按 Acolyte 的每次造成伤害的 strike（normal 回 1、critical 回 D3）。生命回复直接改 `woundsCurrent`（上限 `woundsMax`），不进 FightStepLog。
+
+### 75.7 显式未接入（implemented:false，含原因）
+
+- `DEVASTATING ONSLAUGHT` 第二条（BattleScribe 转录：「At the end of each enemy operative's activation or counteraction, you can select an enemy operative within 2"… free Charge action… cannot move more than 2" and must end that move within control range」）：需要「敌方激活/反制结束」响应窗口与 0AP 有限 Charge（≤2″、必须以所选敌方 control range 内结束）——新窗口机制，待后续接入；官方 PDF 字形乱码，该条款待官方卡包核对（KT21 旧版 Butcher 亦有类似条款，转录可信度较高但仍需核对）。第一条（敌方不能 assist）已由 Stage 49 §54 经 BUTCHER 关键词接入。
+- `ICON BEARER`（判定 marker 控制时 APL 视为 +1）与 `FAVOURED OF THE DARK GODS`（Ready step taint marker +1CP）：依赖 objective marker / taint（任务系统 S3 线）。
+- `GRISLY MARK`（2AP 放置 Grisly marker；敌方 Pick Up Marker/任务动作额外 1AP；控制判定敌方 contest APL −1）：依赖 marker 系统。
+
+### 75.8 口径与已知近似
+
+- 击杀归属：`recordDamage` 层只保留「刚扣到 0」时点与来源 id；Soul Gorge 的击杀判定用「对手在失能名单」近似（对手的全部伤害都来自对手的战斗打击）；第三方 Devastating 击杀不计入 Chosen 的 Soul Gorge 条件。
+- Unleash Daemon 伤害减免与 Vigour 的 NURGLE 合计口径：Fight/UB strike 逐枚精确；射击整段近似（多骰 vigour 部分命中时可能少减或多减 1，见 75.5）。
+- Siphon Life 的「开始时选择目标」被合并进结算时点（固定策略无行为差异：同一目标贯穿该步骤）；射击的 heal 不写 `ShootSequenceResult`、Fight 的 heal 不写 `FightStepLog`（伤口变化即可见，避免日志形状变更）。
+- Daemonic Aura 的 abort 掷骰不可重放观测（aborted 步骤不入回放；同一局面重试同掷点），见 75.3。
+- `OpticsEffectState`/AUSPEX 式的「持续效果」状态未引入新键——`aplBonusThisTp` 挂在干员上、其余记录挂在 GameState；快照校验：`legionaryAbilities` 存在时必须为 true；`unleashDaemonUsed`/`unleashDaemonActive` 键必须是存在的干员 id 且值布尔；TP 级记录键必须为已知阵营布尔。
+
+### 75.9 测试与验收（新增 12 项：`tests/m9LegionaryAbilities.test.ts`；全量 91 文件 889 项）
+
+- 数据：12 项登记（8 项 implemented / 4 项显式未接入含原因）与关键词推导。
+- Eyes of the Gods：射击击杀 → 使用记录 + `aplBonusThisTp` + `effectiveApl`/`aplRemaining` +1；每 TP 一次；TP 清理；门控关闭与非 Champion 不触发（Astartes 两次 Shoot 经测试夹具显式开启）。
+- Horrifying Dismemberment：近战击杀 → 3″ 内可见另一敌方 APL −1（复用 aplPenalties 生命周期）；门控关闭/射击击杀/无候选均不触发。
+- Soul Gorge：击杀回复 D3+1（封顶缺口）；Update 1.0 的 critical 条款；无 crit 无击杀不回复。
+- Vicious Reflexes：反击时防守方先结算第一枚攻击骰；非 Shrivetalon / 门控关闭仍攻击方先。
+- Daemonic Aura：3+ 取消（aborted、哈希与 RNG 不变、AP 不消耗）；掷点不足照常执行；门控关闭不掷。
+- Unleash Daemon：0AP、每场一次、ActionSpec 校验/重建、门控关闭不可用；Claw Lethal 5+（掷 5 → critical，未启用时 normal）；受伤 Dmg ≥4 −1 与未启用对照。
+- Siphon Life：射击（normal 逐骰 +1 确定性）回复、每 TP 一次、无候选不消耗、门控关闭不回复；Fell Dagger 近战逐 strike 回复；快照往返含全部新键、畸形（未知阵营/未知干员/空对象/false 门控）被拒。
+- `pnpm typecheck`、`pnpm test`（91 文件 889 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
