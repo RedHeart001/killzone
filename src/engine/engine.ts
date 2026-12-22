@@ -5,7 +5,7 @@ import { stateHash } from "./canonical";
 import { tacticIgnoresAplChanges } from "./chapterTactics";
 import { MARK_OF_CHAOS_KEYWORDS, markOfChaos } from "./marks";
 import type { RuleParams } from "./params";
-import { markMovedThisTp } from "./ploys";
+import { adaptiveTacticsError, markMovedThisTp, revertAdaptiveTactics } from "./ploys";
 import { teleportPadControlRangeLink } from "./teleport";
 import type {
   Action,
@@ -365,6 +365,9 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
   // QUICKSILVER SPEED 的「本 TP 移动过」记录随新 TP 重置（仅键存在时删除）。
   if (state.movedThisTp !== undefined) delete state.movedThisTp;
+  // ADAPTIVE TACTICS 的临时副战规在 TP 结束还原；COMBAT DOCTRINE 随本 TP 结束失效（Stage 64 §70）。
+  revertAdaptiveTactics(state);
+  if (state.combatDoctrine !== undefined) delete state.combatDoctrine;
   // on guard 持续到「下个 TP 开始」；on guard 打断后的 counteract 禁令按 TP 重置（[TW] p.7；[UL] p.8）
   for (const op of state.operatives) {
     op.onGuard = false;
@@ -722,7 +725,45 @@ export function firefightPloyTriggerError(
   ployId: string,
   targetId?: string,
   success?: "normal" | "critical",
+  doctrine?: string,
 ): string | null {
+  if (ployId === "adjust_doctrine") {
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "Adjust Doctrine 只在 Firefight 子阶段合法";
+    }
+    if (!state.teams.includes(teamId)) return `未知阵营 ${teamId}`;
+    if (state.guardWindow !== null) return `等待 ${state.guardWindow} 处理 on guard 打断窗口`;
+    if (state.pendingMove !== null) {
+      return `必须先完成 ${state.pendingMove.actorId} 的剩余移动（finish_move）`;
+    }
+    if (state.counteracting) return "反制不是激活，不能使用 Adjust Doctrine";
+    if (!(state.gambitsUsed[teamId] ?? []).includes("combat_doctrine")) {
+      return "Adjust Doctrine 需要本 TP 已使用 Combat Doctrine";
+    }
+    const current = state.combatDoctrine?.[teamId];
+    if (current === undefined) return "Adjust Doctrine 需要本 TP 已选择 COMBAT DOCTRINE";
+    if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) {
+      return `${teamId} 本 TP 已经使用过 Adjust Doctrine`;
+    }
+    if (state.activeOperativeId === null) return "Adjust Doctrine 需要在友方 ANGEL OF DEATH 干员激活中使用";
+    const active = findOperative(state, state.activeOperativeId);
+    if (!active) return `找不到当前激活干员 ${state.activeOperativeId}`;
+    if (active.team !== teamId) {
+      return `当前激活的是 ${active.team} 的干员，${teamId} 不能使用 Adjust Doctrine`;
+    }
+    if (!active.keywords.includes("ANGEL OF DEATH")) {
+      return "Adjust Doctrine 只能用于友方 ANGEL OF DEATH 干员的激活";
+    }
+    if (!active.activationStarted || active.activationState !== "ready" || active.order === null) {
+      return `${active.id} 不在激活中`;
+    }
+    if (doctrine === undefined) return "Adjust Doctrine 需要指定要改选的 COMBAT DOCTRINE";
+    if (!(["devastator", "tactical", "assault"] as const).includes(doctrine as never)) {
+      return `未知 COMBAT DOCTRINE：${doctrine}`;
+    }
+    if (doctrine === current) return `Adjust Doctrine 需要改选为不同的 COMBAT DOCTRINE（当前 ${current}）`;
+    return null;
+  }
   if (ployId === "malignant_aura") {
     return "Malignant Aura 只能作为友方 LEGIONARY NURGLE 干员 Shoot 动作的变体使用";
   }
@@ -1013,6 +1054,17 @@ export function activationGate(state: GameState, action: Action, params: RulePar
       return `${action.kind} 只在 Strategy phase 的 gambit 轮次合法`;
     }
     if (action.actorId !== state.activeTeam) return `现在轮到 ${state.activeTeam} 行动`;
+    const spec = action.spec?.kind === "strategic_gambit" ? action.spec : null;
+    if (spec?.ployId === "combat_doctrine") {
+      if (spec.doctrine === undefined) return "Combat Doctrine 需要选择一种 COMBAT DOCTRINE";
+      if (!(["devastator", "tactical", "assault"] as const).includes(spec.doctrine)) {
+        return `未知 COMBAT DOCTRINE：${String(spec.doctrine)}`;
+      }
+    }
+    if (spec?.ployId === "adaptive_tactics") {
+      const err = adaptiveTacticsError(state, action.actorId, spec.tacticFrom, spec.tacticTo);
+      if (err !== null) return err;
+    }
     return null;
   }
   if (action.kind === "firefight_ploy") {
@@ -1026,6 +1078,7 @@ export function activationGate(state: GameState, action: Action, params: RulePar
       spec?.ployId ?? "",
       spec?.targetId,
       spec?.success,
+      spec?.doctrine,
     );
   }
   if (action.kind === "counteract") {

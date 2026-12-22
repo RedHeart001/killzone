@@ -67,6 +67,7 @@ import {
   SHOCKWAVE_TOKEN,
 } from "../engine/engine";
 import { MARK_OF_CHAOS_KEYWORDS, markOfChaos } from "../engine/marks";
+import { CHAPTER_TACTIC_IDS } from "../engine/chapterTactics";
 import { KT3_PARAMS, type RuleParams } from "../engine/params";
 import { appendStep, createReplay, createReplaySession, recordWeights, replayGame } from "../engine/replay";
 import { buildReport, type BattleReport } from "../engine/report";
@@ -500,7 +501,44 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
       const used = state.gambitsUsed[team] ?? [];
       for (const ploy of ploysForTeam(teamDefOf(team))) {
         if (ploy.kind !== "strategy" || !ploy.implemented || used.includes(ploy.id)) continue;
-        out.push(strategicGambit(team, ploy.id, params));
+        if (ploy.id === "combat_doctrine") {
+          // COMBAT DOCTRINE（[AOD] p.6，Stage 64 §70）：三种 Doctrine 各一条候选。
+          for (const doctrine of ["devastator", "tactical", "assault"] as const) {
+            out.push(
+              strategicGambit(team, ploy.id, params, {
+                id: `rule:gambit:${team}:combat_doctrine:${doctrine}`,
+                doctrine,
+              }),
+            );
+          }
+        } else if (ploy.id === "adaptive_tactics") {
+          // ADAPTIVE TACTICS：改选副 Chapter Tactic（原战规 × 其他未持有战规）。
+          const teamOps = state.operatives.filter(
+            (o) => o.team === team && o.keywords.includes("ANGEL OF DEATH"),
+          );
+          const tactics = [
+            ...new Set(teamOps.flatMap((o) => o.chapterTactics ?? [])),
+          ];
+          const others = CHAPTER_TACTIC_IDS.filter((id) => !tactics.includes(id));
+          const eligibleFrom = tactics.filter((id) =>
+            teamOps.some(
+              (o) => (o.chapterTactics ?? []).includes(id) && (o.chapterTactics ?? []).length >= 2,
+            ),
+          );
+          for (const from of eligibleFrom) {
+            for (const to of others) {
+              out.push(
+                strategicGambit(team, ploy.id, params, {
+                  id: `rule:gambit:${team}:adaptive_tactics:${from}:${to}`,
+                  tacticFrom: from,
+                  tacticTo: to,
+                }),
+              );
+            }
+          }
+        } else {
+          out.push(strategicGambit(team, ploy.id, params));
+        }
       }
     }
   } else if (state.subPhase === "firefight") {
@@ -569,7 +607,20 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
         ) {
           continue;
         }
-        if (ploy.id === "sickening_captivation") {
+        if (ploy.id === "adjust_doctrine") {
+          // ADJUST DOCTRINE（[AOD] p.6，Stage 64 §70）：改选为其它 Doctrine 的候选；
+          // 是否可用（已用 Combat Doctrine / 当前激活者为 AOD / 未用过等）由引擎闸门判定。
+          const current = state.combatDoctrine?.[team];
+          for (const doctrine of ["devastator", "tactical", "assault"] as const) {
+            if (doctrine === current) continue;
+            out.push(
+              firefightPloy(team, ploy.id, params, {
+                id: `rule:firefight:${team}:adjust_doctrine:${doctrine}`,
+                doctrine,
+              }),
+            );
+          }
+        } else if (ploy.id === "sickening_captivation") {
           // 每个可能的敌方目标一个候选；可见性、4″ 距离与 SLAANESH 激活窗口由引擎过滤。
           const targets = state.operatives
             .filter((o) => o.team !== team && o.deployed && o.woundsCurrent > 0)

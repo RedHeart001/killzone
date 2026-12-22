@@ -59,7 +59,7 @@ import {
   hasInterveningLightOrHeavyTerrainToEdge,
   neutralKillzoneEdges,
 } from "./missionGeometry";
-import { ignoresInjuredStats } from "./ploys";
+import { adaptiveTacticsError, applyAdaptiveTacticsSwap, ignoresInjuredStats } from "./ploys";
 import { MARK_OF_CHAOS_KEYWORDS, markMoveBonusIn } from "./marks";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
@@ -71,6 +71,7 @@ import {
 } from "./teleport";
 import type {
   Action,
+  CombatDoctrineId,
   ActionSpec,
   AccessPointFeature,
   DamageObserver,
@@ -81,6 +82,7 @@ import type {
   SpendCpReason,
   Weapon,
 } from "./types";
+import { COMBAT_DOCTRINE_IDS } from "./types";
 import {
   grantsBreachDiscount,
   hasRule,
@@ -1978,14 +1980,48 @@ export function passGambit(teamId: string, id = `flow:passGambit:${teamId}`): Ac
   };
 }
 
+/** `strategicGambit` 的可选参数（Stage 64 §70：Doctrine / Adaptive Tactics 选择项）。 */
+export interface StrategicGambitOptions {
+  id?: string;
+  /** COMBAT DOCTRINE：选择的 Doctrine。 */
+  doctrine?: CombatDoctrineId;
+  /** ADAPTIVE TACTICS：被替换的副战规与替代者。 */
+  tacticFrom?: string;
+  tacticTo?: string;
+}
+
 /** 使用一个 STRATEGIC GAMBIT（strategy ploy）：1CP，每个 ploy 每 TP 每方限一次。 */
 export function strategicGambit(
   teamId: string,
   ployId: string,
   params: RuleParams,
-  id = `flow:gambit:${teamId}:${ployId}`,
+  idOrOptions?: string | StrategicGambitOptions,
 ): Action {
-  const spec: ActionSpec = { id, kind: "strategic_gambit", actorId: teamId, ployId };
+  const options: StrategicGambitOptions =
+    typeof idOrOptions === "string"
+      ? { id: idOrOptions }
+      : idOrOptions !== undefined
+        ? idOrOptions
+        : {};
+  const doctrine = ployId === "combat_doctrine" ? options.doctrine : undefined;
+  const tacticFrom = ployId === "adaptive_tactics" ? options.tacticFrom : undefined;
+  const tacticTo = ployId === "adaptive_tactics" ? options.tacticTo : undefined;
+  const suffix =
+    doctrine !== undefined
+      ? `:${doctrine}`
+      : tacticFrom !== undefined && tacticTo !== undefined
+        ? `:${tacticFrom}:${tacticTo}`
+        : "";
+  const id = options.id ?? `flow:gambit:${teamId}:${ployId}${suffix}`;
+  const spec: ActionSpec = {
+    id,
+    kind: "strategic_gambit",
+    actorId: teamId,
+    ployId,
+    ...(doctrine !== undefined ? { doctrine } : {}),
+    ...(tacticFrom !== undefined ? { tacticFrom } : {}),
+    ...(tacticTo !== undefined ? { tacticTo } : {}),
+  };
   return {
     id,
     kind: "strategic_gambit",
@@ -1996,6 +2032,13 @@ export function strategicGambit(
     canExecute(state) {
       if (state.activeTeam !== teamId) return false;
       if ((state.gambitsUsed[teamId] ?? []).includes(ployId)) return false;
+      if (doctrine !== undefined && !(COMBAT_DOCTRINE_IDS as readonly string[]).includes(doctrine)) {
+        return false;
+      }
+      if (ployId === "combat_doctrine" && doctrine === undefined) return false;
+      if (ployId === "adaptive_tactics") {
+        if (adaptiveTacticsError(state, teamId, tacticFrom, tacticTo) !== null) return false;
+      }
       return (state.cp[teamId] ?? 0) >= params.ployCostCp;
     },
     apply(state) {
@@ -2004,6 +2047,11 @@ export function strategicGambit(
         ...next.gambitsUsed,
         [teamId]: [...(next.gambitsUsed[teamId] ?? []), ployId],
       };
+      if (ployId === "combat_doctrine" && doctrine !== undefined) {
+        next.combatDoctrine = { ...(next.combatDoctrine ?? {}), [teamId]: doctrine };
+      } else if (ployId === "adaptive_tactics" && tacticFrom !== undefined && tacticTo !== undefined) {
+        applyAdaptiveTacticsSwap(next, teamId, tacticFrom, tacticTo);
+      }
       next.gambitPassed = { ...next.gambitPassed, [teamId]: false };
       next.activeTeam = otherTeam(next, teamId);
       return next;
@@ -2017,6 +2065,8 @@ export interface FirefightPloyOptions {
   targetId?: string;
   /** Unending Bloodshed 选择的未结算成功骰。 */
   success?: "normal" | "critical";
+  /** ADJUST DOCTRINE 改选的 COMBAT DOCTRINE（Stage 64 §70）。 */
+  doctrine?: CombatDoctrineId;
   /** 动作 id；未提供时按 team/ploy/target 生成。 */
   id?: string;
 }
@@ -2040,11 +2090,12 @@ export function firefightPloy(
     typeof idOrOptions === "object" && idOrOptions !== null ? idOrOptions : maybeOptions;
   const targetId = options?.targetId;
   const success = ployId === "unending_bloodshed" ? options?.success : undefined;
+  const doctrine = ployId === "adjust_doctrine" ? options?.doctrine : undefined;
   const id =
     idOption ??
     `flow:firefightPloy:${teamId}:${ployId}${targetId !== undefined ? `:${targetId}` : ""}${
       success !== undefined ? `:${success}` : ""
-    }`;
+    }${doctrine !== undefined ? `:${doctrine}` : ""}`;
   const spec: ActionSpec = {
     id,
     kind: "firefight_ploy",
@@ -2052,6 +2103,7 @@ export function firefightPloy(
     ployId,
     ...(targetId !== undefined ? { targetId } : {}),
     ...(success !== undefined ? { success } : {}),
+    ...(doctrine !== undefined ? { doctrine } : {}),
   };
   return {
     id,
@@ -2078,11 +2130,16 @@ export function firefightPloy(
               : pending.defenderCriticals;
         if (count <= 0) return false;
       }
-      return firefightPloyTriggerError(state, teamId, ployId, targetId, success) === null;
+      return (
+        firefightPloyTriggerError(state, teamId, ployId, targetId, success, doctrine) === null
+      );
     },
     apply(state, ctx2) {
       const next = cloneState(state);
-      if (ployId === "unending_bloodshed") {
+      if (ployId === "adjust_doctrine") {
+        if (doctrine === undefined) return { aborted: true, reason: "Adjust Doctrine 未指定 Doctrine" };
+        next.combatDoctrine = { ...(next.combatDoctrine ?? {}), [teamId]: doctrine };
+      } else if (ployId === "unending_bloodshed") {
         if (success === undefined) return { aborted: true, reason: "Unending Bloodshed 未选择成功骰" };
         settleUnendingBloodshed(next, success, ctx2.damageObserver);
       } else if (ployId === "mutability_and_change") {

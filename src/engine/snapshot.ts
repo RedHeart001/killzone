@@ -1,7 +1,7 @@
 import { checkActionSpec, specMatchesStepMeta } from "./actionSpec";
 import { auditState } from "./audit";
 import { canonicalize, hashJson, stateHash } from "./canonical";
-import { isChapterTacticId } from "./chapterTactics";
+import { CHAPTER_TACTIC_IDS, isChapterTacticId } from "./chapterTactics";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import {
   ACTION_KINDS,
@@ -683,6 +683,31 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     );
     for (const team of teams) {
       stringArrayAt(firefightPloysUsed[team], `state.firefightPloysUsed.${team}`);
+    }
+  }
+  if (state.combatDoctrine !== undefined) {
+    const path = "state.combatDoctrine";
+    const record = recordAt(state.combatDoctrine, path);
+    for (const [team, value] of Object.entries(record)) {
+      if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${team}`);
+      oneOfAt(value, ["devastator", "tactical", "assault"] as const, `${path}.${team}`);
+    }
+  }
+  if (state.adaptiveTactics !== undefined) {
+    const path = "state.adaptiveTactics";
+    const record = recordAt(state.adaptiveTactics, path);
+    for (const [team, value] of Object.entries(record)) {
+      if (!teams.includes(team)) throw new SnapshotError(`快照字段 ${path} 含未知阵营 ${team}`);
+      const swap = recordAt(value, `${path}.${team}`);
+      const from = nonEmptyStringAt(swap.from, `${path}.${team}.from`);
+      const to = nonEmptyStringAt(swap.to, `${path}.${team}.to`);
+      if (!(CHAPTER_TACTIC_IDS as readonly string[]).includes(from)) {
+        throw new SnapshotError(`快照字段 ${path}.${team}.from 非法 Chapter Tactic：${from}`);
+      }
+      if (!(CHAPTER_TACTIC_IDS as readonly string[]).includes(to)) {
+        throw new SnapshotError(`快照字段 ${path}.${team}.to 非法 Chapter Tactic：${to}`);
+      }
+      if (from === to) throw new SnapshotError(`快照字段 ${path}.${team} 的 from 与 to 不能相同`);
     }
   }
   if (state.movedThisTp !== undefined) {

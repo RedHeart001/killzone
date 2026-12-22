@@ -1,3 +1,4 @@
+import { isChapterTacticId } from "./chapterTactics";
 import type { GameState, Operative, TeamId, Weapon } from "./types";
 
 /**
@@ -149,4 +150,91 @@ export function implacableDefenceMods(
     }
   }
   return { piercing, piercingCrits };
+}
+
+
+/**
+ * ADAPTIVE TACTICS（[AOD] p.6，Stage 64 §70）：校验副 Chapter Tactic 改选参数。
+ * 口径：只允许替换该阵营 AOD 干员当前拥有、且不是仅剩一项的 Chapter Tactic；
+ * 新战规不能与现有任一战规重复（避免与主战规重复）；每方每 TP 仅一次（由 gambitsUsed 保证）。
+ */
+export function adaptiveTacticsError(
+  state: GameState,
+  teamId: TeamId,
+  from: unknown,
+  to: unknown,
+): string | null {
+  if (!state.teams.includes(teamId)) return `未知阵营 ${teamId}`;
+  if (typeof from !== "string" || !isChapterTacticId(from)) {
+    return "Adaptive Tactics 需要指定当前拥有的副 Chapter Tactic";
+  }
+  if (typeof to !== "string" || !isChapterTacticId(to)) {
+    return "Adaptive Tactics 需要指定合法的新的 Chapter Tactic";
+  }
+  if (from === to) return "Adaptive Tactics 的新旧 Chapter Tactic 不能相同";
+  const ops = state.operatives.filter(
+    (o) => o.team === teamId && o.keywords.includes("ANGEL OF DEATH"),
+  );
+  if (ops.length === 0) return "Adaptive Tactics 只能用于有 ANGEL OF DEATH 干员的阵营";
+  const withFrom = ops.filter((o) => (o.chapterTactics ?? []).includes(from));
+  if (withFrom.length === 0) return `该阵营没有 Chapter Tactic：${from}`;
+  if (withFrom.some((o) => (o.chapterTactics ?? []).length < 2)) {
+    return "Adaptive Tactics 需要该干员已选择主、副两项 Chapter Tactic";
+  }
+  if (ops.some((o) => (o.chapterTactics ?? []).includes(to))) {
+    return `该阵营已经拥有 Chapter Tactic：${to}`;
+  }
+  return null;
+}
+
+/** 应用 ADAPTIVE TACTICS 的临时改写（改写该阵营 AOD 干员的 chapterTactics，并记录原值以便 TP 结束时还原）。 */
+export function applyAdaptiveTacticsSwap(
+  state: GameState,
+  teamId: TeamId,
+  from: string,
+  to: string,
+): void {
+  for (const op of state.operatives) {
+    if (op.team !== teamId || !op.chapterTactics || !op.chapterTactics.includes(from)) continue;
+    op.chapterTactics = op.chapterTactics.map((id) => (id === from ? to : id)).sort();
+  }
+  state.adaptiveTactics = {
+    ...(state.adaptiveTactics ?? {}),
+    [teamId]: { from, to },
+  };
+}
+
+/** 进入下一 TP 时还原 ADAPTIVE TACTICS 的临时改写并清除记录（无记录时不改状态）。 */
+export function revertAdaptiveTactics(state: GameState): void {
+  const records = state.adaptiveTactics;
+  if (records === undefined) return;
+  for (const [teamId, swap] of Object.entries(records)) {
+    for (const op of state.operatives) {
+      if (op.team !== teamId || !op.chapterTactics || !op.chapterTactics.includes(swap.to)) continue;
+      op.chapterTactics = op.chapterTactics
+        .map((id) => (id === swap.to ? swap.from : id))
+        .sort();
+    }
+  }
+  delete state.adaptiveTactics;
+}
+
+/**
+ * COMBAT DOCTRINE（[AOD] p.6，Stage 64 §70）：
+ * Devastator：射击 6″ 以外目标 → Balanced；Tactical：射击 6″ 以内 → Balanced。
+ * 仅对友方 ANGEL OF DEATH 干员的射击生效；距离按 baseGap（与其它射击判定同口径）。
+ */
+export function doctrineAppliesToShoot(state: GameState, op: Operative, gapIn: number): boolean {
+  if (!op.keywords.includes("ANGEL OF DEATH")) return false;
+  const doctrine = state.combatDoctrine?.[op.team];
+  if (doctrine === "devastator") return gapIn > 6;
+  if (doctrine === "tactical") return gapIn <= 6;
+  return false;
+}
+
+/** Assault Doctrine：友方 ANGEL OF DEATH 干员 fighting 或 retaliating 时武器获 Balanced。 */
+export function doctrineAppliesToFight(state: GameState, op: Operative): boolean {
+  return (
+    op.keywords.includes("ANGEL OF DEATH") && state.combatDoctrine?.[op.team] === "assault"
+  );
 }

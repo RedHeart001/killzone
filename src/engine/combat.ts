@@ -5,6 +5,8 @@ import type { RuleParams } from "./params";
 import {
   aodIndomitusRetain,
   bloodForBloodGodFirstStrike,
+  doctrineAppliesToFight,
+  doctrineAppliesToShoot,
   fickleFatesDefenceRetain,
   ignoresInjuredStats,
   implacableDefenceMods,
@@ -102,6 +104,31 @@ function fickleFatesAttackWeapon(
     return { ...weapon, rules: [...weapon.rules, { type: "relentless" }] };
   }
   return { ...weapon, rules: [...weapon.rules, { type: "balanced" }] };
+}
+
+/** 武器若尚无 Balanced 则追加 Balanced（临时副本；不改武器数据）。 */
+function withBalancedRule(weapon: Weapon): Weapon {
+  if (hasRule(weapon, "balanced")) return weapon;
+  return { ...weapon, rules: [...weapon.rules, { type: "balanced" }] };
+}
+
+/** COMBAT DOCTRINE（[AOD] p.6，Stage 64 §70）：射击时按距离给予 Balanced（Devastator >6″ / Tactical ≤6″）。 */
+function aodDoctrineShootWeapon(
+  state: GameState,
+  attacker: Operative,
+  target: Operative,
+  weapon: Weapon,
+): Weapon {
+  if (weapon.kind !== "ranged") return weapon;
+  if (!doctrineAppliesToShoot(state, attacker, baseGap(attacker, target))) return weapon;
+  return withBalancedRule(weapon);
+}
+
+/** COMBAT DOCTRINE Assault：AOD 干员 fighting 或 retaliating 时近战武器获 Balanced。 */
+function aodDoctrineFightWeapon(state: GameState, op: Operative, weapon: Weapon): Weapon {
+  if (weapon.kind !== "melee") return weapon;
+  if (!doctrineAppliesToFight(state, op)) return weapon;
+  return withBalancedRule(weapon);
 }
 
 /** BLOOD FOR THE BLOOD GOD（[LG] p.6, p.11）第二段：友方 LEGIONARY KHORNE 近战武器两值 Dmg +1（上限 7）。 */
@@ -828,7 +855,12 @@ export function resolveShootSequence(
     : weapon;
   const attackWeapon = markAttackWeapon(
     attacker,
-    fickleFatesAttackWeapon(state, attacker, target, auraWeapon),
+    aodDoctrineShootWeapon(
+      state,
+      attacker,
+      target,
+      fickleFatesAttackWeapon(state, attacker, target, auraWeapon),
+    ),
     target,
   );
   // QUICKSILVER SPEED 第二段：移动过的友方 LEGIONARY SLAANESH 被 6" 外射击时，敌方武器 Hit 变差 1；
@@ -1292,7 +1324,12 @@ function shootEffectiveWeapons(
     : baseWeapon;
   const attackWeapon = markAttackWeapon(
     attacker,
-    fickleFatesAttackWeapon(state, attacker, target, auraWeapon),
+    aodDoctrineShootWeapon(
+      state,
+      attacker,
+      target,
+      fickleFatesAttackWeapon(state, attacker, target, auraWeapon),
+    ),
     target,
   );
   return { auraWeapon, attackWeapon };
@@ -2240,8 +2277,16 @@ function rollFightPools(
     quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !attackerInjured ? 1 : 0;
   const defenderHitWorsen =
     quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !defenderInjured ? 1 : 0;
-  const attackerMarkWeapon = markAttackWeapon(attacker, attackerFightWeapon, defender);
-  const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
+  const attackerMarkWeapon = markAttackWeapon(
+    attacker,
+    aodDoctrineFightWeapon(state, attacker, attackerFightWeapon),
+    defender,
+  );
+  const defenderMarkWeapon = markAttackWeapon(
+    defender,
+    aodDoctrineFightWeapon(state, defender, defenderWeapon),
+    attacker,
+  );
   const attackerBundle = rollAttackDiceWithPool(
     attacker,
     attackerMarkWeapon,

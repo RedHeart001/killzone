@@ -566,6 +566,13 @@ function rollWindowDiceSummary(window: NonNullable<GameState["pendingRollWindow"
   return `${entry.pool === "defence" ? "防御骰" : "攻击骰"}：${parts.join(" ") || "无可重掷骰子"}`;
 }
 
+function doctrineLabel(doctrine: string): string {
+  if (doctrine === "devastator") return "Devastator Doctrine";
+  if (doctrine === "tactical") return "Tactical Doctrine";
+  if (doctrine === "assault") return "Assault Doctrine";
+  return doctrine;
+}
+
 export function describeAction(action: Action, state: GameState, params: RuleParams): string {
   const spec = actionSpecOf(action);
   const actor = actorDisplay(state, action.actorId);
@@ -662,15 +669,26 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `结束 ${actor} 的激活`;
     case "spend_cp":
       return `${actor} 花费 ${spec.cpCost}CP（${spec.reason}）`;
-    case "strategic_gambit":
-      return `${teamLabel(action.actorId)} 使用战略诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}`;
+    case "strategic_gambit": {
+      const detail =
+        spec.doctrine !== undefined
+          ? `（选择 ${doctrineLabel(spec.doctrine)}）`
+          : spec.tacticFrom !== undefined && spec.tacticTo !== undefined
+            ? `（副 Chapter Tactic：${spec.tacticFrom.toUpperCase()} → ${spec.tacticTo.toUpperCase()}）`
+            : "";
+      return `${teamLabel(action.actorId)} 使用战略诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${detail}`;
+    }
     case "firefight_ploy": {
       const target = spec.targetId !== undefined ? `（目标：${targetDisplay(state, spec.targetId)}）` : "";
       const success =
         spec.ployId === "unending_bloodshed" && spec.success !== undefined
           ? `（用 ${spec.success} success 反击）`
           : "";
-      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${target}${success}`;
+      const doctrine =
+        spec.ployId === "adjust_doctrine" && spec.doctrine !== undefined
+          ? `（改选为 ${doctrineLabel(spec.doctrine)}）`
+          : "";
+      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${target}${success}${doctrine}`;
     }
     case "infernal_pact":
       return `${actor} 使用 Infernal Pact：Mark → ${spec.mark}`;

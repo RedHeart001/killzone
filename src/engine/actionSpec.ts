@@ -31,10 +31,12 @@ import {
   startDeployment,
   strategicGambit,
 } from "./actions";
+import { CHAPTER_TACTIC_IDS, isChapterTacticId } from "./chapterTactics";
 import { BOARD_EDGES, type BoardEdge } from "./dropZone";
 import { MARK_OF_CHAOS_KEYWORDS } from "./marks";
 import type { RuleParams } from "./params";
 import { getUniqueAbility, uniqueAction, type UniqueAbilityRegistry } from "./unique";
+import { COMBAT_DOCTRINE_IDS } from "./types";
 import type { Action, ActionKind, ActionSpec, Point, SpendCpReason } from "./types";
 
 /** 回放/动作参数相关错误（replay 层抛出，与 SnapshotError 区分）。 */
@@ -368,7 +370,44 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       break;
     }
     case "strategic_gambit": {
-      spec = { ...spec, ployId: c.nonEmptyString(raw.ployId, "action.ployId") };
+      const ployId = c.nonEmptyString(raw.ployId, "action.ployId");
+      const doctrine =
+        raw.doctrine === undefined
+          ? undefined
+          : c.oneOf(raw.doctrine, COMBAT_DOCTRINE_IDS, "action.doctrine");
+      const tacticFrom = c.optionalNonEmptyString(raw.tacticFrom, "action.tacticFrom");
+      const tacticTo = c.optionalNonEmptyString(raw.tacticTo, "action.tacticTo");
+      if (doctrine !== undefined && ployId !== "combat_doctrine") {
+        c.fail("action.doctrine 仅 combat_doctrine 可用");
+      }
+      if ((tacticFrom !== undefined || tacticTo !== undefined) && ployId !== "adaptive_tactics") {
+        c.fail("action.tacticFrom / action.tacticTo 仅 adaptive_tactics 可用");
+      }
+      if (ployId === "adaptive_tactics") {
+        if (tacticFrom === undefined || tacticTo === undefined) {
+          c.fail("adaptive_tactics 需要同时提供 action.tacticFrom 与 action.tacticTo");
+        } else {
+          if (!isChapterTacticId(tacticFrom)) {
+            c.fail(`action.tacticFrom 非法 Chapter Tactic：${String(tacticFrom)}`);
+          }
+          if (!isChapterTacticId(tacticTo)) {
+            c.fail(`action.tacticTo 非法 Chapter Tactic：${String(tacticTo)}`);
+          }
+          if (tacticFrom === tacticTo) {
+            c.fail("action.tacticFrom 与 action.tacticTo 不能相同");
+          }
+          if (!CHAPTER_TACTIC_IDS.includes(tacticFrom as never)) {
+            c.fail(`action.tacticFrom 非法 Chapter Tactic：${String(tacticFrom)}`);
+          }
+        }
+      }
+      spec = {
+        ...spec,
+        ployId,
+        ...(doctrine !== undefined ? { doctrine } : {}),
+        ...(tacticFrom !== undefined ? { tacticFrom } : {}),
+        ...(tacticTo !== undefined ? { tacticTo } : {}),
+      };
       break;
     }
     case "firefight_ploy": {
@@ -381,11 +420,19 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       if (success !== undefined && ployId !== "unending_bloodshed") {
         c.fail("action.success 仅 unending_bloodshed 可用");
       }
+      const doctrine =
+        raw.doctrine === undefined
+          ? undefined
+          : c.oneOf(raw.doctrine, COMBAT_DOCTRINE_IDS, "action.doctrine");
+      if (doctrine !== undefined && ployId !== "adjust_doctrine") {
+        c.fail("action.doctrine 仅 adjust_doctrine 可用");
+      }
       spec = {
         ...spec,
         ployId,
         ...(targetId !== undefined ? { targetId } : {}),
         ...(success !== undefined ? { success } : {}),
+        ...(doctrine !== undefined ? { doctrine } : {}),
       };
       break;
     }
@@ -526,7 +573,12 @@ export function actionFromSpec(
     case "choose_initiative":
       return chooseInitiative(spec.actorId, spec.chosenTeam, params, spec.id);
     case "strategic_gambit":
-      return strategicGambit(spec.actorId, spec.ployId, params, spec.id);
+      return strategicGambit(spec.actorId, spec.ployId, params, {
+        id: spec.id,
+        ...(spec.doctrine !== undefined ? { doctrine: spec.doctrine } : {}),
+        ...(spec.tacticFrom !== undefined ? { tacticFrom: spec.tacticFrom } : {}),
+        ...(spec.tacticTo !== undefined ? { tacticTo: spec.tacticTo } : {}),
+      });
     case "firefight_ploy":
       return firefightPloy(
         spec.actorId,
@@ -536,6 +588,7 @@ export function actionFromSpec(
         {
           ...(spec.targetId !== undefined ? { targetId: spec.targetId } : {}),
           ...(spec.success !== undefined ? { success: spec.success } : {}),
+          ...(spec.doctrine !== undefined ? { doctrine: spec.doctrine } : {}),
         },
       );
     case "infernal_pact":

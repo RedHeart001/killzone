@@ -64,7 +64,7 @@ describe("Stage 62 数据与 Strategy 使用（§68，[AOD] p.6）", () => {
     expect(ployDisplayName("angels_of_death", "and_they_shall_know_no_fear")).toBe(
       "AND THEY SHALL KNOW NO FEAR",
     );
-    expect(ployDisplayName("angels_of_death", "combat_doctrine")).toContain("效果未接入");
+    expect(ployDisplayName("angels_of_death", "wrath_of_vengeance")).toContain("效果未接入");
 
     const state = base({
       subPhase: "strategy",
@@ -80,21 +80,20 @@ describe("Stage 62 数据与 Strategy 使用（§68，[AOD] p.6）", () => {
     const ids = gambits.map((a) =>
       a.spec?.kind === "strategic_gambit" ? a.spec.ployId : "",
     );
-    expect(ids.sort()).toEqual(["and_they_shall_know_no_fear", "indomitus"]);
+    // Stage 64 起 COMBAT DOCTRINE（3 种 Doctrine 变体）亦已接入；ADAPTIVE TACTICS 需要已选副战规才生成候选
+    expect([...new Set(ids)].sort()).toEqual([
+      "and_they_shall_know_no_fear",
+      "combat_doctrine",
+      "indomitus",
+    ]);
+    expect(ids.filter((id) => id === "combat_doctrine")).toHaveLength(3);
     const noFear = gambits.find(
       (a) => a.spec?.kind === "strategic_gambit" && a.spec.ployId === "and_they_shall_know_no_fear",
     )!;
     expect(actionCostText(noFear, state, PARAMS)).toBe("1CP");
     expect(describeAction(noFear, state, PARAMS)).toContain("AND THEY SHALL KNOW NO FEAR");
-    // 未接入的 AOD strategy ploy 不出现在候选里
-    expect(
-      legal.some(
-        (a) =>
-          a.kind === "strategic_gambit" &&
-          a.spec?.kind === "strategic_gambit" &&
-          (a.spec.ployId === "combat_doctrine" || a.spec.ployId === "adaptive_tactics"),
-      ),
-    ).toBe(false);
+    // 缺少副 Chapter Tactic 的 AOD 阵营不生成 ADAPTIVE TACTICS 候选（由参数校验与引擎闸门共同保证）
+    expect(ids).not.toContain("adaptive_tactics");
   });
 
   it("Strategy gambit 提交：扣 1CP、写 strategic_gambit 台账与 gambitsUsed、交换行动方；同 TP 再用被拒", () => {

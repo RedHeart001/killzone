@@ -2907,3 +2907,44 @@
 - UI（jsdom）：防御骰窗口显示 1CP 的 TRANSHUMAN PHYSIOLOGY 按钮，点击后扣 CP、写 `firefightPloysUsed`、转换骰子。
 - 同步更新 `tests/m9AodPloys.test.ts` 的 implemented 列表与 `tests/m9AodNoFear.test.ts` 的 AOD Strategy 候选期望（追加 `indomitus`）。
 - `pnpm typecheck`、`pnpm test`（80 文件 809 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 70. M9 打磨切片：Angels of Death COMBAT DOCTRINE / ADJUST DOCTRINE / ADAPTIVE TACTICS（Stage 64，已实现）
+
+依据：`[AOD] p.6` 左栏三条 ploy 原文：
+- COMBAT DOCTRINE（Strategy，1CP）：「Select one COMBAT DOCTRINE from those presented below. Whenever a friendly ANGEL OF DEATH operative is X, its weapons have the Balanced weapon rule. X is the COMBAT DOCTRINE you selected. • Devastator Doctrine: Shooting an operative more than 6\" from it. • Tactical Doctrine: Shooting an operative within 6\" of it. • Assault Doctrine: Fighting or retaliating.」
+- ADJUST DOCTRINE（Firefight，1CP）：「Use this firefight ploy during a friendly ANGEL OF DEATH operative's activation, before or after it performs an action. If you've used the Combat Doctrine strategy ploy during this turning point, change the COMBAT DOCTRINE you selected.」
+- ADAPTIVE TACTICS（Strategy，1CP）：「Change your secondary CHAPTER TACTIC. Note this ploy only lasts until the end of the turning point, at which point your original secondary CHAPTER TACTIC returns.」
+
+### 70.1 状态与动作模型
+
+- `src/engine/types.ts`：新增 `COMBAT_DOCTRINE_IDS = ["devastator","tactical","assault"]`、`CombatDoctrineId`、`AdaptiveTacticSwap`；`GameState` 新增可选 `combatDoctrine?: Record<TeamId, CombatDoctrineId>` 与 `adaptiveTactics?: Record<TeamId, { from, to }>`（旧状态不含键，哈希不变）。
+- `ActionSpec`：`strategic_gambit` 新增条件可选 `doctrine?: CombatDoctrineId`（仅 `combat_doctrine` 可用）与 `tacticFrom?/tacticTo?`（仅 `adaptive_tactics` 可用，须成对且为合法 Chapter Tactic 且不相同）；`firefight_ploy` 新增条件可选 `doctrine?: CombatDoctrineId`（仅 `adjust_doctrine` 可用）。`checkActionSpec` / `actionFromSpec` 全接入；`strategicGambit` / `firefightPloy` 工厂支持选项对象并生成带后缀的动作 id。
+- 行动效果：
+  - `strategic_gambit("combat_doctrine", { doctrine })`：写 `gambitsUsed`（每 TP 每方一次）、`combatDoctrine[team] = doctrine`；缺 Doctrine 被闸门/canExecute 拒绝。
+  - `strategic_gambit("adaptive_tactics", { tacticFrom, tacticTo })`：`adaptiveTacticsError` 校验（from 为队伍 AOD 干员当前拥有且其战规数 ≥ 2 的项——即副战规；to 为合法且未拥有的战规；双方 AOD 干员均有 from、均不含 to），通过后由 `applyAdaptiveTacticsSwap` 改写该阵营所有 AOD 干员的 `chapterTactics`（from → to，排序）并记录 `adaptiveTactics[team] = { from, to }`。
+  - `firefight_ploy("adjust_doctrine", { doctrine })`：`firefightPloyTriggerError` 校验 Firefight 子阶段、非 guardWindow/pendingMove/counteracting、当前激活者为该阵营 AOD 干员、本 TP 已用 `combat_doctrine` 且 `combatDoctrine[team]` 存在、本 TP 未用过调整、doctrine 合法且不同于当前值；成功扣 1CP（`cpReason: "firefight_ploy"`）、写 `firefightPloysUsed` 并更新 `combatDoctrine[team]`。
+- TP 结束（`enterTurningPoint`）：`revertAdaptiveTactics` 把 `adaptiveTactics` 记录的 `to` 还原为 `from`（排序）后删除该键；`combatDoctrine` 删除。旧状态无键时不改写。
+
+### 70.2 Balanced 效果（[AOD] p.6）
+
+- 统一临时副本追加 Balanced（`withBalancedRule`，不改武器数据、不改状态），只在本次攻击掷骰生效：
+  - 射击（`doctrineAppliesToShoot`）：友方 AOD 干员 `Shoot` 时，Devastator 且 `baseGap > 6″`，或 Tactical 且 `baseGap <= 6″` → 本次远程武器副本追加 Balanced；接入 `shootEffectiveWeapons`（窗口/分段路径）与 `resolveShootSequence`（一次性路径）。
+  - 近战（`doctrineAppliesToFight`）：Assault 且友方 AOD 干员作为攻击方 fighting 或防守方 retaliating 时，其近战武器副本追加 Balanced；接入 `rollFightPools`（一次与窗口路径共用的掷骰阶段）。
+- 与其它规则：`fickleFatesAttackWeapon` 先结算（Balanced/Relentless 判定不受 Doctrine 影响）；Doctrine 追加在 Fickle Fates 之后且仅当武器尚无 Balanced；`markAttackWeapon`（Marks）在后照常。AI 不主动选择 Strategy/Firefight ploy，AI 效用未建模 Doctrine（与既有「AI 不主动用 ploy」口径一致，记录为已知简化）。
+
+### 70.3 界面与快照
+
+- `src/ui/engineBridge.ts`：`ployCandidates` 的 Strategy 分支为 `combat_doctrine` 生成三种 Doctrine 候选；为 `adaptive_tactics` 生成「当前可替换战规 × 未持有的其它合法战规」候选（缺副战规时不生成）；Firefight 分支为 `adjust_doctrine` 生成与当前 Doctrine 不同的候选。
+- `src/ui/viewModel.ts`：`describeAction` 对 strategic_gambit 追加「（选择 Devastator Doctrine）」/「（副 Chapter Tactic：HARDY → MOBILE）」；对 adjust_doctrine 追加「（改选为 Tactical Doctrine）」；成本均为 1CP。
+- `src/engine/snapshot.ts`：`validateState` 校验 `combatDoctrine`（键为已知阵营、值为三种 Doctrine 之一）与 `adaptiveTactics`（键为已知阵营、from/to 为合法且不同的 Chapter Tactic）；畸形快照被拒绝。
+
+### 70.4 测试与验收（新增 `tests/m9AodDoctrines.test.ts` 8 项 + `tests/m9AodDoctrinesUi.test.tsx` 1 项；全量 82 文件 818 项）
+
+- 数据：三条 ploy implemented；AOD Strategy 候选提供 3 种 Doctrine 变体与 12 条 adaptive 变体（成本/描述）；ActionSpec 校验与重建（缺/非法 doctrine、错误 ploy 携带 doctrine、adaptive 缺一参数/相同/非法战规均拒绝）。
+- COMBAT DOCTRINE：提交扣 1CP、写台账与 `gambitsUsed`/`combatDoctrine`、交换行动方、重复拒绝、缺 Doctrine 拒绝且哈希不变。
+- 效果：Devastator 远射（≥7″）获 Balanced（多 1 次失败重掷，`rolledValues` 5 颗）而近距离不生效、非 AOD 不生效；Tactical 近距离生效远距离不生效；Assault 攻击方 fighting 与防守方 retaliating 均获 Balanced（伤害/骰序断言 + 无 Doctrine 对照）。
+- ADJUST DOCTRINE：合法改选扣 CP、写 `firefight_ploy` 台账/`firefightPloysUsed`、更新 `combatDoctrine`、候选与描述/成本；未用 Combat Doctrine、反制中、非 AOD 激活、已用、同 Doctrine、缺 Doctrine、CP 不足、错误阵营均拒绝且哈希不变。
+- ADAPTIVE TACTICS：提交改写全部 AOD 干员 `chapterTactics` 并记录原值；进入下一 TP 还原并清除 `adaptiveTactics`/`combatDoctrine`；非法 from/to/同值/缺副战规/非 AOD 均拒绝且哈希不变。
+- 快照/重放：含 `combatDoctrine` 与 `adaptiveTactics` 的窗口状态导出导入哈希一致、逐步 `replayGame` 一致；畸形状态被拒；旧状态不含新键。
+- UI（jsdom）：Strategy 轮次显示 COMBAT DOCTRINE 三变体与 ADAPTIVE TACTICS，点击 Devastator Doctrine 扣 1CP 并写入 `combatDoctrine` 与回放。
+- `pnpm typecheck`、`pnpm test`（82 文件 818 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。

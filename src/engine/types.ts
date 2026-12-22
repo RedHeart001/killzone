@@ -623,6 +623,17 @@ export interface FightRollWindowCommon {
 }
 
 export type PendingFightRollWindow = FightRollWindowCommon;
+/** Angels of Death 的 COMBAT DOCTRINE（[AOD] p.6，Stage 64 §70）。 */
+export const COMBAT_DOCTRINE_IDS = ["devastator", "tactical", "assault"] as const;
+export type CombatDoctrineId = (typeof COMBAT_DOCTRINE_IDS)[number];
+
+export interface AdaptiveTacticSwap {
+  /** 被替换的副 Chapter Tactic（原选择）。 */
+  from: string;
+  /** 本 TP 临时替代的 Chapter Tactic。 */
+  to: string;
+}
+
 export type PendingRollWindowState = PendingShootRollWindow | PendingFightRollWindow;
 
 export interface GameState {
@@ -677,6 +688,16 @@ export interface GameState {
    * 可选键：只在失能的 LEGIONARY KHORNE 尚有未结算成功、CP 足够且本 TP 未用时写入。
    */
   pendingUnendingBloodshed?: PendingUnendingBloodshedState;
+  /**
+   * COMBAT DOCTRINE（[AOD] p.6，Stage 64 §70）：本 TP 该阵营选定的 Doctrine；
+   * 由 Combat Doctrine / Adjust Doctrine 写入，进入下一 TP 时清除。可选键，按需写入。
+   */
+  combatDoctrine?: Record<TeamId, CombatDoctrineId>;
+  /**
+   * ADAPTIVE TACTICS（[AOD] p.6，Stage 64 §70）：本 TP 临时替换的副 Chapter Tactic；
+   * 使用时已改写该阵营干员的 `chapterTactics`，进入下一 TP 时按本文档还原并清除本键。
+   */
+  adaptiveTactics?: Record<TeamId, AdaptiveTacticSwap>;
   /**
    * 掷骰后响应窗口（Command Re-roll，Stage 61 §66）。可选键：只在掷骰后仍有可重掷骰子、
    * 相关方 CP 足够时写入；旧状态不含该键，状态哈希不变。与 pendingUnendingBloodshed 互斥。
@@ -870,7 +891,17 @@ export type ActionSpec =
       edge: "top" | "bottom" | "left" | "right";
     }
   | { id: string; kind: "choose_initiative"; actorId: string; chosenTeam: TeamId }
-  | { id: string; kind: "strategic_gambit"; actorId: string; ployId: string }
+  | {
+      id: string;
+      kind: "strategic_gambit";
+      actorId: string;
+      ployId: string;
+      /** COMBAT DOCTRINE：选择的 Doctrine（仅 combat_doctrine 可用）。 */
+      doctrine?: CombatDoctrineId;
+      /** ADAPTIVE TACTICS：被替换的副战规与替代者（仅 adaptive_tactics 可用）。 */
+      tacticFrom?: string;
+      tacticTo?: string;
+    }
   | {
       id: string;
       kind: "firefight_ploy";
@@ -880,6 +911,8 @@ export type ActionSpec =
       targetId?: string;
       /** Unending Bloodshed：选择一枚尚未结算的 normal / critical success 反击。 */
       success?: "normal" | "critical";
+      /** ADJUST DOCTRINE：改选后的 COMBAT DOCTRINE（仅 adjust_doctrine 可用）。 */
+      doctrine?: CombatDoctrineId;
     }
   | {
       /**

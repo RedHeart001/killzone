@@ -153,8 +153,8 @@ export const ANGEL_OF_DEATH_PLOYS: readonly TeamPloy[] = [
       "• Assault Doctrine: Fighting or retaliating.",
     ].join("\n"),
     source: "[AOD] p.6",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["balanced_vs_far_6", "balanced_vs_near_6", "balanced_fighting_retaliating"],
   },
   {
     id: "and_they_shall_know_no_fear",
@@ -177,8 +177,8 @@ export const ANGEL_OF_DEATH_PLOYS: readonly TeamPloy[] = [
     phase: "strategy",
     text: "Change your secondary CHAPTER TACTIC. Note this ploy only lasts until the end of the turning point, at which point your original secondary CHAPTER TACTIC returns.",
     source: "[AOD] p.6",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["temporary_swap_secondary_chapter_tactic"],
   },
   {
     id: "indomitus",
@@ -201,8 +201,8 @@ export const ANGEL_OF_DEATH_PLOYS: readonly TeamPloy[] = [
     phase: "firefight:activation",
     text: "Use this firefight ploy during a friendly ANGEL OF DEATH operative's activation, before or after it performs an action. If you've used the Combat Doctrine strategy ploy during this turning point, change the COMBAT DOCTRINE you selected.",
     source: "[AOD] p.6",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["change_combat_doctrine"],
   },
   {
     id: "transhuman_physiology",
