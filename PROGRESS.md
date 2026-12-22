@@ -21,6 +21,17 @@
 - **推送状态**：Stage 67 代码提交 `bead49f` 已提交（文档随本次提交）；待 `git push origin main`。
 - **当前分支**：`main`。
 
+## 0A. S3-0 设计探针（只分析，不改引擎；规则笔记 §74）
+
+> 记录时间：2026-12-23。按 `PLAN.md` §6 执行 S3 首个子阶段（设计探针/ go-no-go），产物为 `rules-notes.md` §74。
+
+- **已完成**：
+  - Approved Ops 2026 规则台账（Set Up 五步、Kill Op 等级表、9 Crit Ops、12 Tac Ops、Primary Op、6VP 上限、initiative 卡）来源：本地官方 Companion PDF（Hivesprawl 地形规则 + 地图键，p.5–9）+ Wahapedia 二手转录（任务规则全文，标注待官方卡包核对；Kill Op 表列头串联需还原）。
+  - 地形模型扩展最小方案：`TerrainFeature.parts?` 可选多层/多 kind part（Vantage/Ceiling/Accessible/Heavy/Light/Blocking/Electrified/Obscuring/Exposed/Insignificant），估算了 `coverProfile` / `isObscured` / 移动与 LOS 的影响范围；指出 Electrified 依赖缺失的攀爬/垂直模型。
+  - 地图评估：本地 PDF p.10–12 地图为图片（parsed 文本仅字母件号、无坐标）；本地无 PDF 渲染/图像工具链，未执行 Hivesprawl Map 1 栅格标定与叠加校验图。
+  - go/no-go 结论：**整体 NO-GO**（判据 ① 不满足、② 有条件、③ 未满足）；S3-1/S3-2/S3-3 暂停，待官方卡包原文 + 地图渲染/标定工具链，或用户确认接受二手文本并用合成地图启动 S3-1。
+- **提交**：随文档提交（见本节记录）。
+
 ## 1. 当前验证基线
 
 | 检查项 | 状态 |
@@ -230,7 +241,7 @@
 ### 后续推进顺序（Stage 67 后）
 
 - **规则线（PLAN.md Stage 61–67）已全部完成**：Stage 61A/61B、62、63、64、65、66（含补齐 §72A）、67 全部接入并通过验收。
-- **S3 任务模式线（PLAN.md §6）尚未开始**：S3-0 设计探针（Approved Ops 2026 规则台账、地形模型扩展方案、Hivesprawl Map 1 栅格标定样本、go/no-go 判据）→ S3-1 Approved Ops 核心框架（合成地图）→ S3-2 其余 Crit Op / Tac Op / initiative 卡 → S3-3 地形扩展 + 地图数据管线 + Hivesprawl 6 图 + 任务开局 UI。当前缺口：官方卡包原文（尤其 Tac Op 全文 / initiative 卡）需以 Wahapedia 二手转录标注；地图仅有图片需栅格标定；Hivesprawl 特殊地形规则（Electrified / Obscuring / 多层 Vantage 等）未建模；如无可靠坐标/资料，按 PLAN §6 go/no-go 可只推进合成地图框架。
+- **S3 任务模式线（PLAN.md §6）**：**S3-0 设计探针已完成（见 §0A / rules-notes §74），结论整体 NO-GO**，S3-1/S3-2/S3-3 未开始并暂停。解锁条件：官方 Approved Ops 2026 卡包/规则原文（或确认接受 Wahapedia 二手文本并逐项核对）与 PDF 渲染/栅格标定工具链；S3-1 可先用合成地图启动，S3-3 真实地图在可复核坐标前不启动（待核清单见 rules-notes §74.5）。
 - **其它未做**：通用装备整队选择与次数池（GRENADIER 目前为固有手雷）；Legionaries 数据卡能力；contest 几何校准（待官方核心书 PDF）；其余队伍。
 - 注：因 Stage 61 拆为 §66（61A）与 §67（61B），`PLAN.md` 中 Stage 62 起的 `rules-notes` 编号相应各顺延 +1；Stage 66 补齐记为 §72A，Stage 67 记为 §73。
 

@@ -3278,3 +3278,68 @@
 - CHAPTER VETERAN：Beta 默认军表 + veteran ⇒ 军士 3 项、其余 2 项，第三项 STEALTHY 在防御骰生效；`validateRoster` 拒绝重复/未知/非 AOD/无军士；非 Chapter Veteran 干员不追加、非 AOD 传入抛错；快照往返保留 3 项。
 - UI（jsdom）：Beta 切 AOD 显示额外战规下拉（Alpha 默认无）；只改草稿、日志/notice；与主/副重复被拒；点「新开一局」军士 3 项；导入快照回填额外战规且主/副不被第三项污染。
 - `pnpm typecheck`、`pnpm test`（90 文件 877 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 74. S3 任务模式线 · S3-0 设计探针与 go/no-go（只分析，不改引擎；2026-12-23）
+
+来源：
+- **本地官方 PDF**（最高可信度，gitignored）：`data/sources/official/missions/approved_ops_2026.pdf` 与 `data/parsed/approved-ops.txt`（12 页 Tournament Companion）——仅含赛事框架、Killzone: Hivesprawl 全部地形规则（p.5–7）、地图键（p.8–9）、6 张 Hivesprawl 地图页（p.10–12，**图片 + 1″ 网格 + 字母件号，无文本坐标**）。parsed 文本在 p.10–12 只抽出字母与标题，证实坐标必须从图像标定。
+- **二手转录（待官方卡包核对）**：Wahapedia `https://wahapedia.ru/kill-team3/the-rules/approved-ops-2026`（抓取日期 2026-12-23）——Approved Ops 2026 的 Set Up / Kill Op / 9 Crit Ops / 12 Tac Ops / Primary Op / 6VP 上限 / initiative 卡规则；该页 Kill Op 等级表在原网页列头串联，抓取结果的等级列顺序为还原推断，**必须用官方卡包核对**。
+- 本地 `data/sources/official/` 中**没有** Approved Ops 2026 实体卡包/地图折页原文；`core-rules-update-log.txt` 不含任务规则。
+
+### 74.1 Approved Ops 2026 规则台账（二手摘要，供 S3-1/S3-2 数据草案）
+
+**Set Up（5 步）**：① 选择 Kill Team、killzone/地形、**共同 Crit Op** 并布置 objective markers（除 Bheta-Decima 外均在地面；坐标系/归属按中线与领地划分为「己方目标标记 / 中央目标标记 / 对手目标标记」）；roll-off 胜者决定 initiative；先手者选 drop zone，对手获得 **Re-roll initiative 卡**。② Select Operatives：同时揭示；各选至多 4 项装备；双方起始 **2CP**；各从**己方 Kill Team 的 archetype** 中秘密选 1 项 **Tac Op**。③ Set Up Operatives：先手开始交替布置战前装备与 1/3 干员（Conceal）。④ Play the Battle：每 TP 掷先手（平手不重掷），**败者**从 TP2 起获得等于 TP 数的 initiative 卡（TP2 = +2/-2，TP3 = +3/-3，TP4 无卡；TP1 先手选 drop zone 后对手得 Re-roll 卡），从败者开始交替使用先手卡或 pass 直至连续 pass；修正可超出 1–6；Re-roll 取代此前全部修正；平手时「当前没有先手的一方」视为胜者；TP1 作为必需 STRATEGIC GAMBIT 双方秘密选择 **Primary Op**（Crit / Kill / Tac 三选一）；每项行动（Crit / Kill / Tac）每名玩家**至多 6VP**。⑤ End：同时揭示 Primary Op，按该 Op 已得分值**一半向上取整**追加 VP；VP 多者胜、平局 draw；一方场上无干员时另一方逐个打完剩余 TP。
+
+**Kill Op**：起始 kill grade 0；敌方干员失能累计达到阈值升到 1–5 级，每次升级 +1VP，终局时 kill grade 高于对手再 +1VP。等级阈值按**敌方初始干员数** 5–14 行（二手还原表见 §74.5，待官方核对；本项目现有两队初始均为 6 人 ⇒ 等级 1/2/3/4/5 阈值 1/2/3/5/6）。
+
+**9 个 Crit Ops**（每个含 1AP 任务动作与每 TP/终局 VP；任务动作通用限制：注明「第一回合内不可」「敌方 control range 内不可」按原文逐项）：
+1. **Secure**：Secure(1AP, 控制目标标记、TP1 不可、敌方 control range 内不可)；TP1 后每 TP 末：控制任意目标标记 +1VP，控制数多于对手再 +1VP。
+2. **Loot**：Loot(1AP, 控制、TP1 不可、敌方 control range 内不可、该标记本 TP 已被 loot 不可)；每次 Loot +1VP（每 TP 上限 2VP）。
+3. **Transmission**：Initiate Transmission(1AP, 控制、TP1 不可、敌方 control range 内不可)；每 TP 末：控制任意 transmitting 标记 +1VP、多于对手再 +1VP（注：核心引擎已实现 TRANSMISSION 任务动作与 transmitting VP 规则，S3-1 需按「每 TP 上限 6VP + 新标记规则」对齐）。
+4. **Align Data-Spirits**：TP1 后每 TP Ready step 己方控制标记 aligned；Convert Data-Spirit(1AP, 控制、TP1 不可、敌方 control range 内不可)：取消敌方 aligned 或使未 aligned 本 TP 己方 aligned；每 TP 末每个己方 aligned 标记 +1VP，上限 2VP/TP。
+5. **Sacred Ground**：TP1 后每 TP 末己方控制且未奉献的标记被奉献；Desecrate(1AP, 控制敌方已奉献标记、TP1 不可、敌方争夺该标记不可、敌方 control range 内不可)；每 TP 末每个己方奉献且控制的标记 +1VP，每次 Desecrate +1VP。
+6. **Key Extraction**：Extract Key(1AP, 控制**对手目标标记**、TP1 不可、敌方 control range 内不可、整场一次)：己方持有 Key 任务标记；携带者不能 Dash、不能被移出并重置于 >6″；VP：TP1 后每 TP 末控制标记多于对手 +1VP；每次 Extract Key +1VP；终局若己方争夺己方 Key 标记（未执行则对手目标标记）+1VP、控制则 +2VP。
+7. **Signal Pulse**：Direct Signal(1AP, 控制、TP1 不可、敌方 control range 内不可、本 TP 己方已执行过不可、该标记已被 activated 不可)；每次 Direct Signal：控制 2 个目标标记 +1VP、控制 3 个改为 +2VP；TP1 后每 TP 末控制任意 activated 标记 +1VP。
+8. **Unlock Archeotech**：开局各玩家目标标记带 Unlock token；Input Code(1AP, 控制**己方目标标记**、TP1 不可、敌方 control range 内不可)：己方 Unlock token 移到中央或**对手目标标记**；VP：TP1 后每 TP 末控制标记多于对手 +1VP；整场首次 Input Code：置中央 +1VP、置对手标记 +2VP；终局控制带己方 Unlock token 的标记：中央 +2VP、对手标记 +3VP。
+9. **Sequence Code**：TP1 后每 TP Ready step 从先手开始各自为己方目标标记分配 1–6 代码数字（本 TP 不能重复已分配数字），先手为中央标记分配；每 TP 末己方控制标记上的代码数字进入己方 Code Sequence，其余清除；终局去重排序后最长连续段长度 = VP。
+
+**12 个 Tac Ops（按 archetype 4×3；先接现有两队可用 6 项：Security 3 + Seek & Destroy 3）**：Infiltration—Sabotage / Place Devices / Intercept Enemy Plans；Recon—Scout Ahead / Flare Signal / Scan Enemy Position；**Security—Seekers / Secure Perimeter / Ritual**；**Seek & Destroy—Targeted for Elimination / Blood Rites / Trophies**。各自含 Reveal 时机、附加规则（任务标记/Strategic Gambit 选择对象/放置限制）与 VP 条件（详见 §74.5 台账，待官方卡包核对全文）。
+
+**Primary Op**：TP1 必需 Strategic Gambit 秘密三选一；终局揭示并 +⌈该 Op 得分 / 2⌉ VP（该 Op 得分受 6VP 上限约束）。**6VP 上限**：每项行动（Crit / Kill / Tac）每名玩家独立 6VP 上限；Primary Op 追加 VP 不占该上限（原文「additional VP from that op」口径按原文，待官方 FAQ 确认）。
+
+### 74.2 地形模型扩展最小方案（面向 Hivesprawl，向后兼容）
+
+官方 Companion p.5–7（本地 PDF，可信）列出 Hivesprawl 11 类件与规则：
+- Manufactorum ruin（4）：A 上层 = Vantage + Ceiling；B 门 = Accessible + Heavy（control range 判定可见性时忽略门）；C 上层城墙 = Light（其余 Heavy）；D A/C 的 Vantage 边缘破损矮墙 = Insignificant + Exposed；上层地板小缺口 = Blocking。
+- Capacitor cluster：Heavy；Generator shrine：Heavy + Electrified；Shock array：Electrified + Obscuring，**既非 Light 也非 Heavy、不提供 cover**；Galvanic pylon（2）：塔间管线 = Ceiling，其余 Heavy；Rockcrete barricade（2）：Light（脚 Exposed + Insignificant）；Ruin corner（4）：Light。
+- 新规则族：**Electrified**（攀爬该地形时受 D3+1 伤害）；**Obscuring**（射击时若该地形**完全 intervening**，目标被 obscured）。
+
+建议最小扩展（不改既有 `TerrainFeature` 必填字段；新增全部可选）：
+1. `TerrainFeature.parts?: TerrainPart[]`：每个 part 含 `id`、`kind`（沿用/扩展 kind：light/heavy/blocking/vantage/ceiling/exposed/insignificant/accessible/obscuring/electrified）、`elevationIn?`、`level?`、`outline`（兼容现有多边形）、`traits?`（如 `door`、`vantageEdgeLight`、`floorGapBlocking`、`feetInsignificant`）、`blocksLineOfSight?`；无 `parts` 的旧地形按现有单 kind 逻辑处理（旧状态哈希不变）。
+2. 规则判定扩展点：`coverProfile` 按 part 汇聚 Heavy/Light 来源（Shock array 不参与）；`isObscured` 增加 Obscuring「wholly intervening」判定（可用整件轮廓所有采样视线均穿过该件为近似，注意与既有 1″ 例外区分——Obscuring 无 1″ 豁免，待核对原文/FAQ）；`climb` 类移动（若未来有攀爬动作/垂直距离模型）触发 Electrified D3+1；Ceiling 仅作为上层遮挡/高度参考，不进入 2D 现有视线时按文档声明简化。
+3. 依赖评估：**Electrified 需先有攀爬/垂直移动模型**（当前引擎无攀爬动作与高度；疑似仅在「攀爬」动作/地形规则下触发，Hivesprawl 现有移动动作是否触发需官方核对）；**Obscuring** 可复用 `isObscured` 管线但需新增「整件完全 intervening」判定；**Vantage/Ceiling/门/地板缺口** 需要区分 part 的 LOS 与 cover 来源，影响 `visibilityRatio`、`coverProfile` 与移动合法性（少量改动集中在 engine.ts / combat.ts，测试面大）。
+4. 不做出其它 killzone 泛化（PLAN §6 R5）；所有新字段可选、仅新地图数据写入，旧开放对战/旧任务状态哈希不变。
+
+### 74.3 地图转译样本评估（Hivesprawl Map 1）
+
+- 本地官方 PDF p.10–12 的 6 张地图为**图片 + 1″ 网格 + A–M 字母件号 + objective/drop zone/territory 色带**；`approved-ops.txt` 仅抽出标题与字母（如 `K C A M E I L J F M H G B D K MISSION MAP 2`），**无坐标、无多边形**；本地环境当前无 `pdftoppm`/`mutool`/`pdfjs-dist`/PIL 等渲染与图像工具，未在本轮执行栅格标定，也未产出叠加校验图（PLAN §6 S3-0 交付物 3 未完成）。
+- 建议流程（待执行）：临时目录安装/调用 pdfjs-dist 渲染 p.10 → 以 1″ 网格标定（棋盘 30″×22″，目标 0.25″ 精度）→ 人工/视觉辅助读件号位置与轮廓 → 输出 `{mapKey, sourcePage, sourceVersion, grid: {cellIn:1}, terrain: [{letter, kind, parts}], objectives: [{x,y}], dropZones, territories, centreline}` 派生 JSON（**图片不入库**）→ 生成叠加对照图人工复核并签字记录到 rules-notes。
+- 现状结论：地图数据管线**未就绪**；不得编造坐标（G4/G5）。
+
+### 74.4 go/no-go 判据与结论（按 PLAN §6 S3-0）
+
+| 判据 | 结论 | 说明 |
+|---|---|---|
+| ① 地图标定可复现且人工复核通过 | **NO-GO（本轮）** | 本地无渲染工具链；地图为图片、无文本坐标；样本未产出；需要专用渲染 + 人工复核阶段 |
+| ② 地形扩展可在 ≤2 个阶段内落地且不破坏既有规则测试 | **有条件可行** | `TerrainPart` 可选扩展 + Obscuring 判定可复用既有管线；但 Electrified 依赖缺失的攀爬/垂直模型，Vantage/Ceiling/门/地板缺口需改 LOS/cover 并做大回归，实际工作量接近/超过 2 个阶段 |
+| ③ 官方/二手规则差异在可接受范围 | **未满足（待核）** | Approved Ops 规则全文来自 Wahapedia 二手转录（本地无卡包原文）；Kill Op 表存在列头串联需还原；Primary Op 是否占 6VP 上限、Sequence Code 分配细节、Tac Op 全文均待官方卡包/FAQ 核对 |
+
+**S3-0 结论：整体 NO-GO（暂停 S3 引擎与地图实现，等待资料与工具链）。** 按 PLAN G7：若后续确认接受「仅做 S3-1/S3-2 ops 框架（合成地图测试），暂缓真实地图」，可基于 §74.1 台账启动 S3-1（Kill Op / Crit Op 1–3 / Primary Op / 6VP 上限），但须先把待核项用官方卡包核对并记录；S3-3（真实地图）在拿到可复核坐标前不启动。
+
+### 74.5 待核清单（进入 S3-1 前必须确认）
+
+1. 官方 Approved Ops 2026 卡包/规则卡原文：Kill Op 5–14 人阈值表逐格核对（尤其 7–14 人行与列头）、9 Crit Op / 12 Tac Op 全文（关键词如「first turning point」的判定、任务动作限制、每 TP 上限）、Primary Op 是否受 6VP 上限与终局追加口径、initiative 卡发卡/否决/平手规则。
+2. 地图 1–6 的 1″ 栅格标定样本与人工复核记录（图片不入库）。
+3. Hivesprawl 特殊地形规则与现有引擎动作集的对应：攀爬/Electrified 触发条件、Obscuring「wholly intervening」的精确判定、Vantage/Ceiling/门/地板缺口对 visibility/cover/移动的影响；是否需先实现攀爬/高度模型。
+4. 现有两队（Legionaries / Angels of Death）archetype：Security、Seek & Destroy 各 3 张 Tac Op 可先接；Recon/Infiltration 留数据占位。
+5. 现有引擎 `missionRules` 的 Hivestorm 口径与 Approved Ops 的差异（Transmission 标记规则、VP 上限、Primary Op 追加、kill grade 触发时点与失能顺序、双方同时失能/平局）。
