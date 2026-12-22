@@ -10,6 +10,7 @@ import {
   quicksilverWorsensMeleeHit,
   teamUsedStrategyPloy,
 } from "./ploys";
+import { markAttackWeapon } from "./marks";
 import { preRoll, resolve } from "./rng";
 import type {
   DamageKind,
@@ -699,7 +700,11 @@ export function resolveShootSequence(
   if (!attacker || !target) throw new Error("resolveShootSequence：攻击方或目标不存在");
 
   const cover = opts.coverOverride ?? inCover(state, attacker, target, params);
-  const attackWeapon = fickleFatesAttackWeapon(state, attacker, target, weapon);
+  const attackWeapon = markAttackWeapon(
+    attacker,
+    fickleFatesAttackWeapon(state, attacker, target, weapon),
+    target,
+  );
   // QUICKSILVER SPEED 第二段：移动过的友方 LEGIONARY SLAANESH 被 6" 外射击时，敌方武器 Hit 变差 1；
   // 不与 Injured 叠加（攻击方已 Injured 则不再额外变差）。
   const hitWorsen = (opts.hitWorsen ?? 0) + quicksilverShootWorsen(state, attacker, target);
@@ -992,9 +997,11 @@ export function resolveFight(
     quicksilverWorsensMeleeHit(state, defender, attackerWeapon) && !isInjured(attacker) ? 1 : 0;
   const defenderHitWorsen =
     quicksilverWorsensMeleeHit(state, attacker, defenderWeapon) && !isInjured(defender) ? 1 : 0;
+  const attackerMarkWeapon = markAttackWeapon(attacker, attackerWeapon, defender);
+  const defenderMarkWeapon = markAttackWeapon(defender, defenderWeapon, attacker);
   const attackerAttack = rollAttackDice(
     attacker,
-    attackerWeapon,
+    attackerMarkWeapon,
     params,
     roller,
     attackerHitWorsen,
@@ -1024,7 +1031,7 @@ export function resolveFight(
       }
     : rollAttackDice(
         defender,
-        defenderWeapon,
+        defenderMarkWeapon,
         params,
         roller,
         defenderHitWorsen,

@@ -50,6 +50,7 @@ import {
   neutralKillzoneEdges,
 } from "./missionGeometry";
 import { implacableIgnoresInjured } from "./ploys";
+import { markMoveBonusIn } from "./marks";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import { preRoll, resolve } from "./rng";
 import {
@@ -100,11 +101,14 @@ export function missionMoveDeltaIn(state: GameState | null | undefined): number 
     .reduce((sum, modifier) => sum + modifier.deltaIn, 0);
 }
 
-/** 生效的 Move：Injured 时减 2"（[LR] p.2），并叠加任务每 TP 的 Move 属性修正。 */
+/**
+ * 生效的 Move：Injured 时减 2"（[LR] p.2），叠加任务每 TP 的 Move 属性修正，
+ * 以及 SLAANESH Unnatural Agility（[LG] p.5）的 Move +1"。
+ */
 export function effectiveMoveIn(op: Operative, params: RuleParams, state?: GameState): number {
   const injured =
     isInjured(op) && !implacableIgnoresInjured(state, op) ? params.injured.movePenaltyIn : 0;
-  const base = op.moveIn + missionMoveDeltaIn(state) - injured;
+  const base = op.moveIn + missionMoveDeltaIn(state) + markMoveBonusIn(op) - injured;
   return Math.max(0, base);
 }
 

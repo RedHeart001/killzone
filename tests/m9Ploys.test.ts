@@ -322,8 +322,16 @@ describe("Stage 51 Blood for the Blood God 第二段（§56，[LG] p.6, p.11）"
   const withPloy = () =>
     fightState({ gambitsUsed: { alpha: ["blood_for_the_blood_god"], beta: [] } });
 
-  it("友方 LEGIONARY KHORNE 近战两值 Dmg +1：4/5 → 5/6，击倒所需 strike 减少", () => {
-    const state = withPloy();
+  it("友方 LEGIONARY KHORNE 近战两值 Dmg +1：Severe 下 crit 6 / normal 5，击倒所需 strike 减少", () => {
+    // KHORNE 近战 Severe（Stage 55，[LG] p.4）把全 normal 骰中的一枚转成 critical：
+    // 攻击骰为 1 critical + 4 normal。测试目标设为 15 伤口，以验证 +1 伤害减少所需 strike 数。
+    const withWounds = (s: GameState): GameState => ({
+      ...s,
+      operatives: s.operatives.map((o) =>
+        o.id === "b1" ? { ...o, woundsMax: 15, woundsCurrent: 15 } : o,
+      ),
+    });
+    const state = withWounds(withPloy());
     const result = resolveFight(
       state,
       "a1",
@@ -334,14 +342,15 @@ describe("Stage 51 Blood for the Blood God 第二段（§56，[LG] p.6, p.11）"
       scripted([3, 3, 3, 3, 3], [1]),
     );
     const strikes = result.log.filter((entry) => entry.action === "strike");
+    // 基础 4/5，+1 后 normal 5 / critical 6；6+5+5 = 16 ≥ 15，3 次 strike 击倒。
     expect(strikes.map((entry) => (entry.action === "strike" ? entry.damage : 0))).toEqual([
-      5, 5, 5,
+      6, 5, 5,
     ]);
-    expect(result.damageToDefender).toBe(15);
+    expect(result.damageToDefender).toBe(16);
     expect(result.incapacitated.map((o) => o.id)).toEqual(["b1"]);
 
     const plain = resolveFight(
-      fightState(),
+      withWounds(fightState()),
       "a1",
       "b1",
       TEST_CHAINSWORD,
@@ -350,10 +359,11 @@ describe("Stage 51 Blood for the Blood God 第二段（§56，[LG] p.6, p.11）"
       scripted([3, 3, 3, 3, 3], [1]),
     );
     const plainStrikes = plain.log.filter((entry) => entry.action === "strike");
+    // 无 ploy：normal 4 / critical 5；5+4+4+4 = 17 ≥ 15，需要 4 次 strike。
     expect(plainStrikes.map((entry) => (entry.action === "strike" ? entry.damage : 0))).toEqual([
-      4, 4, 4, 4,
+      5, 4, 4, 4,
     ]);
-    expect(plain.damageToDefender).toBe(16);
+    expect(plain.damageToDefender).toBe(17);
   });
 
   it("两值上限均为 7：6/7 → 7/7，且 critical 不变成 8", () => {
@@ -437,10 +447,12 @@ describe("Stage 51 Blood for the Blood God 第二段（§56，[LG] p.6, p.11）"
       PARAMS,
       scripted([3, 3, 3, 3, 3], [1]),
     );
-    expect(result.damageToDefender).toBe(16);
+    // 敌方 KHORNE 仅按自己的 Mark 被动获得 Severe（critical 5 / normal 4，[LG] p.4），
+    // 不因 alpha 使用 BLOOD FOR THE BLOOD GOD 而 +1（normal 应为 4 而非 5）。
+    expect(result.damageToDefender).toBe(17);
     const strikes = result.log.filter((entry) => entry.action === "strike");
     expect(strikes.map((entry) => (entry.action === "strike" ? entry.damage : 0))).toEqual([
-      4, 4, 4, 4,
+      5, 4, 4, 4,
     ]);
   });
 });

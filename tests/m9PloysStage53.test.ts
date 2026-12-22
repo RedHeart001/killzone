@@ -296,27 +296,34 @@ describe("Stage 53 BLOOD FOR THE BLOOD GOD 第一段（§58，[LG] p.6, p.11）"
     const cases: {
       keywords: string[];
       gambits: { alpha: string[]; beta: string[] };
-      expected: number;
+      expectedFirst: number;
+      allowed: number[];
     }[] = [
       {
+        // KHORNE 近战 Severe（[LG] p.4，Stage 55）把一枚 normal 转成 critical：
+        // 仅第二段 +1（normal 4→5，critical 5→6），不再叠第一段。
         keywords: ["LEGIONARY", "CHAOS", "KHORNE"],
         gambits: { alpha: ["blood_for_the_blood_god"], beta: [] },
-        expected: 5, // 仅第二段 +1（4→5），不再叠第一段
+        expectedFirst: 6,
+        allowed: [5, 6],
       },
       {
         keywords: ["CHAOS", "HERETIC ASTARTES"],
         gambits: { alpha: ["blood_for_the_blood_god"], beta: [] },
-        expected: 4,
+        expectedFirst: 4,
+        allowed: [4],
       },
       {
         keywords: ["LEGIONARY", "CHAOS"],
         gambits: { alpha: [], beta: ["blood_for_the_blood_god"] },
-        expected: 4,
+        expectedFirst: 4,
+        allowed: [4],
       },
       {
         keywords: ["LEGIONARY", "CHAOS"],
         gambits: { alpha: [], beta: [] },
-        expected: 4,
+        expectedFirst: 4,
+        allowed: [4],
       },
     ];
     for (const c of cases) {
@@ -330,8 +337,9 @@ describe("Stage 53 BLOOD FOR THE BLOOD GOD 第一段（§58，[LG] p.6, p.11）"
         scripted([3, 3, 3, 3, 3], [1]),
       );
       const strikes = strikesOf(result);
-      expect(strikes[0]?.damage).toBe(c.expected);
-      expect(strikes.every((entry) => entry.damage === c.expected)).toBe(true);
+      expect(strikes[0]?.damage).toBe(c.expectedFirst);
+      expect(strikes.every((entry) => c.allowed.includes(entry.damage))).toBe(true);
+      expect(strikes.some((entry) => entry.damage === 7)).toBe(false);
     }
   });
 });

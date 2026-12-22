@@ -1445,7 +1445,8 @@ describe("M6 验收：仅通过界面控制器完成一整局（setup → deploy
           const zone = ui.session.state.dropZones[team]!;
           const isTop = Math.max(...zone.map((p) => p.y)) <= KT3_PARAMS.dropZoneDepthIn + 1e-9;
           const dest = { x: pos.x, y: pos.y + (isTop ? 4 : -4) };
-          const far = { x: pos.x, y: pos.y + (isTop ? 7 : -7) };
+          // 8" 超出所有默认干员的移动上限（含 SLAANESH Unnatural Agility 的 6+1=7"，[LG] p.5）。
+          const far = { x: pos.x, y: pos.y + (isTop ? 8 : -8) };
 
           const withMode = setMoveMode(ui, "reposition");
           const modeView = selectView(withMode);

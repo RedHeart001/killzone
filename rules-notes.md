@@ -304,6 +304,7 @@
   - **Malignant Aura**：NURGLE 友方射击选目标时，本动作内对 3" 内敌方（含次要目标）远程武器获得 Piercing 1 [LG] p.8
   - **Sickening Captivation**：SLAANESH 友方激活中做动作前后，选 4" 内可见敌方，其下次激活结束前 APL −1 [LG] p.8
 - **Stage 54（§59）现状**：Ploy 框架与 8 条数据不变；**Mutability and Change**（TZEENTCH 友方激活开始前使用：本次激活 APL +1，且不能重复同一动作；WARRIOR 的 Marks of Chaos 关键词保护待 S5）与 **Sickening Captivation**（SLAANESH 友方激活中动作前后使用：选 4" 内可见敌方，其下次激活结束前 APL −1）已接入并补目标/触发窗口校验；连同 Stage 51–53 的其余段落，4 条 Strategy ploy 与 2 条 Firefight ploy 的全部已登记效果均已接入；剩余 Unending Bloodshed、Malignant Aura 两条 Firefight ploy 效果与其触发窗口校验、Command Re-roll、Angels of Death ploys 未实现（详见 §56.3、§57、§58、§59）。
+- **Stage 55（§60）现状**：Marks of Chaos 的 4 条静态被动（KHORNE 近战 Severe / TZEENTCH 远程 Severe / SLAANESH Move +1" / UNDIVIDED 6" 内武器 Ceaseless）已接入；NURGLE Disgusting Vigour、Infernal Pact 与 Mutability 的 WARRIOR 关键词锁尚未接入（Stage 56 / 57）。
 - **Faction equipment**：
   - **Warded Armour（STRATEGIC GAMBIT）**：选一名友方 LEGIONARY，直到下个 Strategy phase 的 Ready step，其 Save 变为 2+ [LG] p.8
   - **Tainted Rounds**：每 TP 一次，友方 LEGIONARY 做 Shoot 选 bolt pistol / boltgun 时，该动作结束前武器获得 Rending [LG] p.8
@@ -471,7 +472,7 @@
 | 任务模式 VP 结算钩子 | Stage 28（§32）起 `MissionDefinition.rules` 可带官方规则数据；`createMissionGame` 只把运行时子集 `{vpFromTp, vpRules}` 放进 `GameState.missionRules`（仅 mission 且带 rules 时写该键，旧状态哈希不变）。`settleTurningPointVp` 从 `vpFromTp` 起按 `vpRules` 顺序结算 transmitting objective 条件（Hivestorm [HG] p.2：任意 transmitting +1VP、multi 严格多于敌方 +1VP，可叠加）并 `addVp` 入账审计；进入下个 TP 时清 `transmitting`。**仍缺**：`ObjectiveState.controller` 与 `transmitting` 没有引擎动作写入路径（INITIATE TRANSMISSION 动作、objective 控制判定口径未实现，后者需核心规则书；§12、§13、§14、§32） |
 | 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）；Stage 21（§25）补齐 `unique`（数据卡专属动作）的通用重建工厂与 `ReplayOptions.uniqueAbilities`（生产能力注册表为空）。仍缺：快照导入只校验载荷形状与步骤头，未在导入时重放全量动作；`unique` 能力定义不随对局存盘 |
 | 战报统计边界 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。Stage 18（§22）补齐**双方伤害输出**（经可选 `DamageObserver` 在重放期间统计实际扣伤，区分对敌输出/承伤、友军误伤与 Hot 自伤；`GameState` 仍不存战斗流水，无回放时 `damageSource = "unavailable"`）并修复中途 `initial` 的 `survivedTps`（以 `completedTps(initial)` 为基数）；Stage 19（§23）把战报刷新、只读逐步回放查看与快照导入导出接入界面（右侧栏复盘面板）。仍缺：实时 `commit` 不落伤害流水；overkill 名义伤害与非伤害效果未统计 |
-| Legionaries 阵营规则/专属规则尚未接入引擎 | Marks of Chaos 只作为关键词追加进 `Operative.keywords`；各 Mark 被动（Severe / Move+1 / Disgusting Vigour / Vicious Reavers）未实现；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、ploys、装备与 Anointed「Unleash Daemon」均未接入（§13） |
+| Legionaries 阵营规则/专属规则尚未接入引擎 | Stage 55（§60）起 Marks of Chaos 的 KHORNE / TZEENTCH / SLAANESH / UNDIVIDED 四条静态被动已接入；NURGLE Disgusting Vigour 与 Infernal Pact 仍待接入（Stage 56 / 57，含 Mutability 的 WARRIOR 关键词锁）；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、其余 ploys、装备与 Anointed「Unleash Daemon」未接入（§13） |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
 | Close Quarters 已实现部分 | Guard / On Guard / point-blank（§10.3）；Hatchway/Breach point 开闭地形状态、Operate Hatch 单动作与嵌入 Dash/Reposition、Hatchway Fight、Condensed Environment（§10.4、§10.7）；Breach 动作、减费条件与 APL 减益（§10.5）；Teleport pad 独占、control range 联动、传送/互换与限次（§10.6） |
@@ -2589,4 +2590,29 @@
 - Sickening：必须显式 `targetId`（缺省拒绝）；友方、未部署、失能、Blocking 地形不可见、距离 >4" 拒绝且不扣 CP，恰好 4" 合法；动作前后均可用；关键词、`counteracting`、`pendingMove`、`guardWindow`、CP 不足、每 TP 限一次、敌方激活等拒绝；目标写 `aplPenalties: [{ amount: 1, activationsRemaining: 1 }]` 且 `effectiveApl` −1，`a1` 结束激活后保留、`b1` 激活结束后清除恢复；RESOLUTE 目标忽略 −1；`firefight_ploy` spec `targetId` 往返重放与快照；ActionSpec 非法 `targetId` 形状被拒。
 - 数据/桥接/AI/任务：数据两条 `implemented: true` 与 `effects` 标签、另两条仍未接入；`ployCandidates` 为每个合法敌方目标生成带 `targetId` 候选、`describeAction` 追加目标名、无目标候选不加；Mutability 状态字段在快照/重放中往返，非法 `aplBonusThisActivation` / `repeatLockedThisActivation` 形状被快照拒绝；AI 己方视图带新字段、敌方视图不含且通过 `assertObservationSafe`，`scoreAction` 的 APL 效率计入 +1、RESOLUTE 不计；任务模式 `firefight_ploy` 触发 controller 刷新（Mutability +1 与 Sickening −1 均使 objective 控制权由平手变己方控制）。
 - 兼容与验收：开放对战与旧状态不含新键、哈希不变；冻结旧回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（68 文件 712 项）、`pnpm build` 通过。
+
+## 60. M9 打磨切片：Marks of Chaos 静态被动（Stage 55，已实现）
+
+依据：`[LG] p.4–5` Marks of Chaos 原文；本阶段接入 KHORNE / TZEENTCH / SLAANESH / UNDIVIDED 四条纯读取被动，NURGLE Disgusting Vigour 与 Infernal Pact 留待 Stage 56 / 57。不新增任何 `GameState` / `Operative` 字段，不改 `ActionSpec`、快照、AI 或 UI 协议；旧状态与冻结旧回放哈希不变。
+
+### 60.1 规则原文与口径（`[LG] p.4–5`）
+
+- **通用前提**：只有 `keywords` 同时含 `LEGIONARY` 与对应 Mark 关键词的干员获得被动；非 LEGIONARY 即使带 Mark 关键词也不生效。`src/engine/marks.ts` 的 `markOfChaos(op)` 只读取关键词，多个 Mark 关键词并存时取 `keywords` 中第一个出现的 Mark（正常军表恰好一个；Infernal Pact 接入时负责替换为单一 Mark）。
+- **KHORNE — Wrathful Onslaught**（`[LG] p.4`）：近战武器获得 Severe。`markAttackWeapon(op, weapon, target)` 在 `weapon.kind === "melee"` 时向**临时武器副本**追加 `{ type: "severe" }`，已有 Severe 则不重复追加。
+- **TZEENTCH — Empyreal Guidance**（`[LG] p.5`）：远程武器获得 Severe，同样只在 `weapon.kind === "ranged"` 时追加且不重复。
+- **SLAANESH — Unnatural Agility**（`[LG] p.5`）：Move +1"。并入 `effectiveMoveIn(op, params, state)`：`op.moveIn + missionMoveDeltaIn(state) + markMoveBonusIn(op) - injured`（下限 0）；与任务每 TP Move 修正、Injured −2" 及 Implacable 无视 Injured 的既有口径叠加；自动影响 Reposition / Dash / Charge / Fall Back 合法性、AI 移动候选与 UI `effectiveMoveFor` 派生值。
+- **UNDIVIDED — Vicious Reavers**（`[LG] p.5`）：对 6" 内（`baseGap(op, target) <= 6"`，恰好 6" 生效）的敌方干员射击、战斗或反击时，自身武器获得 Ceaseless，已有则不重复追加。每次射击序列按对手逐个判断：主目标与 Blast / Torrent 次要目标各自检查与攻击者的距离；Fight / Retaliate 双方各自检查与对方的距离。
+- **统一落点**：`src/engine/combat.ts` 的 `resolveShootSequence` 对每个目标（含次要目标）调用 `markAttackWeapon(attacker, fickleFatesAttackWeapon(...), target)` 后再掷攻击骰；`resolveFight` 分别对攻击方与防守方（反击方）的武器调用 `markAttackWeapon`。只改攻击骰武器副本，不改武器数据、`hasRule(weapon, ...)` 的后续防御/伤害判定（Severe 在 `rollAttackDice` 既有的 Rending/Punishing 之后按原顺序生效）。
+- **不改状态**：全部为纯函数读取与临时副本，无新增状态字段，生命周期无清理逻辑。
+
+### 60.2 实现与测试（新增 `src/engine/marks.ts`；修改 `src/engine/combat.ts`、`src/engine/actions.ts`；新增 `tests/m9Marks.test.ts` 8 项；全量 69 文件 720 项）
+
+- `marks.ts` 导出 `MARK_OF_CHAOS_KEYWORDS`、`MarkOfChaosKeyword`、`markOfChaos`、`markAttackWeapon`、`markMoveBonusIn`。
+- 测试覆盖：
+  - `markOfChaos` / `markMoveBonusIn` 对非 LEGIONARY、无 Mark 与单个 Mark 的判定；
+  - KHORNE 近战 Severe（全 normal 骰转 1 critical）、远程不获得；TZEENTCH 远程 Severe、近战不获得；非 LEGIONARY 不生效；Severe 不重复追加；
+  - UNDIVIDED：基座间距恰好 6" 生效、>6" 不生效；Blast 主目标 5.8"（生效）与次要目标 8"（不生效）分别判断；Ceaseless 不重复追加；
+  - SLAANESH：Move 6→7、Injured 叠加（7−2=5）、非 LEGIONARY 不生效；Reposition 7" 在引擎合法、UI `moveModes.maxIn` 由 `effectiveMoveFor` 派生为 7；
+  - 既有 ploy 测试更新：`tests/m9PloysStage53.test.ts` 与 `tests/m9Ploys.test.ts` 中 KHORNE 近战攻击骰按 Severe 修正期望（Severe 使 crit 出现、伤害序列与击倒所需 strike 数变化）；`tests/m6.test.ts` 整局测试的远距离非法移动点从 7" 调到 8"（默认 SLAANESH 干员 Move 已为 7"）。
+- 兼容与验收：旧回放 133 步终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（69 文件 720 项）、`pnpm build` 通过。
 
