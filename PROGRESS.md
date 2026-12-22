@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`e013ec5`（Stage 54）
+> 最新 HEAD：`228f2d4`（Stage 55）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -99,7 +99,7 @@
 | 52 | Legionaries 其余 Strategy ploy 第一批（Implacable 两段：Piercing 1 → Piercing Crits 1 / LEGIONARY NURGLE 无视 Injured；Quicksilver Speed 两段：移动过后近战与 SLAANESH 远程 Hit 变差 1、不与 Injured 叠加；`movedThisTp`） | `edef731` |
 | 53 | Legionaries Strategy ploy 剩余两段（Blood for the Blood God 第一段：非 KHORNE LEGIONARY 攻击方首次实际 strike +1 伤害、上限 7、Block 不消耗、不含 retaliating；Fickle Fates 第二段：ready LEGIONARY TZEENTCH 被射击时保有 critical 可将一枚 fail 保留为 normal success；修正 `fickle_fates.text` 误并入的 Quicksilver Speed 第三段） | `1432895` |
 | 54 | Legionaries Firefight ploy 第一批（Mutability and Change：TZEENTCH 激活开始前使用，本激活 APL +1 且不能重复同一动作、优先于重复例外与 Astartes，WARRIOR Marks of Chaos 条款挂起待 S5；Sickening Captivation：SLAANESH 激活中动作前后使用，要求显式 `targetId` 且敌方/部署/存活/可见/4″ 内，目标下次激活结束前 APL −1；保持旧回放哈希） | `e013ec5` |
-| 55 | Marks of Chaos 静态被动（KHORNE 近战 Severe / TZEENTCH 远程 Severe / SLAANESH Move +1″ 并入 `effectiveMoveIn` / UNDIVIDED 对 6″ 内敌方攻击 Ceaseless，纯读取不改状态；NURGLE 与 Infernal Pact 待后续；保持旧回放哈希） | 待回填 |
+| 55 | Marks of Chaos 静态被动（KHORNE 近战 Severe / TZEENTCH 远程 Severe / SLAANESH Move +1″ 并入 `effectiveMoveIn` / UNDIVIDED 对 6″ 内敌方攻击 Ceaseless，纯读取不改状态；NURGLE 与 Infernal Pact 待后续；保持旧回放哈希） | `228f2d4` |
 
 ### Stage 28–55 关键约定
 
