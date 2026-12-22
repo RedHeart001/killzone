@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`27cc360`（Stage 59）
+> 最新 HEAD：`fd93bf2`（Stage 60）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 0. 最近完成：Stage 60（Angels of Death ploys 数据 + Shock Assault，已实现并验收）
@@ -20,7 +20,7 @@
 - **测试与验收**：
   - 新增 `tests/m9AodPloys.test.ts`（8 项）与 `tests/m9AodPloysUi.test.tsx`（1 项 jsdom 点击测试）；更新 `tests/m9Ploys.test.ts` 的 AOD ploysForTeam 断言。
   - `pnpm typecheck` 通过；`pnpm test` **75 文件 / 771 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
-- **推送状态**：上一轮已成功推送 Stage 58/59 至 `origin/main`（`8077532`）；本轮 Stage 60 提交后推送。
+- **推送状态**：Stage 58/59 已推送至 `origin/main`；Stage 60 的 feat + docs 提交完成后推送。
 - **当前分支**：`main`；工作区干净。
 
 ## 1. 当前验证基线
@@ -122,7 +122,7 @@
 | 57 | Infernal Pact + Mutability WARRIOR 锁（每队每场一次，当前激活 LEGIONARY WARRIOR 在首个动作前可把 Marks of Chaos 关键词改为另一个 Mark，0AP/0CP 非干员动作；Mutability 用于 WARRIOR 时写本 TP 锁并拒绝 Infernal Pact，锁跨激活保留至 TP 清理；新可选字段 `infernalPactUsed` / `marksLockedThisTp` 仅按需写入） | `86eea0d` |
 | 58 | Malignant Aura：LEGIONARY NURGLE 的 Shoot 可选变体额外 1CP，本动作逐目标 3″ 内远程武器 Piercing 1；主目标与 Blast/Torrent 次要目标独立判定，复用 Implacable 扫描；UI 普通/光环 Shoot 双选项，反制可用，AI 不生成 | `b6cc178` |
 | 59 | Unending Bloodshed：Fight/Hatchway/on guard 中 LEGIONARY KHORNE 失能、移出战场前打开真实响应窗口（可选 normal/critical 未结算成功反击或放弃，1CP 仅使用时扣、每 TP 每方一次；双 KHORNE 依次响应；响应后才移除并接续原收尾；AI 只确定性放弃） | `27cc360` |
-| 60 | Angels of Death ploys 数据 + Shock Assault：登记 8 条 [AOD] ploy（仅 Shock Assault 接入）；Charge 后的同激活 Fight 可选变体额外 1CP，近战武器获 Shock、首次实际 Strike +1 伤害上限 7、Block 不消耗；独立 ploy 拒绝、AI 不生成、UI 标 1AP + 1CP | 见 `git log` |
+| 60 | Angels of Death ploys 数据 + Shock Assault：登记 8 条 [AOD] ploy（仅 Shock Assault 接入）；Charge 后的同激活 Fight 可选变体额外 1CP，近战武器获 Shock、首次实际 Strike +1 伤害上限 7、Block 不消耗；独立 ploy 拒绝、AI 不生成、UI 标 1AP + 1CP | `fd93bf2` |
 
 ### Stage 28–60 关键约定
 
