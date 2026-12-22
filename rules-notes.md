@@ -304,7 +304,7 @@
   - **Malignant Aura**：NURGLE 友方射击选目标时，本动作内对 3" 内敌方（含次要目标）远程武器获得 Piercing 1 [LG] p.8
   - **Sickening Captivation**：SLAANESH 友方激活中做动作前后，选 4" 内可见敌方，其下次激活结束前 APL −1 [LG] p.8
 - **Stage 54（§59）现状**：Ploy 框架与 8 条数据不变；**Mutability and Change**（TZEENTCH 友方激活开始前使用：本次激活 APL +1，且不能重复同一动作；WARRIOR 的 Marks of Chaos 关键词保护待 S5）与 **Sickening Captivation**（SLAANESH 友方激活中动作前后使用：选 4" 内可见敌方，其下次激活结束前 APL −1）已接入并补目标/触发窗口校验；连同 Stage 51–53 的其余段落，4 条 Strategy ploy 与 2 条 Firefight ploy 的全部已登记效果均已接入；剩余 Unending Bloodshed、Malignant Aura 两条 Firefight ploy 效果与其触发窗口校验、Command Re-roll、Angels of Death ploys 未实现（详见 §56.3、§57、§58、§59）。
-- **Stage 55（§60）现状**：Marks of Chaos 的 4 条静态被动（KHORNE 近战 Severe / TZEENTCH 远程 Severe / SLAANESH Move +1" / UNDIVIDED 6" 内武器 Ceaseless）已接入；NURGLE Disgusting Vigour、Infernal Pact 与 Mutability 的 WARRIOR 关键词锁尚未接入（Stage 56 / 57）。
+- **Stage 56（§61）现状**：Marks of Chaos 五条被动全部接入（Stage 55 的 KHORNE / TZEENTCH / SLAANESH / UNDIVIDED 四条静态被动 + Stage 56 的 NURGLE Disgusting Vigour）；Infernal Pact 与 Mutability 的 WARRIOR 关键词锁尚未接入（Stage 57）。
 - **Faction equipment**：
   - **Warded Armour（STRATEGIC GAMBIT）**：选一名友方 LEGIONARY，直到下个 Strategy phase 的 Ready step，其 Save 变为 2+ [LG] p.8
   - **Tainted Rounds**：每 TP 一次，友方 LEGIONARY 做 Shoot 选 bolt pistol / boltgun 时，该动作结束前武器获得 Rending [LG] p.8
@@ -472,7 +472,7 @@
 | 任务模式 VP 结算钩子 | Stage 28（§32）起 `MissionDefinition.rules` 可带官方规则数据；`createMissionGame` 只把运行时子集 `{vpFromTp, vpRules}` 放进 `GameState.missionRules`（仅 mission 且带 rules 时写该键，旧状态哈希不变）。`settleTurningPointVp` 从 `vpFromTp` 起按 `vpRules` 顺序结算 transmitting objective 条件（Hivestorm [HG] p.2：任意 transmitting +1VP、multi 严格多于敌方 +1VP，可叠加）并 `addVp` 入账审计；进入下个 TP 时清 `transmitting`。**仍缺**：`ObjectiveState.controller` 与 `transmitting` 没有引擎动作写入路径（INITIATE TRANSMISSION 动作、objective 控制判定口径未实现，后者需核心规则书；§12、§13、§14、§32） |
 | 快照与重放边界 | Stage 10 快照保存 `GameState` + `ReplayLog`（带 `stateHash` / `replayHash`）并验证版本、种子与累计 `rngDraws` 一致；Stage 11（§15）补齐 `ReplayStep.action`（`ActionSpec`）与 `replayGame` / `createReplaySession`（整段与单步重放、逐步核对 phase/cost/rngDraws）；Stage 21（§25）补齐 `unique`（数据卡专属动作）的通用重建工厂与 `ReplayOptions.uniqueAbilities`（生产能力注册表为空）。仍缺：快照导入只校验载荷形状与步骤头，未在导入时重放全量动作；`unique` 能力定义不随对局存盘 |
 | 战报统计边界 | Stage 11（§15）战报输出 CP 消耗曲线（来自 `cpLedger` 逐 TP 聚合）、objective 控制时长（聚合 `ObjectiveState.controlledTps`，任务控制判定未接入）、终局结果、失能名单与每枚干员存活回合数（提供回放日志时按 TP 边界重放统计）。Stage 18（§22）补齐**双方伤害输出**（经可选 `DamageObserver` 在重放期间统计实际扣伤，区分对敌输出/承伤、友军误伤与 Hot 自伤；`GameState` 仍不存战斗流水，无回放时 `damageSource = "unavailable"`）并修复中途 `initial` 的 `survivedTps`（以 `completedTps(initial)` 为基数）；Stage 19（§23）把战报刷新、只读逐步回放查看与快照导入导出接入界面（右侧栏复盘面板）。仍缺：实时 `commit` 不落伤害流水；overkill 名义伤害与非伤害效果未统计 |
-| Legionaries 阵营规则/专属规则尚未接入引擎 | Stage 55（§60）起 Marks of Chaos 的 KHORNE / TZEENTCH / SLAANESH / UNDIVIDED 四条静态被动已接入；NURGLE Disgusting Vigour 与 Infernal Pact 仍待接入（Stage 56 / 57，含 Mutability 的 WARRIOR 关键词锁）；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、其余 ploys、装备与 Anointed「Unleash Daemon」未接入（§13） |
+| Legionaries 阵营规则/专属规则尚未接入引擎 | Stage 55（§60）起 Marks of Chaos 的 KHORNE / TZEENTCH / SLAANESH / UNDIVIDED 四条静态被动已接入；Stage 56（§61）补齐 NURGLE Disgusting Vigour（五条被动全部接入）；Infernal Pact 与 Mutability 的 WARRIOR 关键词锁仍待接入（Stage 57）；Astartes 的重复 Shoot/Fight 与无视 order 反制因「每次激活至少一次 Shoot 必须用 bolt pistol/boltgun/tainted bolt pistol」未校验而暂不启用（`repeatExceptions` 为空、`counteractAnyOrder=false`）；数据卡专属能力/专属动作、其余 ploys、装备与 Anointed「Unleash Daemon」未接入（§13） |
 | Stun 重复施加是否叠加 | 免费件只写了单次 Stun 的效果，未写叠加；当前按非叠加（`stunTurns` 取 max）、APL 最低 0 实现（§7.4） |
 | 距离型 Devastating 的可见性观察点 | [LR] p.3 原文只写 "visible to and within that distance of it"；当前固定读作以武器使用者为观察点，并排除使用者自身（§7.4） |
 | Close Quarters 已实现部分 | Guard / On Guard / point-blank（§10.3）；Hatchway/Breach point 开闭地形状态、Operate Hatch 单动作与嵌入 Dash/Reposition、Hatchway Fight、Condensed Environment（§10.4、§10.7）；Breach 动作、减费条件与 APL 减益（§10.5）；Teleport pad 独占、control range 联动、传送/互换与限次（§10.6） |
@@ -2593,7 +2593,7 @@
 
 ## 60. M9 打磨切片：Marks of Chaos 静态被动（Stage 55，已实现）
 
-依据：`[LG] p.4–5` Marks of Chaos 原文；本阶段接入 KHORNE / TZEENTCH / SLAANESH / UNDIVIDED 四条纯读取被动，NURGLE Disgusting Vigour 与 Infernal Pact 留待 Stage 56 / 57。不新增任何 `GameState` / `Operative` 字段，不改 `ActionSpec`、快照、AI 或 UI 协议；旧状态与冻结旧回放哈希不变。
+依据：`[LG] p.4–5` Marks of Chaos 原文；本阶段接入 KHORNE / TZEENTCH / SLAANESH / UNDIVIDED 四条纯读取被动，NURGLE Disgusting Vigour 与 Infernal Pact 留待 Stage 56 / 57（NURGLE 已在 Stage 56 §61 接入）。不新增任何 `GameState` / `Operative` 字段，不改 `ActionSpec`、快照、AI 或 UI 协议；旧状态与冻结旧回放哈希不变。
 
 ### 60.1 规则原文与口径（`[LG] p.4–5`）
 
@@ -2615,4 +2615,29 @@
   - SLAANESH：Move 6→7、Injured 叠加（7−2=5）、非 LEGIONARY 不生效；Reposition 7" 在引擎合法、UI `moveModes.maxIn` 由 `effectiveMoveFor` 派生为 7；
   - 既有 ploy 测试更新：`tests/m9PloysStage53.test.ts` 与 `tests/m9Ploys.test.ts` 中 KHORNE 近战攻击骰按 Severe 修正期望（Severe 使 crit 出现、伤害序列与击倒所需 strike 数变化）；`tests/m6.test.ts` 整局测试的远距离非法移动点从 7" 调到 8"（默认 SLAANESH 干员 Move 已为 7"）。
 - 兼容与验收：旧回放 133 步终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（69 文件 720 项）、`pnpm build` 通过。
+
+## 61. M9 打磨切片：NURGLE Disgusting Vigour（Stage 56，已实现）
+
+依据：`[LG] p.5` Marks of Chaos › NURGLE — Disgusting Vigour 原文：「Whenever Normal Dmg of 3 or more is inflicted on this operative, roll one D6: on a 5+, subtract 1 from that inflicted damage.」。本阶段补齐 Marks of Chaos 最后一条被动；不新增任何 `GameState` / `Operative` 字段，不改 `ActionSpec`、快照、AI 或 UI 协议；旧状态与冻结旧回放哈希不变。
+
+### 61.1 规则原文与口径（`[LG] p.5`）
+
+- **通用前提**：只有 `markOfChaos(target) === "NURGLE"`（`LEGIONARY` 关键词 + `NURGLE` Mark，取关键词顺序第一个 Mark）的干员具有 Disgusting Vigour；非 LEGIONARY 或带其他 Mark 不生效。
+- **触发条件**：每次受到 **Normal Dmg ≥3** 时单独掷 1D6，5+ 该次伤害 −1（6 同样只 −1，1–4 不减）。射击为每枚未被挡住的 normal 命中各掷一次；近战为每次 normal strike 各掷一次（含攻击方与防守方/反击方）。每次掷骰消耗 1 个 `state.rng` 序号，经 `stateDiceRoller` 记录进 `ReplayStep.rngDraws`，保持 N2 种子可复现。
+- **不影响**：critical 命中 / critical strike、Devastating 伤害、Hot 自伤、Breach 伤害均不是 Normal Dmg，不触发也不减伤；Normal Dmg ≤2 不触发且不掷骰。Devastating 仍在防御骰前结算；若 Devastating 已使目标失能，则跳过后续防御骰与该序列的 normal 命中（既有流程）。
+- **射击结算**：`resolveShootSequence` 在 `allocateDefence` 后对全部未挡住 normal 命中逐枚掷骰并减伤（同一 Shoot 序列的全部未挡住命中同时结算，即使目标会因此失能也为每枚 normal 命中掷骰）；Blast / Torrent 次要目标各自按自身 Mark 判定。`damageFromAttackDice`、`totalDamageToTarget` 与 `DamageObserver` 的 `rawAmount` 均采用减伤后的实际伤害；可选结果字段 `disgustingVigour: { rolls: { roll, reduced }[], reduced }` 仅在触发时写入。
+- **近战结算**：`resolveFight` 在每次 normal strike 时对目标判定并掷骰，减伤后的数值写入 `damageToAttacker` / `damageToDefender`、`DamageObserver` 与 `FightStepLog` strike 分支的可选 `disgustingVigour` 字段（仅触发时写入）。
+- **Fight 固定策略**：§7.4 的确定性策略在判断「用一颗骰直接击倒对方」与「对方下一手有致命骰、必须格挡」时，若目标为 NURGLE 且 Normal Dmg ≥3，按减伤后的下限（Dmg−1）判断，避免把可能被 −1 的 normal 骰误判为必杀；无 NURGLE 时策略与旧结果完全一致。
+- **与 Unleash Daemon 的关系**：`[LG] p.11` 的「This isn't cumulative with the Disgusting Vigour rule」属于 Anointed 数据卡专属能力 Unleash Daemon（S4 未接入）；接入时需按二者不叠加处理，当前仅实现 Disgusting Vigour 本身。
+
+### 61.2 实现与测试（修改 `src/engine/combat.ts`；`tests/m9Marks.test.ts` 新增 10 项；全量 69 文件 730 项）
+
+- `combat.ts` 导出 `DisgustingVigourRoll`、`DisgustingVigourRecord`、`disgustingVigourApplies`；`ShootSequenceResult` 新增可选 `disgustingVigour?`，`FightStepLog` strike 分支新增可选 `disgustingVigour?`（均只在有触发时写入，旧结果形状兼容）。
+- 测试覆盖：
+  - 射击逐枚 1D6：DmgNormal=3 两枚未挡住 normal（roll 5 / 4）分别减/不减，伤害、观察者 `rawAmount` 与状态伤口同口径；6 也减 1；1–4 不减；DmgNormal=2 不触发不掷骰；非 NURGLE、非 LEGIONARY 不触发；仅 critical 不触发；crit + normal 仅 normal 掷骰；
+  - Blast：主目标无 Mark、次要目标 NURGLE 时仅次要目标逐枚掷骰减伤；
+  - 目标低血量（2 伤口）时同一序列两枚 normal 仍各掷骰；Devastating + critical + normal 时只减 normal，Devastating 与 critical 伤害不变；
+  - Fight：每次 normal strike 单独掷骰、critical 不触发、日志/伤害/伤口一致；固定策略两处边界（不把可被 −1 的 normal 骰当作必然击倒 / NURGLE 防守方不把敌方 normal 误判为必须格挡的致命骰），无 Mark 对照组保持旧策略；
+  - 同种子（`nurgle-repro-23`）两次 `stateDiceRoller` 结果一致，`rng.drawn = 7`（2 攻击骰 + 3 防御骰 + 2 枚 Disgusting Vigour 掷骰）。
+- 兼容与验收：旧状态/开放对战字段与哈希不变；冻结旧回放 133 步终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；`pnpm typecheck`、`pnpm test`（69 文件 730 项）、`pnpm build` 通过。
 

@@ -10,7 +10,7 @@ import {
   quicksilverWorsensMeleeHit,
   teamUsedStrategyPloy,
 } from "./ploys";
-import { markAttackWeapon } from "./marks";
+import { markAttackWeapon, markOfChaos } from "./marks";
 import { preRoll, resolve } from "./rng";
 import type {
   DamageKind,
@@ -638,6 +638,23 @@ function applyDevastating(
 // Shoot 结算
 // ---------------------------------------------------------------------------
 
+/** NURGLE Disgusting Vigour（[LG] p.5）：单枚 Normal Dmg ≥3 的 1D6 结果。 */
+export interface DisgustingVigourRoll {
+  roll: number;
+  reduced: boolean;
+}
+
+/** 一次 Shoot 序列中 Disgusting Vigour 的全部掷骰记录（仅在触发时写入结果）。 */
+export interface DisgustingVigourRecord {
+  rolls: DisgustingVigourRoll[];
+  reduced: number;
+}
+
+/** 目标是否为 LEGIONARY NURGLE，且本次 Normal Dmg ≥3（需触发 Disgusting Vigour）。 */
+export function disgustingVigourApplies(target: Operative, normalDamage: number): boolean {
+  return normalDamage >= 3 && markOfChaos(target) === "NURGLE";
+}
+
 export interface ShootSequenceResult {
   attackerId: string;
   targetId: string;
@@ -654,6 +671,8 @@ export interface ShootSequenceResult {
   damageFromAttackDice: number;
   /** Devastating 对目标的伤害 + 未被挡住的攻击骰伤害（名义值）。 */
   totalDamageToTarget: number;
+  /** NURGLE Disgusting Vigour 逐枚 Normal Dmg 掷骰；仅触发时存在。 */
+  disgustingVigour?: DisgustingVigourRecord;
   incapacitated: Incapacitated[];
 }
 
@@ -721,6 +740,7 @@ export function resolveShootSequence(
   let blocked = { normals: 0, criticals: 0 };
   let unblocked = { normals: 0, criticals: 0 };
   let damageFromAttackDice = 0;
+  let vigour: DisgustingVigourRecord | undefined;
 
   const stillAlive = findOperative(state, targetId);
   if (stillAlive && stillAlive.woundsCurrent > 0) {
@@ -748,6 +768,24 @@ export function resolveShootSequence(
     blocked = { normals: alloc.blockedNormals, criticals: alloc.blockedCriticals };
     unblocked = { normals: alloc.unblockedNormals, criticals: alloc.unblockedCriticals };
     damageFromAttackDice = alloc.damage;
+    // NURGLE Disgusting Vigour（[LG] p.5）：每枚未挡住的 Normal Dmg ≥3 的命中各掷 1D6，5+ 该枚伤害 −1。
+    // 一次射击序列内的全部未挡住 normal 命中同时结算，因此即使目标会因此失能，也为每枚 normal 命中掷骰；
+    // critical 伤害不受影响（Devastating / Hot / Breach 也不是 Normal Dmg，不触发）。
+    if (
+      disgustingVigourApplies(stillAlive, weapon.dmgNormal) &&
+      alloc.unblockedNormals > 0
+    ) {
+      const rolls: DisgustingVigourRoll[] = [];
+      let damage = alloc.damage;
+      for (let i = 0; i < alloc.unblockedNormals; i++) {
+        const [roll] = ensureRoll(roller(1), 1);
+        const reduced = roll! >= 5;
+        if (reduced) damage -= 1;
+        rolls.push({ roll: roll!, reduced });
+      }
+      damageFromAttackDice = Math.max(0, damage);
+      vigour = { rolls, reduced: rolls.filter((r) => r.reduced).length };
+    }
     recordDamage(
       state,
       observer,
@@ -774,6 +812,7 @@ export function resolveShootSequence(
     unblocked,
     damageFromAttackDice,
     totalDamageToTarget: dev.toTarget + damageFromAttackDice,
+    ...(vigour ? { disgustingVigour: vigour } : {}),
     incapacitated,
   };
 }
@@ -916,6 +955,8 @@ export type FightStepLog =
       die: "normal" | "critical";
       damage: number;
       shockDiscard?: "normal" | "critical";
+      /** NURGLE Disgusting Vigour：仅 normal 命中触发时存在。 */
+      disgustingVigour?: DisgustingVigourRoll;
     }
   | {
       actor: FightActor;
@@ -1102,6 +1143,8 @@ export function resolveFight(
     const oppDamage = attackerTurn ? defenderDamage : pendingAttackerDamage;
     const selfHp = wounds(selfId);
     const oppHp = wounds(oppId);
+    const selfOp = findOperative(state, selfId)!;
+    const oppOp = findOperative(state, oppId)!;
     const oppBrutal = hasRule(oppWeapon, "brutal");
     const selfDueller = tacticGrantsDueller(attackerTurn ? attacker : defender);
     const oppResolute = tacticIgnoresAplChanges(attackerTurn ? defender : attacker);
@@ -1111,17 +1154,24 @@ export function resolveFight(
       | { action: "block"; die: "normal" | "critical"; target: "normal" | "critical" };
     let choice: FightChoice | null = null;
 
-    // 1. 直接击倒
-    if (selfN > 0 && selfDamage.dmgNormal >= oppHp) {
+    // 1. 直接击倒。面对 NURGLE Disgusting Vigour（[LG] p.5），Normal Dmg ≥3 可能被 −1，
+    // 因此只有减伤后的下限仍足以击倒时才把 normal 骰当作「直接击倒」。
+    const guaranteedOppNormalDamage = disgustingVigourApplies(oppOp, selfDamage.dmgNormal)
+      ? selfDamage.dmgNormal - 1
+      : selfDamage.dmgNormal;
+    if (selfN > 0 && guaranteedOppNormalDamage >= oppHp) {
       choice = { action: "strike", die: "normal" };
     } else if (selfC > 0 && selfDamage.dmgCrit >= oppHp) {
       choice = { action: "strike", die: "critical" };
     }
 
-    // 2. 挡住对方下一手的致命骰
+    // 2. 挡住对方下一手的致命骰；对方 normal 骰打我方的 NURGLE 干员时同样按减伤下限判断是否致命。
     if (!choice && oppN + oppC > 0) {
       const killerCrit = oppC > 0 && oppDamage.dmgCrit >= selfHp;
-      const killerNormal = oppN > 0 && oppDamage.dmgNormal >= selfHp;
+      const guaranteedSelfNormalDamage = disgustingVigourApplies(selfOp, oppDamage.dmgNormal)
+        ? oppDamage.dmgNormal - 1
+        : oppDamage.dmgNormal;
+      const killerNormal = oppN > 0 && guaranteedSelfNormalDamage >= selfHp;
       const canBlockTarget = (target: "normal" | "critical"): boolean => {
         // DUELLER（[AOD] p.4）：normal success 可以 1 挡 1 挡掉 critical（敌方武器带 Brutal 时无效）。
         if (target === "critical") return selfC > 0 || (selfDueller && selfN > 0 && !oppBrutal);
@@ -1167,7 +1217,15 @@ export function resolveFight(
         }
       }
 
-      const dmg = choice.die === "critical" ? selfDamage.dmgCrit : selfDamage.dmgNormal;
+      let dmg = choice.die === "critical" ? selfDamage.dmgCrit : selfDamage.dmgNormal;
+      let vigourRoll: DisgustingVigourRoll | undefined;
+      // NURGLE Disgusting Vigour（[LG] p.5）：仅对 normal strike 且 Normal Dmg ≥3 逐次掷 1D6，5+ 该次伤害 −1。
+      if (choice.die === "normal" && disgustingVigourApplies(oppOp, dmg)) {
+        const [roll] = ensureRoll(roller(1), 1);
+        const reduced = roll! >= 5;
+        if (reduced) dmg -= 1;
+        vigourRoll = { roll: roll!, reduced };
+      }
       if (attackerTurn) firstStrikePending = false;
       recordDamage(
         state,
@@ -1186,6 +1244,7 @@ export function resolveFight(
         die: choice.die,
         damage: dmg,
         ...(shockDiscard ? { shockDiscard } : {}),
+        ...(vigourRoll ? { disgustingVigour: vigourRoll } : {}),
       });
     } else {
       if (choice.die === "critical") {
