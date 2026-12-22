@@ -3026,3 +3026,40 @@
 - UI（jsdom）：窗口显示 1CP 的 WRATH OF VENGEANCE 与免费放弃按钮，点击 ploy 扣 CP、写已用并授予额外动作。
 - 同步更新既有 AOD implemented/显示断言（`tests/m9AodPloys.test.ts`、`tests/m9AodDoctrines.test.ts`、`tests/m9AodNoFear.test.ts`、`tests/m9Ploys.test.ts`）。
 - `pnpm typecheck`、`pnpm test`（84 文件 825 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 71. M9 打磨切片：Angels of Death WRATH OF VENGEANCE（Stage 65，已实现）
+
+依据：`[AOD] p.7` 右栏 WRATH OF VENGEANCE 原文：「Use this firefight ploy when a friendly ANGEL OF DEATH operative is counteracting. It can perform an additional 1AP action for free during that counteraction, but both actions must be different.」至此 Angels of Death 8 条 ploy 全部接入。
+
+### 71.1 状态、窗口与动作
+
+- `src/engine/types.ts`：新增 `PendingWrathOfVengeanceState { team, operativeId, firstActionKind }`；`GameState` 新增可选 `pendingWrathOfVengeance?`（反制首动作后的响应窗口）与 `wrathExtraAction?`（已付费后授予的额外免费 1AP 动作），两者互斥、仅在条件满足时写入；`ActionKind` 与 `ActionSpec` 新增 `skip_wrath_of_vengeance`（`actorId` 为阵营）。
+- **窗口打开（`finishCounteractionAction`，engine.ts）**：反制中的 1AP 动作完成后（普通 `commit` 收尾、掷骰窗口关闭后的 `finishRollWindowAction`、Unending Bloodshed 响应结束三处统一走它）：
+  - 若 `wrathExtraAction` 存在（本动作即额外动作）：清除授予、标记 `counteractedThisTp`、`advanceTurn` 结束反制，不再开新窗口；
+  - 否则若仍在反制、干员存活且含 `ANGEL OF DEATH`、本 TP 未用过 `wrath_of_vengeance`、CP ≥ `params.ployCostCp`：写入 `pendingWrathOfVengeance { team, operativeId, firstActionKind: action.kind }` 并保持反制状态（不标记已反制、不交接回合）；
+  - 否则按原规则标记 `counteractedThisTp` 并 `advanceTurn`（非 AOD / 无 CP / 已用 / 干员已失能均不打开，旧行为逐位不变）。
+- **窗口内合法动作**：`activationGate` 仅放行该阵营的 `firefight_ploy("wrath_of_vengeance")` 与 `skip_wrath_of_vengeance`，其余动作（含普通反制动作、对方动作）一律拒绝且不改哈希；窗口外这两个入口均被拒。
+- **使用 ploy**：`firefight_ploy`（1CP，`cpReason: "firefight_ploy"`），`firefightPloyTriggerError` 校验 Firefight、窗口存在且属于该阵营、未用过、反制中、干员存在且为 AOD；`apply` 将 `pendingWrathOfVengeance` 转为 `wrathExtraAction` 并写 `firefightPloysUsed`（每 TP 每方一次）。不使用 `transhuman` 等窗口的提前扣 CP 续算；CP 由 `payCost` 正常扣除。
+- **放弃**：`skip_wrath_of_vengeance`（0AP/0CP）清除窗口、标记 `counteractedThisTp`、`advanceTurn` 结束反制并交接回合；不写 `firefightPloysUsed`、不写台账。
+- **额外免费 1AP 动作**：`wrathExtraAction` 存在且反制中时，`activationGate` 沿用反制限制（当前反制干员、1AP 动作、不能 Guard、残障/变体校验等）并新增「`action.kind` 不得等于 `firstActionKind`」（按 ActionKind 判定，同一 kind 的不同武器/目标仍视为相同动作）；`payCost` 对反制中的干员动作不扣 AP、不记入 `actionsUsed`（既有反制口径），因此该动作为 0AP 免费；完成后由 `finishCounteractionAction` 结束反制，不能再获得第二次额外动作。带 CP/变体成本的动作（如 Malignant Aura）仍按原成本支付 CP，仅免除其 AP 约束。
+- **清理**：`advanceTurn` 与 `enterTurningPoint` 仅在键存在时清除 `pendingWrathOfVengeance` / `wrathExtraAction`，防止悬挂；旧状态、旧快照与冻结回放哈希不变。
+
+### 71.2 界面、AI 与快照
+
+- `src/data/ploys.ts`：`wrath_of_vengeance` 置 `implemented: true`、`effects: ["counteract_extra_free_1ap_action_different_kind"]`（AOD 8 条全部接入）。
+- `src/ui/engineBridge.ts`：`ployCandidates` 在 `pendingWrathOfVengeance` 窗口生成 `firefight_ploy("wrath_of_vengeance")` 候选（未用过时）；通用 firefight ploy 循环跳过 `wrath_of_vengeance`（不允许独立使用）；`pendingTeam` 返回窗口阵营。
+- `src/ui/viewModel.ts`：阶段指示器显示 Wrath 响应窗口（首个动作 kind）与反制额外动作提示；`describeAction` 输出「使用火拼诡计：WRATH OF VENGEANCE（获得一个额外免费 1AP 动作，须与首个动作不同）」与「放弃 Wrath of Vengeance 额外动作」；Ploy 区提示、成本（1CP/免费）、聚焦反制干员；`skip_wrath_of_vengeance` 归入 Ploy 区。
+- AI：`enumerateCandidates` 在窗口期只生成确定性 `skip_wrath_of_vengeance`（AI 不主动花 CP）；`fallbackAction` 优先放弃；`utility.KIND_PRIORITY`/switch 补该项。与掷骰窗口衔接：反制 Fight 经 CR 窗口 pass 后由 `finishRollWindowAction → completeOperativeActionTail` 打开 Wrath 窗口。
+- 快照：`validateState` 校验可选 `pendingWrathOfVengeance` / `wrathExtraAction` 形状（互斥、阵营与干员一致、干员为 ANGEL OF DEATH、`firstActionKind` 非空、必须处于该干员反制中、不能与掷骰/失能窗口共存）；畸形拒绝。
+
+### 71.3 测试与验收（新增 `tests/m9WrathOfVengeance.test.ts` 6 项 + `tests/m9WrathUi.test.tsx` 1 项；全量 84 文件 825 项）
+
+- 数据/窗口：8 条 AOD ploy 全部 implemented；独立使用被拒且哈希不变；反制首个 Reposition 后打开窗口（不标记已反制、保持反制）；候选仅 ploy + 放弃，成本/描述正确，`skip_wrath_of_vengeance` ActionSpec 校验与重建。
+- 使用/放弃：使用扣 1CP、写 `firefight_ploy` 台账与 `firefightPloysUsed`、转为 `wrathExtraAction`、窗口关闭不可重复使用；放弃 0CP、不写已用、标记已反制并交接。
+- 额外动作：同 kind（reposition）被拒且哈希不变；不同 kind（dash）免费执行（不扣 AP、不记激活台账），完成后结束反制、清除授予、不能再获得第二次额外动作。
+- 条件：CP 不足 / 非 AOD / 本 TP 已用均不打开窗口并直接结束反制；窗口期间其他动作与错误阵营被拒且哈希不变。
+- 衔接与 AI：反制 Fight 先停在掷骰窗口，双方 pass 后结算并打开 Wrath 窗口；`enumerateCandidates` 只生成确定性放弃。
+- 快照/重放：窗口中途与使用后快照往返哈希一致、`replayGame` 逐步重放一致；畸形窗口（不存在干员、未处于反制、阵营不符）被拒；旧状态不含新键。
+- UI（jsdom）：窗口显示 1CP 的 WRATH OF VENGEANCE 与免费放弃按钮，点击 ploy 扣 CP、写已用并授予额外动作。
+- 同步更新既有 AOD implemented/显示断言（`tests/m9AodPloys.test.ts`、`tests/m9AodDoctrines.test.ts`、`tests/m9AodNoFear.test.ts`、`tests/m9Ploys.test.ts`）。
+- `pnpm typecheck`、`pnpm test`（84 文件 825 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
