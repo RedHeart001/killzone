@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`87a2dd7`（Stage 64）
+> 最新 HEAD：`c353ff2`（Stage 65）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 0. 最近完成：Stage 65（Angels of Death WRATH OF VENGEANCE，已实现并验收）
@@ -21,7 +21,7 @@
 - **测试与验收**：
   - 新增 `tests/m9WrathOfVengeance.test.ts`（6 项）+ `tests/m9WrathUi.test.tsx`（1 项 jsdom）；更新既有 AOD implemented/显示断言。
   - `pnpm typecheck` 通过；`pnpm test` **84 文件 / 825 项全部通过**；`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
-- **推送状态**：Stage 65 feat + docs 提交后推送至 `origin/main`。
+- **推送状态**：Stage 65 提交 `d020917`/`c353ff2` 已推送至 `origin/main`。
 - **当前分支**：`main`。
 
 ## 1. 当前验证基线
@@ -127,7 +127,7 @@
 | 61A/61B | Command Re-roll + 通用掷骰后响应窗口：可选 `pendingRollWindow`（Shoot 攻击/防御骰、Fight 双方攻击骰交替）、`command_re_roll` / `pass_command_reroll`（1CP/次、不写 firefightPloysUsed、每骰一次、可多次不同骰）、CP 用尽自动关闭、窗口关闭后继续原结算与收尾；UI 候选/阶段提示/成本、AI 只确定性 pass、单阵营接管 pendingTeam 修正；快照/回放/旧回放兼容 | `10af942` |
 | 62 | Angels of Death `AND THEY SHALL KNOW NO FEAR`：Strategy 1CP，友方 ANGEL OF DEATH 无视 Injured 的 Move −2″/Hit +1（含武器）；`ignoresInjuredStats` 合并 IMPLACABLE 口径并接入 Move/Hit/QUICKSILVER 非叠加判定与 AI 观测/期望；未接入 ploy 不再出现在候选 | `59c3525` |
 | 63 | Angels of Death `INDOMITUS`（Strategy，2+ fail 弃 1 留 1 normal；按 PDF 左栏更正为 Strategy 而非 Firefight）+ `TRANSHUMAN PHYSIOLOGY`（Firefight，防御骰窗口内 1 normal→critical，含 cover normal，`converted` 骰不可再 CR）；窗口开/留条件扩展、快照/UI/AI 同步 | `a7bacd5` |
-| 65 | Angels of Death `WRATH OF VENGEANCE`：反制首动作后响应窗口（可选 1CP 使用或放弃）；使用后授予一个额外免费 1AP 动作（须与首个动作 kind 不同），完成后结束反制；窗口/收尾/快照/UI/AI 全接入；AOD 8 条 ploy 全部接入 | 见 `git log` |
+| 65 | Angels of Death `WRATH OF VENGEANCE`：反制首动作后响应窗口（可选 1CP 使用或放弃）；使用后授予一个额外免费 1AP 动作（须与首个动作 kind 不同），完成后结束反制；窗口/收尾/快照/UI/AI 全接入；AOD 8 条 ploy 全部接入 | `d020917` |
 | 64 | Angels of Death `COMBAT DOCTRINE` / `ADJUST DOCTRINE` / `ADAPTIVE TACTICS`：三种 Doctrine 的条件 Balanced（Devastator >6″ / Tactical ≤6″ / Assault fight/retaliate）；新增可选 `combatDoctrine` / `adaptiveTactics` 状态与 TP 结束还原；Strategy/Firefight 候选与 ActionSpec、快照校验、UI 描述同步 | `1dad238` |
 
 ### Stage 28–61 关键约定
