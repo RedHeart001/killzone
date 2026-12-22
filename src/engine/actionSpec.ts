@@ -24,6 +24,7 @@ import {
   shoot,
   skipCounteract,
   skipGuard,
+  skipUnendingBloodshed,
   spendCp,
   startDeployment,
   strategicGambit,
@@ -80,6 +81,7 @@ const SPEC_KINDS = [
   "end_activation",
   "counteract",
   "skip_guard",
+  "skip_unending_bloodshed",
   "skip_counteract",
   "pass_gambit",
   "start_deployment",
@@ -363,10 +365,18 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
     case "firefight_ploy": {
       const ployId = c.nonEmptyString(raw.ployId, "action.ployId");
       const targetId = c.optionalNonEmptyString(raw.targetId, "action.targetId");
+      const success =
+        raw.success === undefined
+          ? undefined
+          : c.oneOf(raw.success, ["normal", "critical"] as const, "action.success");
+      if (success !== undefined && ployId !== "unending_bloodshed") {
+        c.fail("action.success 仅 unending_bloodshed 可用");
+      }
       spec = {
         ...spec,
         ployId,
         ...(targetId !== undefined ? { targetId } : {}),
+        ...(success !== undefined ? { success } : {}),
       };
       break;
     }
@@ -392,6 +402,7 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
     case "end_activation":
     case "counteract":
     case "skip_guard":
+    case "skip_unending_bloodshed":
     case "skip_counteract":
     case "pass_gambit":
     case "start_deployment":
@@ -505,7 +516,10 @@ export function actionFromSpec(
         spec.ployId,
         params,
         spec.id,
-        spec.targetId !== undefined ? { targetId: spec.targetId } : {},
+        {
+          ...(spec.targetId !== undefined ? { targetId: spec.targetId } : {}),
+          ...(spec.success !== undefined ? { success: spec.success } : {}),
+        },
       );
     case "infernal_pact":
       return infernalPact(spec.actorId, spec.mark, spec.id);
@@ -517,6 +531,8 @@ export function actionFromSpec(
       return counteract(spec.actorId, spec.id);
     case "skip_guard":
       return skipGuard(spec.actorId, spec.id);
+    case "skip_unending_bloodshed":
+      return skipUnendingBloodshed(spec.actorId, spec.id);
     case "skip_counteract":
       return skipCounteract(spec.actorId, spec.id);
     case "pass_gambit":

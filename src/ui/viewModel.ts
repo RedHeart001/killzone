@@ -602,6 +602,8 @@ export function describeAction(action: Action, state: GameState, params: RulePar
     }
     case "skip_guard":
       return `${teamLabel(action.actorId)} 跳过 Guard 打断窗口`;
+    case "skip_unending_bloodshed":
+      return `${teamLabel(action.actorId)} 放弃 Unending Bloodshed 失能前反击`;
     case "counteract":
       return `反制：${actor}（免费 1AP 动作）`;
     case "skip_counteract":
@@ -616,7 +618,11 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `${teamLabel(action.actorId)} 使用战略诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}`;
     case "firefight_ploy": {
       const target = spec.targetId !== undefined ? `（目标：${targetDisplay(state, spec.targetId)}）` : "";
-      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${target}`;
+      const success =
+        spec.ployId === "unending_bloodshed" && spec.success !== undefined
+          ? `（用 ${spec.success} success 反击）`
+          : "";
+      return `${teamLabel(action.actorId)} 使用火拼诡计：${ployDisplayNameForSide(state, action.actorId, spec.ployId)}${target}${success}`;
     }
     case "infernal_pact":
       return `${actor} 使用 Infernal Pact：Mark → ${spec.mark}`;
@@ -709,7 +715,13 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
       }
     } else {
       title = `第 ${state.tp} / ${params.turningPoints} TP · 火拼阶段`;
-      if (state.guardWindow !== null) {
+      if (state.pendingUnendingBloodshed !== undefined) {
+        const pending = state.pendingUnendingBloodshed;
+        const isAttacker = pending.operativeId === pending.attackerId;
+        const normals = isAttacker ? pending.attackerNormals : pending.defenderNormals;
+        const criticals = isAttacker ? pending.attackerCriticals : pending.defenderCriticals;
+        subtitle = `Unending Bloodshed 响应窗口：${operativeLabel(pending.operativeId)} 已失能但尚未移出战场，${teamLabel(pending.team)} 可用 1CP 选择一枚未结算成功反击（normal ${normals} / critical ${criticals}），或放弃。`;
+      } else if (state.guardWindow !== null) {
         subtitle = `Guard 打断窗口：${teamLabel(state.guardWindow)} 可让 on guard 干员免费射击/近战，或跳过窗口继续敌方激活。`;
       } else if (state.pendingMove !== null) {
         const remaining = Math.max(0, state.pendingMove.allowanceIn - state.pendingMove.movedIn);
@@ -1282,7 +1294,9 @@ export function buildActionBar(
   selectedOperativeId: string | null,
   moveMode: MovePreviewKind | null,
 ): ActionBarVM {
-  const focusActorId = state.guardWindow
+  const focusActorId = state.pendingUnendingBloodshed
+    ? state.pendingUnendingBloodshed.operativeId
+    : state.guardWindow
     ? (state.operatives.find(
         (o) => o.team === state.guardWindow && legalActions.some((a) => a.kind === "on_guard_interrupt" && a.actorId === o.id),
       )?.id ??
@@ -1321,7 +1335,11 @@ export function buildActionBar(
       push("order", optionOf(action, index, { group: "order" }));
       return;
     }
-    if (action.kind === "strategic_gambit" || action.kind === "firefight_ploy") {
+    if (
+      action.kind === "strategic_gambit" ||
+      action.kind === "firefight_ploy" ||
+      action.kind === "skip_unending_bloodshed"
+    ) {
       push("ploy", optionOf(action, index, { group: "ploy" }));
       return;
     }
@@ -1375,6 +1393,8 @@ export function buildActionBar(
   let ployHint: string | undefined;
   if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "gambits") {
     ployHint = `Strategy ploy：消耗 ${params.ployCostCp}CP，每个战略诡计每 TP 限一次。`;
+  } else if (state.pendingUnendingBloodshed !== undefined) {
+    ployHint = `失能前响应：用 ${params.ployCostCp}CP 的 Unending Bloodshed 选择一枚未结算成功反击，或放弃；响应结束后才移除失能者。`;
   } else if (state.phase === "turning_point" && state.subPhase === "firefight") {
     ployHint = `Firefight ploy：消耗 ${params.ployCostCp}CP，除 Command Re-roll 外每种每 TP 限一次。`;
   }

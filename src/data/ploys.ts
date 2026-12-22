@@ -84,8 +84,8 @@ export const LEGIONARY_PLOYS: readonly TeamPloy[] = [
     phase: "firefight:incapacitated_while_fighting",
     text: "Use this firefight ploy when a friendly LEGIONARY KHORNE operative is incapacitated while fighting or retaliating. You can strike the enemy operative in that sequence with one of your unresolved successes before it's removed from the killzone.",
     source: "[LG] p.7",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["khorne_incapacitated_fight_strike_before_removal"],
   },
   {
     id: "mutability_and_change",

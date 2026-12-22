@@ -10,6 +10,7 @@ import {
   setOrder,
   skipCounteract,
   skipGuard,
+  skipUnendingBloodshed,
   startDeployment,
 } from "../engine/actions";
 import { stateHash } from "../engine/canonical";
@@ -354,6 +355,10 @@ function fallbackAction(state: GameState, params: RuleParams): Action {
     const team = state.activeTeam ?? state.initiative;
     if (!team) throw new Error("gambit 轮次缺少行动方");
     return passGambit(team, `fallback:passGambit:${team}`);
+  }
+  if (state.pendingUnendingBloodshed) {
+    const team = state.pendingUnendingBloodshed.team;
+    return skipUnendingBloodshed(team, `fallback:skipUnending:${team}`);
   }
   if (state.guardWindow) {
     const team = state.guardWindow;

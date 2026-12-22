@@ -14,6 +14,7 @@ import {
   isValidTorrentSecondary,
   removeIncapacitated,
   resolveFight,
+  settleUnendingBloodshed,
   resolveShoot,
   stateDiceRoller,
 } from "./combat";
@@ -684,7 +685,23 @@ function applyFightWeapons(
     defenderWeapon,
     params,
     stateDiceRoller(next),
-    { defenderCannotRetaliate: defender.cannotRetaliate },
+    {
+      defenderCannotRetaliate: defender.cannotRetaliate,
+      pauseForUnendingBloodshed: true,
+      actionKind: recordAttackerWeaponUsed ? "fight" : "on_guard_interrupt",
+      actorId: attacker.id,
+      actorTeam: attacker.team,
+      ...(!recordAttackerWeaponUsed &&
+      next.activeOperativeId !== null &&
+      next.activeOperativeId !== attacker.id
+        ? {
+            interruptedOperativeId: next.activeOperativeId,
+            ...(findOperative(next, next.activeOperativeId)?.team !== undefined
+              ? { interruptedTeam: findOperative(next, next.activeOperativeId)!.team }
+              : {}),
+          }
+        : {}),
+    },
     observer,
   );
 }
@@ -1382,8 +1399,14 @@ export function onGuardInterrupt(
         );
       }
 
-      // 被打断的敌方干员若在打断动作中失能，其激活立即结束并交接回合（[UL] p.3）
-      if (activeBefore && activeTeam && !findOperative(next, activeBefore.id)) {
+      // 被打断的敌方干员若在打断动作中失能，其激活立即结束并交接回合（[UL] p.3）；
+      // 若仍待 Unending Bloodshed 响应，则等窗口关闭后再由 commit 收尾。
+      if (
+        next.pendingUnendingBloodshed === undefined &&
+        activeBefore &&
+        activeTeam &&
+        !findOperative(next, activeBefore.id)
+      ) {
         advanceTurn(next, ctx.params, activeTeam);
       }
       return next;
@@ -1918,6 +1941,8 @@ export function strategicGambit(
 export interface FirefightPloyOptions {
   /** Sickening Captivation 必需的目标干员 id。 */
   targetId?: string;
+  /** Unending Bloodshed 选择的未结算成功骰。 */
+  success?: "normal" | "critical";
   /** 动作 id；未提供时按 team/ploy/target 生成。 */
   id?: string;
 }
@@ -1940,15 +1965,19 @@ export function firefightPloy(
   const options =
     typeof idOrOptions === "object" && idOrOptions !== null ? idOrOptions : maybeOptions;
   const targetId = options?.targetId;
+  const success = ployId === "unending_bloodshed" ? options?.success : undefined;
   const id =
     idOption ??
-    `flow:firefightPloy:${teamId}:${ployId}${targetId !== undefined ? `:${targetId}` : ""}`;
+    `flow:firefightPloy:${teamId}:${ployId}${targetId !== undefined ? `:${targetId}` : ""}${
+      success !== undefined ? `:${success}` : ""
+    }`;
   const spec: ActionSpec = {
     id,
     kind: "firefight_ploy",
     actorId: teamId,
     ployId,
     ...(targetId !== undefined ? { targetId } : {}),
+    ...(success !== undefined ? { success } : {}),
   };
   return {
     id,
@@ -1962,11 +1991,27 @@ export function firefightPloy(
       if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
       if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) return false;
       if ((state.cp[teamId] ?? 0) < params.ployCostCp) return false;
-      return firefightPloyTriggerError(state, teamId, ployId, targetId) === null;
+      if (ployId === "unending_bloodshed") {
+        const pending = state.pendingUnendingBloodshed;
+        if (!pending || pending.team !== teamId || success === undefined) return false;
+        const count =
+          pending.operativeId === pending.attackerId
+            ? success === "normal"
+              ? pending.attackerNormals
+              : pending.attackerCriticals
+            : success === "normal"
+              ? pending.defenderNormals
+              : pending.defenderCriticals;
+        if (count <= 0) return false;
+      }
+      return firefightPloyTriggerError(state, teamId, ployId, targetId, success) === null;
     },
-    apply(state) {
+    apply(state, ctx2) {
       const next = cloneState(state);
-      if (ployId === "mutability_and_change") {
+      if (ployId === "unending_bloodshed") {
+        if (success === undefined) return { aborted: true, reason: "Unending Bloodshed 未选择成功骰" };
+        settleUnendingBloodshed(next, success, ctx2.damageObserver);
+      } else if (ployId === "mutability_and_change") {
         const active =
           next.activeOperativeId !== null ? findOperative(next, next.activeOperativeId) : undefined;
         if (!active) return { aborted: true, reason: "Mutability and Change 没有当前激活干员" };
@@ -1984,6 +2029,29 @@ export function firefightPloy(
       for (const team of next.teams) updated[team] = [...(previous?.[team] ?? [])];
       updated[teamId] = [...(updated[teamId] ?? []), ployId];
       next.firefightPloysUsed = updated;
+      return next;
+    },
+  };
+}
+
+/** 放弃 Unending Bloodshed 失能前响应窗口（0AP/0CP），随后移除失能者并继续原动作的收尾。 */
+export function skipUnendingBloodshed(
+  teamId: string,
+  id = `flow:skipUnendingBloodshed:${teamId}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "skip_unending_bloodshed", actorId: teamId };
+  return {
+    id,
+    kind: "skip_unending_bloodshed",
+    actorId: teamId,
+    cost: { ap: 0 },
+    spec,
+    canExecute(state) {
+      return state.pendingUnendingBloodshed?.team === teamId;
+    },
+    apply(state) {
+      const next = cloneState(state);
+      settleUnendingBloodshed(next, undefined);
       return next;
     },
   };

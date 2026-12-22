@@ -24,6 +24,7 @@ import {
   shoot,
   skipCounteract,
   skipGuard,
+  skipUnendingBloodshed,
   startDeployment,
 } from "../engine/actions";
 import { findOperative, isCounteractWindow, otherTeam, overlapsAt } from "../engine/engine";
@@ -455,6 +456,16 @@ function firefightCandidates(
   team: TeamId | null,
 ): void {
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") return;
+  if (state.pendingUnendingBloodshed !== undefined) {
+    // AI 不主动购买 ploy，只确定性放弃该响应窗口；人类经 UI/动作入口使用。
+    out.push(
+      skipUnendingBloodshed(
+        state.pendingUnendingBloodshed.team,
+        `skipUnending:${state.pendingUnendingBloodshed.team}`,
+      ),
+    );
+    return;
+  }
   if (state.guardWindow !== null) {
     guardWindowCandidates(state, out, params);
     return;

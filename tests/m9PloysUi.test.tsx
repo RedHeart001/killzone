@@ -79,7 +79,7 @@ describe("Stage 51 Ploy 按钮（jsdom，§56）", () => {
     expect(stateHash(after.session.state)).not.toBe(beforeHash);
   });
 
-  it("Firefight：点击 Alpha 的 UNENDING BLOODSHED 按钮扣 CP 并写 firefightPloysUsed", () => {
+  it("Firefight：Stage 59 后默认夹具不再显示未接入的独立 ploy 按钮", () => {
     const state = makeDeployedState({ cp: { alpha: 2, beta: 2 } });
     const ui = uiWithState(state);
     act(() => {
@@ -87,27 +87,6 @@ describe("Stage 51 Ploy 按钮（jsdom，§56）", () => {
     });
     render(<ActionPanel view={selectView(ui)} />);
 
-    const buttons = screen.getAllByTestId("action-firefight_ploy");
-    // 默认夹具不带 TZEENTCH / SLAANESH / NURGLE 且当前激活 a1 无对应关键词：
-    // Stage 58 后 Malignant Aura 只作为 Shoot 变体出现，独立 ploy 仅剩双方各 1 条框架占位。
-    expect(buttons).toHaveLength(2);
-    const target = buttons.find(
-      (b) =>
-        b.textContent?.includes("Alpha") &&
-        b.textContent?.includes("UNENDING BLOODSHED"),
-    );
-    expect(target).toBeDefined();
-
-    fireEvent.click(target!);
-    const after = useGameStore.getState();
-    expect(after.error).toBeNull();
-    expect(after.session.state.cp).toEqual({ alpha: 1, beta: 2 });
-    expect(after.session.state.firefightPloysUsed).toEqual({
-      alpha: ["unending_bloodshed"],
-      beta: [],
-    });
-    expect(after.session.replay.steps).toHaveLength(1);
-    expect(after.session.replay.steps[0]!.actionKind).toBe("firefight_ploy");
-    expect(after.log.at(-1)?.text ?? "").toContain("UNENDING BLOODSHED");
+    expect(screen.queryAllByTestId("action-firefight_ploy")).toHaveLength(0);
   });
 });

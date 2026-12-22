@@ -576,7 +576,7 @@ function sickeningEnemyActive(): GameState {
 }
 
 describe("Stage 54 数据、桥接、动作参数、快照与 AI 观测（§59）", () => {
-  it("数据：两条 ploy 标 implemented 并登记 effects；Stage 58 后仅 Unending Bloodshed 未接入", () => {
+  it("数据：Stage 54/58/59 的 ploy 均已接入并登记 effects", () => {
     const mutability = LEGIONARY_PLOYS.find((p) => p.id === "mutability_and_change")!;
     expect(mutability.implemented).toBe(true);
     expect(mutability.effects).toEqual([
@@ -590,11 +590,9 @@ describe("Stage 54 数据、桥接、动作参数、快照与 AI 观测（§59�
     const malignant = LEGIONARY_PLOYS.find((p) => p.id === "malignant_aura")!;
     expect(malignant.implemented).toBe(true);
     expect(malignant.effects).toEqual(["nurgle_shoot_within_3_piercing_1"]);
-    for (const id of ["unending_bloodshed"]) {
-      const ploy = LEGIONARY_PLOYS.find((p) => p.id === id)!;
-      expect(ploy.implemented).toBe(false);
-      expect(ploy.effects).toEqual([]);
-    }
+    const unending = LEGIONARY_PLOYS.find((p) => p.id === "unending_bloodshed")!;
+    expect(unending.implemented).toBe(true);
+    expect(unending.effects).toEqual(["khorne_incapacitated_fight_strike_before_removal"]);
   });
 
   it("桥接与文案：SICKENING 为每个合法敌方目标生成带 targetId 的候选，describeAction 追加目标名", () => {
@@ -618,19 +616,13 @@ describe("Stage 54 数据、桥接、动作参数、快照与 AI 观测（§59�
     expect(label).toContain("目标：b1");
     expect(label).not.toContain("效果未接入");
 
-    // 其余候选不加目标后缀
-    const plain = legal.find((a) => {
-      const spec = actionSpecOf(a);
-      return (
-        a.kind === "firefight_ploy" &&
-        a.actorId === "alpha" &&
-        spec?.kind === "firefight_ploy" &&
-        spec.ployId === "unending_bloodshed"
-      );
-    });
-    expect(plain).toBeDefined();
-    expect(describeAction(plain!, state, PARAMS)).not.toContain("目标：");
-    expect(actionSpecOf(plain!)).not.toHaveProperty("targetId");
+    // Stage 59 后 Unending Bloodshed 只在失能前响应窗口生成，不再是默认独立候选。
+    expect(
+      legal.some((a) => {
+        const spec = actionSpecOf(a);
+        return a.kind === "firefight_ploy" && spec?.kind === "firefight_ploy" && spec.ployId === "unending_bloodshed";
+      }),
+    ).toBe(false);
 
     const bar = buildActionBar(state, PARAMS, legal, null, null);
     const ploySection = bar.sections.find((s) => s.id === "ploy")!;

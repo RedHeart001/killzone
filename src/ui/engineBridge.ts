@@ -484,12 +484,32 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
       }
     }
   } else if (state.subPhase === "firefight") {
+    if (state.pendingUnendingBloodshed !== undefined) {
+      const pending = state.pendingUnendingBloodshed;
+      const isAttacker = pending.operativeId === pending.attackerId;
+      const normals = isAttacker ? pending.attackerNormals : pending.defenderNormals;
+      const criticals = isAttacker ? pending.attackerCriticals : pending.defenderCriticals;
+      if (!(state.firefightPloysUsed?.[pending.team] ?? []).includes("unending_bloodshed")) {
+        if (normals > 0) {
+          out.push(
+            firefightPloy(pending.team, "unending_bloodshed", params, { success: "normal" }),
+          );
+        }
+        if (criticals > 0) {
+          out.push(
+            firefightPloy(pending.team, "unending_bloodshed", params, { success: "critical" }),
+          );
+        }
+      }
+      return out;
+    }
     for (const team of state.teams) {
       const used = state.firefightPloysUsed?.[team] ?? [];
       for (const ploy of ploysForTeam(teamDefOf(team))) {
         if (ploy.kind !== "firefight" || used.includes(ploy.id)) continue;
         // Malignant Aura 的原文时点是 Shoot 选目标时：只生成 Shoot 变体，不生成独立 ploy。
-        if (ploy.id === "malignant_aura") continue;
+        // Unending Bloodshed 只在失能前响应窗口由上面生成带成功骰的候选。
+        if (ploy.id === "malignant_aura" || ploy.id === "unending_bloodshed") continue;
         if (ploy.id === "sickening_captivation") {
           // 每个可能的敌方目标一个候选；可见性、4″ 距离与 SLAANESH 激活窗口由引擎过滤。
           const targets = state.operatives

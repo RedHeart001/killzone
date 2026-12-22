@@ -3,6 +3,7 @@
 // 纪律：本文件只定义**形状**，不含任何规则取值。凡标「待 M0 复核」的枚举，
 // 必须在读完第 3 版核心规则 PDF 后回填；在那之前不得按第 2 版假设写死进引擎逻辑。
 
+import type { AttackDiceResult, FightStepLog } from "./combat";
 import type { RuleParams } from "./params";
 
 export type TeamId = string;
@@ -63,6 +64,7 @@ export const ACTION_KINDS = [
   "finish_move", // 嵌入 Operate Hatch 的 Dash/Reposition 剩余移动（0AP，不算新动作；[TW] p.3）
   "on_guard_interrupt", // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
   "skip_guard", // 放弃 on guard 打断窗口
+  "skip_unending_bloodshed", // 放弃 KHORNE 失能前反击窗口（[LG] p.7）
   "spend_cp",
   "end_activation",
   // 以下为流程动作（不属于某枚干员，actorId 为阵营 id 或 "system"）
@@ -476,6 +478,45 @@ export interface PendingMoveState {
   movedIn: number;
 }
 
+/**
+ * Fight 中 LEGIONARY KHORNE 干员刚失能、尚未移出战场时的响应窗口（[LG] p.7）。
+ * 保存双方已公开的攻击骰、尚未结算成功数与当前累计日志；使用 ploy 或跳过后才移除失能者。
+ * 仅实际可响应时写入；旧状态不含该键。
+ */
+export interface PendingUnendingBloodshedState {
+  /** 触发该 Fight 的动作及行动者，供响应结束后继续原有回合交接。 */
+  actionKind: "fight" | "hatchway_fight" | "on_guard_interrupt";
+  actorId: string;
+  actorTeam: TeamId;
+  attackerId: string;
+  defenderId: string;
+  attackerWeaponId: string;
+  defenderWeaponId: string;
+  /** 本次等待响应的失能 KHORNE 与对手。 */
+  operativeId: string;
+  enemyId: string;
+  team: TeamId;
+  attackerAttack: AttackDiceResult;
+  defenderAttack: AttackDiceResult;
+  attackerNormals: number;
+  attackerCriticals: number;
+  defenderNormals: number;
+  defenderCriticals: number;
+  shockUsedAttacker: boolean;
+  shockUsedDefender: boolean;
+  devastatingToAttacker: number;
+  devastatingToDefender: number;
+  devastatingToOthers: Record<string, number>;
+  stunnedAttacker: boolean;
+  stunnedDefender: boolean;
+  log: FightStepLog[];
+  damageToAttacker: number;
+  damageToDefender: number;
+  /** 仅 on guard Fight：被打断的原激活干员与阵营，响应后若已失能须交接回合。 */
+  interruptedOperativeId?: string;
+  interruptedTeam?: TeamId;
+}
+
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
   edition: string;
@@ -523,6 +564,11 @@ export interface GameState {
    * 可选键：只在一方首次使用 firefight ploy 后写入；旧状态不含该键，状态哈希不变。
    */
   firefightPloysUsed?: Record<TeamId, string[]>;
+  /**
+   * Unending Bloodshed（[LG] p.7）：Fight 中途失能后、移出战场前的响应窗口。
+   * 可选键：只在失能的 LEGIONARY KHORNE 尚有未结算成功、CP 足够且本 TP 未用时写入。
+   */
+  pendingUnendingBloodshed?: PendingUnendingBloodshedState;
   /**
    * Infernal Pact（[LG] p.3, p.11）：每队每场一次的使用记录。
    * 可选键：只在某队首次使用后写入（覆盖本局所有阵营的 boolean key）；
@@ -717,6 +763,8 @@ export type ActionSpec =
       ployId: string;
       /** Sickening Captivation 等需要目标的 firefight ploy；旧动作缺省不写该键。 */
       targetId?: string;
+      /** Unending Bloodshed：选择一枚尚未结算的 normal / critical success 反击。 */
+      success?: "normal" | "critical";
     }
   | {
       /**
@@ -747,6 +795,7 @@ export type ActionSpec =
         | "end_activation"
         | "counteract"
         | "skip_guard"
+        | "skip_unending_bloodshed"
         | "skip_counteract"
         | "pass_gambit"
         | "start_deployment"

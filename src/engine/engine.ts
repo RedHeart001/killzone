@@ -362,6 +362,7 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   state.gambitsUsed = emptyTeamRecord(state.teams, () => []);
   // Firefight ploy 每 TP 限次记录随新 TP 重置；仅在键存在时删除，保持旧状态哈希不变。
   if (state.firefightPloysUsed !== undefined) delete state.firefightPloysUsed;
+  if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
   // QUICKSILVER SPEED 的「本 TP 移动过」记录随新 TP 重置（仅键存在时删除）。
   if (state.movedThisTp !== undefined) delete state.movedThisTp;
   // on guard 持续到「下个 TP 开始」；on guard 打断后的 counteract 禁令按 TP 重置（[TW] p.7；[UL] p.8）
@@ -479,6 +480,7 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
     state.guardWindow = null;
     state.guardInterruptUsed = false;
     state.initiativeDecider = null;
+    if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
     for (const op of state.operatives) {
       op.onGuard = false;
       op.cannotCounteractThisTp = false;
@@ -506,6 +508,7 @@ export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam:
   state.pendingMove = null;
   state.guardWindow = null;
   state.guardInterruptUsed = false;
+  if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
   // cannotRetaliate 只持续到被打断敌方激活结束（[TW] p.7）；反制结束时不存在进行中的敌方激活
   for (const op of state.operatives) op.cannotRetaliate = false;
   const other = otherTeam(state, lastActorTeam);
@@ -692,6 +695,7 @@ const OBJECTIVE_CONTROL_ACTIONS: readonly ActionKind[] = [
   "breach",
   "operate_hatch",
   "firefight_ploy", // Mutability +1 APL / Sickening −1 APL 会改变 contest APL
+  "skip_unending_bloodshed", // 关闭响应窗口后移除失能者，可能改变 contest APL
   "end_activation", // 激活结束可能移除 Stun / APL 惩罚，改变 contest APL
   "unique",
 ];
@@ -717,9 +721,32 @@ export function firefightPloyTriggerError(
   teamId: TeamId,
   ployId: string,
   targetId?: string,
+  success?: "normal" | "critical",
 ): string | null {
   if (ployId === "malignant_aura") {
     return "Malignant Aura 只能作为友方 LEGIONARY NURGLE 干员 Shoot 动作的变体使用";
+  }
+  if (ployId === "unending_bloodshed") {
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "Unending Bloodshed 只在 Firefight 子阶段合法";
+    }
+    const pending = state.pendingUnendingBloodshed;
+    if (!pending) return "Unending Bloodshed 只能在友方 LEGIONARY KHORNE 干员于 Fight 中失能时使用";
+    if (pending.team !== teamId) return `当前响应窗口属于 ${pending.team}`;
+    if (success === undefined) return "Unending Bloodshed 必须选择一枚未结算的 normal 或 critical success";
+    const count =
+      pending.operativeId === pending.attackerId
+        ? success === "normal"
+          ? pending.attackerNormals
+          : pending.attackerCriticals
+        : success === "normal"
+          ? pending.defenderNormals
+          : pending.defenderCriticals;
+    if (count <= 0) return `${pending.operativeId} 没有未结算的 ${success} success`;
+    if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) {
+      return `${teamId} 本 TP 已经使用过 Unending Bloodshed`;
+    }
+    return null;
   }
   if (ployId !== "mutability_and_change" && ployId !== "sickening_captivation") return null;
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
@@ -809,6 +836,28 @@ export function malignantAuraTriggerError(state: GameState, attackerId: string):
  * 每次激活必须先选 order，且同一时刻只有一枚干员处于激活中。
  */
 export function activationGate(state: GameState, action: Action, params: RuleParams): string | null {
+  // ---- Unending Bloodshed 失能前响应窗口：只能由对应阵营响应或放弃 ----
+  if (state.pendingUnendingBloodshed !== undefined) {
+    const pending = state.pendingUnendingBloodshed;
+    if (action.kind === "skip_unending_bloodshed") {
+      return action.actorId === pending.team ? null : `当前响应窗口属于 ${pending.team}`;
+    }
+    if (action.kind === "firefight_ploy") {
+      if (action.actorId !== pending.team) return `当前响应窗口属于 ${pending.team}`;
+      const spec = action.spec?.kind === "firefight_ploy" ? action.spec : null;
+      return firefightPloyTriggerError(
+        state,
+        action.actorId,
+        spec?.ployId ?? "",
+        spec?.targetId,
+        spec?.success,
+      );
+    }
+    return `等待 ${pending.team} 处理 Unending Bloodshed 响应窗口（或放弃）`;
+  }
+  if (action.kind === "skip_unending_bloodshed") {
+    return "当前没有 Unending Bloodshed 响应窗口";
+  }
   // ---- on guard 打断窗口：只有该阵营可打断或放弃 ----
   if (state.guardWindow !== null) {
     if (action.kind === "skip_guard") {
@@ -878,6 +927,7 @@ export function activationGate(state: GameState, action: Action, params: RulePar
       action.actorId,
       spec?.ployId ?? "",
       spec?.targetId,
+      spec?.success,
     );
   }
   if (action.kind === "counteract") {
@@ -1062,9 +1112,37 @@ export interface Rejected {
   hash: string;
 }
 
+/** 响应窗口关闭后，继续原 Fight 动作被暂停的回合交接 / on guard 收尾。 */
+function finishUnendingBloodshedResponse(
+  next: GameState,
+  pending: NonNullable<GameState["pendingUnendingBloodshed"]>,
+  params: RuleParams,
+): void {
+  if (pending.actionKind === "on_guard_interrupt") {
+    if (
+      pending.interruptedOperativeId !== undefined &&
+      pending.interruptedTeam !== undefined &&
+      !findOperative(next, pending.interruptedOperativeId)
+    ) {
+      advanceTurn(next, params, pending.interruptedTeam);
+    }
+    return;
+  }
+  const actorAfter = findOperative(next, pending.actorId);
+  if (next.counteracting) {
+    if (actorAfter) actorAfter.counteractedThisTp = true;
+    advanceTurn(next, params, pending.actorTeam);
+  } else if (!actorAfter) {
+    advanceTurn(next, params, pending.actorTeam);
+  } else {
+    openGuardWindowAfterAction(next, pending.actorId, params);
+  }
+}
+
 export function commit(state: GameState, action: Action, ctx: Context): Committed | Rejected {
   const before = stateHash(state);
   const actorBefore = findOperative(state, action.actorId);
+  const responseBefore = state.pendingUnendingBloodshed;
 
   const gate = activationGate(state, action, ctx.params);
   if (gate) {
@@ -1093,26 +1171,33 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   ) {
     markMovedThisTp(next, actorBefore);
   }
-  if (OBJECTIVE_CONTROL_ACTIONS.includes(action.kind)) {
-    refreshObjectiveControl(next, ctx.params);
-  }
-  if (isOperativeAction(action.kind) && actorBefore) {
-    const actorAfter = findOperative(next, action.actorId);
-    // 执行任何动作即离开 on guard（[TW] p.7；[UL] p.4 增补「moves or is set up」；
-    // counteracting 做的事也在此列，FAQ [UL] p.8）；Guard 动作本身重新进入 on guard。
-    if (actorAfter && action.kind !== "guard") actorAfter.onGuard = false;
-    if (state.counteracting) {
-      // 反制只做一次 1AP 动作：动作成功后自动结束反制并交接回合（不扣 AP、不记入激活动作台账）。
-      // 即使干员在动作中失能（如 Hot 自伤/被反击击杀），回合也必须交接。
-      if (actorAfter) actorAfter.counteractedThisTp = true;
-      advanceTurn(next, ctx.params, actorBefore.team);
-    } else if (!actorAfter) {
-      // 当前激活干员在动作中失能：激活立即结束并交接回合（[UL] p.3）。
-      advanceTurn(next, ctx.params, actorBefore.team);
-    } else {
-      // 敌方刚做完一个动作：可能打开对方 on guard 打断窗口（[TW] p.7）
-      openGuardWindowAfterAction(next, action.actorId, ctx.params);
+  // 响应窗口尚在，或本步刚关闭响应窗口：动作收尾（目标控制权、激活结束/交接、Guard 窗口）
+  // 必须等失能者移除并完成响应后才执行。
+  if (next.pendingUnendingBloodshed === undefined && responseBefore === undefined) {
+    if (OBJECTIVE_CONTROL_ACTIONS.includes(action.kind)) {
+      refreshObjectiveControl(next, ctx.params);
     }
+    if (isOperativeAction(action.kind) && actorBefore) {
+      const actorAfter = findOperative(next, action.actorId);
+      // 执行任何动作即离开 on guard（[TW] p.7；[UL] p.4 增补「moves or is set up」；
+      // counteracting 做的事也在此列，FAQ [UL] p.8）；Guard 动作本身重新进入 on guard。
+      if (actorAfter && action.kind !== "guard") actorAfter.onGuard = false;
+      if (state.counteracting) {
+        // 反制只做一次 1AP 动作：动作成功后自动结束反制并交接回合（不扣 AP、不记入激活动作台账）。
+        // 即使干员在动作中失能（如 Hot 自伤/被反击击杀），回合也必须交接。
+        if (actorAfter) actorAfter.counteractedThisTp = true;
+        advanceTurn(next, ctx.params, actorBefore.team);
+      } else if (!actorAfter) {
+        // 当前激活干员在动作中失能：激活立即结束并交接回合（[UL] p.3）。
+        advanceTurn(next, ctx.params, actorBefore.team);
+      } else {
+        // 敌方刚做完一个动作：可能打开对方 on guard 打断窗口（[TW] p.7）
+        openGuardWindowAfterAction(next, action.actorId, ctx.params);
+      }
+    }
+  } else if (responseBefore !== undefined && next.pendingUnendingBloodshed === undefined) {
+    refreshObjectiveControl(next, ctx.params);
+    finishUnendingBloodshedResponse(next, responseBefore, ctx.params);
   }
   const rngDraws = next.rng.drawn - state.rng.drawn;
 

@@ -161,6 +161,7 @@ describe("Stage 51 ploy 数据模型与校验（§56）", () => {
       "implacable",
       "quicksilver_speed",
       "fickle_fates",
+      "unending_bloodshed",
       "mutability_and_change",
       "malignant_aura",
       "sickening_captivation",
@@ -545,20 +546,20 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
 
   it("Firefight ploy：仅 Firefight 子阶段可提交，扣 1CP、记台账、每 TP 每种限一次且双方独立", () => {
     const initial = makeDeployedState({ cp: { alpha: 3, beta: 3 } });
-    const first = commitOk(initial, firefightPloy("alpha", "unending_bloodshed", KT3_PARAMS));
+    const first = commitOk(initial, firefightPloy("alpha", "framework_ploy", KT3_PARAMS));
     expect(first.state.cp).toEqual({ alpha: 2, beta: 3 });
     expect(first.state.cpLedger).toEqual([
       { tp: 1, team: "alpha", delta: -1, reason: "firefight_ploy" },
     ]);
     expect(first.state.firefightPloysUsed).toEqual({
-      alpha: ["unending_bloodshed"],
+      alpha: ["framework_ploy"],
       beta: [],
     });
     expect(first.step.actionKind).toBe("firefight_ploy");
     expect(first.step.action).toMatchObject({
       kind: "firefight_ploy",
       actorId: "alpha",
-      ployId: "unending_bloodshed",
+      ployId: "framework_ploy",
     });
     // 原状态不可变；旧状态不含可选键
     expect("firefightPloysUsed" in initial).toBe(false);
@@ -566,66 +567,38 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
     expect(stateHash(first.state)).not.toBe(stateHash(initial));
 
     // 同一方同一 TP 再次使用同一 ploy 被拒，状态/CP 不变
-    const again = commit(first.state, firefightPloy("alpha", "unending_bloodshed", KT3_PARAMS), ctx);
+    const again = commit(first.state, firefightPloy("alpha", "framework_ploy", KT3_PARAMS), ctx);
     expect(again).toMatchObject({ ok: false, reason: "illegal" });
     if (!again.ok) expect(again.hash).toBe(stateHash(first.state));
 
     // 对方使用同一 ploy 独立计次（不因 alpha 用过而被拒）
-    const beta = commitOk(first.state, firefightPloy("beta", "unending_bloodshed", KT3_PARAMS));
+    const beta = commitOk(first.state, firefightPloy("beta", "framework_ploy", KT3_PARAMS));
     expect(beta.state.cp).toEqual({ alpha: 2, beta: 2 });
     expect(beta.state.firefightPloysUsed).toEqual({
-      alpha: ["unending_bloodshed"],
-      beta: ["unending_bloodshed"],
+      alpha: ["framework_ploy"],
+      beta: ["framework_ploy"],
     });
   });
 
-  it("Firefight 子阶段：legalActionsFor 列出双方未用的框架 firefight ploy（1+1），CP/已用/阶段过滤", () => {
-    // Stage 54 起 Mutability and Change / Sickening Captivation 按触发窗口与关键词收窄；
-    // Stage 58 起 Malignant Aura 只作为 Shoot 变体；默认夹具仅剩 Unending Bloodshed 框架占位。
-    const FRAMEWORK_PLOYS = ["unending_bloodshed"];
+  it("Firefight 子阶段：Stage 59 后默认夹具不再有未接入的独立 ploy 候选，通用框架仍只在 Firefight 合法", () => {
     const state = makeDeployedState({ cp: { alpha: 2, beta: 2 } });
     const legal = legalActionsFor(state, KT3_PARAMS);
-    const fire = legal.filter((a) => a.kind === "firefight_ploy");
-    expect(fire).toHaveLength(FRAMEWORK_PLOYS.length * 2);
-    expect(new Set(fire.map((a) => a.actorId))).toEqual(new Set(["alpha", "beta"]));
-    for (const team of ["alpha", "beta"]) {
-      expect(
-        fire
-          .filter((a) => a.actorId === team)
-          .map((a) => {
-            const spec = actionSpecOf(a);
-            return spec?.kind === "firefight_ploy" ? spec.ployId : "";
-          })
-          .sort(),
-      ).toEqual([...FRAMEWORK_PLOYS].sort());
-    }
+    expect(legal.filter((a) => a.kind === "firefight_ploy")).toHaveLength(0);
 
+    // 框架对未知 ploy 仍走纯 CP/阶段规则（测试专用 id，不在生产数据中）
     const noCpAlpha = makeDeployedState({ cp: { alpha: 0, beta: 2 } });
-    const limited = legalActionsFor(noCpAlpha, KT3_PARAMS).filter(
-      (a) => a.kind === "firefight_ploy",
-    );
-    expect(limited.filter((a) => a.actorId === "alpha")).toHaveLength(0);
-    expect(limited.filter((a) => a.actorId === "beta")).toHaveLength(FRAMEWORK_PLOYS.length);
-    const rejected = commit(noCpAlpha, firefightPloy("alpha", "unending_bloodshed", KT3_PARAMS), ctx);
+    const rejected = commit(noCpAlpha, firefightPloy("alpha", "framework_ploy", KT3_PARAMS), ctx);
     expect(rejected).toMatchObject({ ok: false, reason: "illegal" });
     if (!rejected.ok) expect(rejected.hash).toBe(stateHash(noCpAlpha));
-
-    const usedBeta = makeDeployedState({
-      cp: { alpha: 2, beta: 2 },
-      firefightPloysUsed: { alpha: [], beta: ["unending_bloodshed"] },
-    });
-    const fireUsed = legalActionsFor(usedBeta, KT3_PARAMS).filter(
-      (a) => a.kind === "firefight_ploy",
-    );
-    expect(fireUsed.filter((a) => a.actorId === "alpha")).toHaveLength(FRAMEWORK_PLOYS.length);
-    expect(fireUsed.filter((a) => a.actorId === "beta")).toHaveLength(
-      FRAMEWORK_PLOYS.length - 1,
-    );
+    const usedBeta = makeDeployedState({ cp: { alpha: 1, beta: 2 } });
+    const okForBeta = commit(usedBeta, firefightPloy("beta", "framework_ploy", KT3_PARAMS), ctx);
+    expect(okForBeta.ok).toBe(true);
+    if (okForBeta.ok) expect(okForBeta.state.firefightPloysUsed).toEqual({ alpha: [], beta: ["framework_ploy"] });
 
     // Strategy 轮次不可使用 firefight_ploy；反之 Firefight 子阶段不可使用 strategic_gambit
     const strategy = strategyState();
     expect(
-      commit(strategy, firefightPloy("alpha", "unending_bloodshed", KT3_PARAMS), ctx),
+      commit(strategy, firefightPloy("alpha", "framework_ploy", KT3_PARAMS), ctx),
     ).toMatchObject({ ok: false, reason: "illegal" });
     expect(legalActionsFor(strategy, KT3_PARAMS).some((a) => a.kind === "firefight_ploy")).toBe(false);
   });
@@ -633,10 +606,10 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
   it("每 TP 重置：enterTurningPoint 与 chooseInitiative 的 Ready step 仅在键存在时清除记录", () => {
     const usedState = commitOk(
       makeDeployedState({ cp: { alpha: 2, beta: 2 } }),
-      firefightPloy("alpha", "unending_bloodshed", KT3_PARAMS),
+      firefightPloy("alpha", "framework_ploy", KT3_PARAMS),
     ).state;
     expect(usedState.firefightPloysUsed).toEqual({
-      alpha: ["unending_bloodshed"],
+      alpha: ["framework_ploy"],
       beta: [],
     });
 
@@ -686,7 +659,7 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
       id: "fp",
       kind: "firefight_ploy",
       actorId: "alpha",
-      ployId: "unending_bloodshed",
+      ployId: "framework_ploy",
     };
     const checked = checkActionSpec(spec);
     expect(checked.ok).toBe(true);
@@ -704,26 +677,26 @@ describe("Stage 51 Strategy / Firefight ploy 框架（§56）", () => {
       rng: { seed: "m9-ploys-snapshot", drawn: 0 },
       cp: { alpha: 2, beta: 2 },
     });
-    const played = commitOk(initial, firefightPloy("alpha", "unending_bloodshed", KT3_PARAMS));
+    const played = commitOk(initial, firefightPloy("alpha", "framework_ploy", KT3_PARAMS));
     const replay: ReplayLog = createReplay(initial.rng.seed, initial.edition);
     appendStep(replay, played.step);
     const raw = exportSnapshot(played.state, replay, KT3_PARAMS);
     const restored = importSnapshot(raw, KT3_PARAMS.edition, KT3_PARAMS);
     expect(stateHash(restored.state)).toBe(stateHash(played.state));
     expect(restored.state.firefightPloysUsed).toEqual({
-      alpha: ["unending_bloodshed"],
+      alpha: ["framework_ploy"],
       beta: [],
     });
     expect(restored.replay.steps).toHaveLength(1);
     expect(restored.replay.steps[0]!.action).toMatchObject({
       kind: "firefight_ploy",
       actorId: "alpha",
-      ployId: "unending_bloodshed",
+      ployId: "framework_ploy",
     });
     const replayed = replayGame(initial, restored.replay, KT3_PARAMS);
     expect(stateHash(replayed.state)).toBe(stateHash(restored.state));
 
-    const badMissing = withFirefightUsed(played.state, { alpha: ["unending_bloodshed"] });
+    const badMissing = withFirefightUsed(played.state, { alpha: ["framework_ploy"] });
     expect(() => exportSnapshot(badMissing, replay, KT3_PARAMS)).toThrow(SnapshotError);
     expect(() => exportSnapshot(badMissing, replay, KT3_PARAMS)).toThrow(
       /state\.firefightPloysUsed.*beta/,
@@ -750,7 +723,7 @@ describe("Stage 51 桥接与视图派生（§56）", () => {
     expect(findTeamPloy("unknown", "fickle_fates")).toBeNull();
     expect(ployDisplayName("legionaries", "fickle_fates")).toBe("FICKLE FATES");
     expect(ployDisplayName("legionaries", "implacable")).toBe("IMPLACABLE");
-    expect(ployDisplayName("legionaries", "unending_bloodshed")).toContain("效果未接入");
+    expect(ployDisplayName("legionaries", "unending_bloodshed")).toBe("UNENDING BLOODSHED");
     expect(ployDisplayName("legionaries", "gambit-demo")).toBe("gambit-demo");
   });
 
@@ -789,25 +762,18 @@ describe("Stage 51 桥接与视图派生（§56）", () => {
     expect(ploySection.options.some((o) => o.label.includes("效果未接入"))).toBe(false);
   });
 
-  it("Firefight 动作栏与 describeAction：双方火拼 ploy 按参数成本展示；Strategy 轮次提示不含 Firefight 动作", () => {
+  it("Firefight 动作栏与 describeAction：通用 ploy 按参数成本展示（官方 Unending Bloodshed 响应见 Stage 59）", () => {
     const state = makeDeployedState({ cp: { alpha: 2, beta: 2 } });
-    const legal = legalActionsFor(state, KT3_PARAMS);
-    const fire = legal.filter((a) => a.kind === "firefight_ploy");
-    const sample = fire.find((a) => {
-      const spec = actionSpecOf(a);
-      return a.actorId === "alpha" && spec?.kind === "firefight_ploy" && spec.ployId === "unending_bloodshed";
-    })!;
-    expect(sample).toBeDefined();
+    const sample = firefightPloy("alpha", "framework_ploy", KT3_PARAMS);
+    const legal = [sample];
     const label = describeAction(sample, state, KT3_PARAMS);
     expect(label).toContain("Alpha 使用火拼诡计");
-    expect(label).toContain("UNENDING BLOODSHED");
-    expect(label).toContain("效果未接入");
+    expect(label).toContain("framework_ploy");
 
     const bar = buildActionBar(state, KT3_PARAMS, legal, null, null);
     const ploySection = bar.sections.find((s) => s.id === "ploy")!;
     expect(ploySection.hint).toContain("Firefight ploy");
-    // Stage 58 后默认夹具仅 Unending Bloodshed 一条框架占位 ploy 可在双方行动。
-    expect(ploySection.options).toHaveLength(2);
+    expect(ploySection.options).toHaveLength(1);
     expect(ploySection.options.every((o) => o.kind === "firefight_ploy")).toBe(true);
     expect(ploySection.options.every((o) => o.costText === `${KT3_PARAMS.ployCostCp}CP`)).toBe(
       true,

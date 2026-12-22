@@ -211,6 +211,24 @@ function nullableTeamAt(value: unknown, teams: readonly string[], path: string):
   return value;
 }
 
+function validateAttackDiceAt(value: unknown, path: string): void {
+  const dice = recordAt(value, path);
+  numberAt(dice.hitStat, `${path}.hitStat`);
+  for (const key of [
+    "normals",
+    "criticals",
+    "fails",
+    "accurateNormals",
+    "rendingCrits",
+    "punishingNormals",
+    "severeCrits",
+  ] as const) {
+    integerAt(dice[key], `${path}.${key}`, 0);
+  }
+  const rolled = arrayAt(dice.rolledValues, `${path}.rolledValues`);
+  rolled.forEach((die, index) => integerAt(die, `${path}.rolledValues[${index}]`, 1, 6));
+}
+
 function teamKeysRecordAt(value: unknown, teams: readonly string[], path: string): Record<string, unknown> {
   const record = recordAt(value, path);
   for (const team of teams) {
@@ -672,6 +690,109 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
   }
   if (pendingActorId !== null && !operativeIds.has(pendingActorId)) {
     throw new SnapshotError(`快照字段 state.pendingMove.actorId 引用了不存在的干员 ${pendingActorId}`);
+  }
+  if (state.pendingUnendingBloodshed !== undefined) {
+    const path = "state.pendingUnendingBloodshed";
+    const pending = recordAt(state.pendingUnendingBloodshed, path);
+    oneOfAt(
+      pending.actionKind,
+      ["fight", "hatchway_fight", "on_guard_interrupt"] as const,
+      `${path}.actionKind`,
+    );
+    const actorId = nonEmptyStringAt(pending.actorId, `${path}.actorId`);
+    const actorTeam = oneOfAt(pending.actorTeam, teams, `${path}.actorTeam`);
+    const attackerId = nonEmptyStringAt(pending.attackerId, `${path}.attackerId`);
+    const defenderId = nonEmptyStringAt(pending.defenderId, `${path}.defenderId`);
+    const operativeId = nonEmptyStringAt(pending.operativeId, `${path}.operativeId`);
+    const enemyId = nonEmptyStringAt(pending.enemyId, `${path}.enemyId`);
+    const team = oneOfAt(pending.team, teams, `${path}.team`);
+    const attackerWeaponId = nonEmptyStringAt(pending.attackerWeaponId, `${path}.attackerWeaponId`);
+    const defenderWeaponId = nonEmptyStringAt(pending.defenderWeaponId, `${path}.defenderWeaponId`);
+    for (const id of [actorId, attackerId, defenderId, operativeId, enemyId]) {
+      if (!operativeIds.has(id)) throw new SnapshotError(`快照字段 ${path} 引用了不存在的干员 ${id}`);
+    }
+    if (operativeId !== attackerId && operativeId !== defenderId) {
+      throw new SnapshotError(`快照字段 ${path}.operativeId 必须是攻击方或防守方`);
+    }
+    if (enemyId !== (operativeId === attackerId ? defenderId : attackerId)) {
+      throw new SnapshotError(`快照字段 ${path}.enemyId 与 operativeId 不对应`);
+    }
+    const operative = operativesRaw.find(
+      (raw) => isRecord(raw) && raw.id === operativeId,
+    ) as Record<string, unknown> | undefined;
+    if (!operative || operative.team !== team) {
+      throw new SnapshotError(`快照字段 ${path}.team 与失能干员阵营不一致`);
+    }
+    if (numberAt(operative.woundsCurrent, `${path} operative.woundsCurrent`) > 0) {
+      throw new SnapshotError(`快照字段 ${path} 等待响应的干员必须已失能`);
+    }
+    validateAttackDiceAt(pending.attackerAttack, `${path}.attackerAttack`);
+    validateAttackDiceAt(pending.defenderAttack, `${path}.defenderAttack`);
+    for (const key of [
+      "attackerNormals",
+      "attackerCriticals",
+      "defenderNormals",
+      "defenderCriticals",
+    ] as const) {
+      integerAt(pending[key], `${path}.${key}`, 0);
+    }
+    const shockUsedAttacker = booleanAt(pending.shockUsedAttacker, `${path}.shockUsedAttacker`);
+    const shockUsedDefender = booleanAt(pending.shockUsedDefender, `${path}.shockUsedDefender`);
+    void shockUsedAttacker;
+    void shockUsedDefender;
+    numberAt(pending.devastatingToAttacker, `${path}.devastatingToAttacker`);
+    numberAt(pending.devastatingToDefender, `${path}.devastatingToDefender`);
+    const devastatingToOthers = recordAt(pending.devastatingToOthers, `${path}.devastatingToOthers`);
+    for (const [id, amount] of Object.entries(devastatingToOthers)) {
+      if (!operativeIds.has(id)) {
+        throw new SnapshotError(`快照字段 ${path}.devastatingToOthers 含未知干员 ${id}`);
+      }
+      numberAt(amount, `${path}.devastatingToOthers.${id}`);
+    }
+    booleanAt(pending.stunnedAttacker, `${path}.stunnedAttacker`);
+    booleanAt(pending.stunnedDefender, `${path}.stunnedDefender`);
+    numberAt(pending.damageToAttacker, `${path}.damageToAttacker`);
+    numberAt(pending.damageToDefender, `${path}.damageToDefender`);
+    const fightLog = arrayAt(pending.log, `${path}.log`);
+    fightLog.forEach((rawEntry, index) => {
+      const entryPath = `${path}.log[${index}]`;
+      const entry = recordAt(rawEntry, entryPath);
+      oneOfAt(entry.actor, ["attacker", "defender"] as const, `${entryPath}.actor`);
+      const action = oneOfAt(entry.action, ["strike", "block"] as const, `${entryPath}.action`);
+      oneOfAt(entry.die, ["normal", "critical"] as const, `${entryPath}.die`);
+      if (action === "strike") {
+        integerAt(entry.damage, `${entryPath}.damage`, 0);
+        if (entry.shockDiscard !== undefined) {
+          oneOfAt(entry.shockDiscard, ["normal", "critical"] as const, `${entryPath}.shockDiscard`);
+        }
+        if (entry.disgustingVigour !== undefined) {
+          const vigour = recordAt(entry.disgustingVigour, `${entryPath}.disgustingVigour`);
+          integerAt(vigour.roll, `${entryPath}.disgustingVigour.roll`, 1, 6);
+          booleanAt(vigour.reduced, `${entryPath}.disgustingVigour.reduced`);
+        }
+      } else {
+        oneOfAt(entry.blocked, ["normal", "critical"] as const, `${entryPath}.blocked`);
+      }
+    });
+    if (pending.interruptedOperativeId !== undefined) {
+      const interruptedId = nonEmptyStringAt(
+        pending.interruptedOperativeId,
+        `${path}.interruptedOperativeId`,
+      );
+      if (!operativeIds.has(interruptedId)) {
+        throw new SnapshotError(`快照字段 ${path}.interruptedOperativeId 引用了不存在的干员 ${interruptedId}`);
+      }
+      oneOfAt(pending.interruptedTeam, teams, `${path}.interruptedTeam`);
+    } else if (pending.interruptedTeam !== undefined) {
+      throw new SnapshotError(`快照字段 ${path}.interruptedTeam 缺少 interruptedOperativeId`);
+    }
+    if (phase !== "turning_point" || subPhase !== "firefight") {
+      throw new SnapshotError(`快照字段 ${path} 仅在 firefight 子阶段允许`);
+    }
+    if (rawPending !== null || guardWindow !== null) {
+      throw new SnapshotError(`快照字段 ${path} 存在时不能同时有 pendingMove 或 guardWindow`);
+    }
+    void actorTeam;
   }
 
   // 阶段边界不变量

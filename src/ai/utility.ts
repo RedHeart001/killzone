@@ -1040,6 +1040,7 @@ const KIND_PRIORITY: Record<ActionKind, number> = {
   end_activation: 20,
   pass_gambit: 10,
   skip_guard: 5,
+  skip_unending_bloodshed: 5,
   skip_counteract: 5,
   roll_initiative: 5,
   start_deployment: 5,

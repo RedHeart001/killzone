@@ -508,15 +508,12 @@ describe("Stage 53 数据与兼容性（§58）", () => {
       "implacable",
       "quicksilver_speed",
       "fickle_fates",
+      "unending_bloodshed",
       "mutability_and_change",
       "malignant_aura",
       "sickening_captivation",
     ]);
-    for (const id of ["unending_bloodshed"]) {
-      const ploy = LEGIONARY_PLOYS.find((p) => p.id === id)!;
-      expect(ploy.implemented).toBe(false);
-      expect(ploy.effects).toEqual([]);
-    }
+    expect(LEGIONARY_PLOYS.every((p) => p.implemented && p.effects.length > 0)).toBe(true);
   });
 
   it("冻结旧回放 133 步终局哈希保持不变", () => {

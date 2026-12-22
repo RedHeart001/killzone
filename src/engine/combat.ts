@@ -17,6 +17,7 @@ import type {
   DamageObserver,
   GameState,
   Operative,
+  PendingUnendingBloodshedState,
   TeamId,
   Weapon,
 } from "./types";
@@ -1004,6 +1005,174 @@ export interface FightResult {
   incapacitated: Incapacitated[];
 }
 
+export interface FightResolutionOptions {
+  defenderCannotRetaliate?: boolean;
+  /** 实际 Fight 动作开启失能前响应；直接结算的旧调用缺省保持一次性完成。 */
+  pauseForUnendingBloodshed?: boolean;
+  actionKind?: PendingUnendingBloodshedState["actionKind"];
+  actorId?: string;
+  actorTeam?: TeamId;
+  interruptedOperativeId?: string;
+  interruptedTeam?: TeamId;
+}
+
+type FightSuspension = Omit<
+  PendingUnendingBloodshedState,
+  "operativeId" | "enemyId" | "team"
+>;
+
+function suspensionSuccesses(pending: FightSuspension, operativeId: string): {
+  normal: number;
+  critical: number;
+} {
+  return operativeId === pending.attackerId
+    ? { normal: pending.attackerNormals, critical: pending.attackerCriticals }
+    : { normal: pending.defenderNormals, critical: pending.defenderCriticals };
+}
+
+/** 若当前有失能的 KHORNE 可响应则打开窗口；双方同时失能时按 attacker → defender 依次响应。 */
+function openUnendingBloodshedResponse(
+  state: GameState,
+  suspension: FightSuspension,
+  excludeOperativeId?: string,
+): boolean {
+  for (const operativeId of [suspension.attackerId, suspension.defenderId]) {
+    if (operativeId === excludeOperativeId) continue;
+    const op = findOperative(state, operativeId);
+    if (!op || op.woundsCurrent > 0) continue;
+    if (!op.keywords.includes("LEGIONARY") || !op.keywords.includes("KHORNE")) continue;
+    if ((state.firefightPloysUsed?.[op.team] ?? []).includes("unending_bloodshed")) continue;
+    if ((state.cp[op.team] ?? 0) < 1) continue;
+    const successes = suspensionSuccesses(suspension, operativeId);
+    if (successes.normal + successes.critical === 0) continue;
+    const enemyId = operativeId === suspension.attackerId ? suspension.defenderId : suspension.attackerId;
+    state.pendingUnendingBloodshed = {
+      ...suspension,
+      operativeId,
+      enemyId,
+      team: op.team,
+    };
+    return true;
+  }
+  return false;
+}
+
+function fightResultFromSuspension(
+  pending: FightSuspension,
+  incapacitated: Incapacitated[],
+): FightResult {
+  return {
+    attackerId: pending.attackerId,
+    defenderId: pending.defenderId,
+    attackerWeaponId: pending.attackerWeaponId,
+    defenderWeaponId: pending.defenderWeaponId,
+    attackerAttack: pending.attackerAttack,
+    defenderAttack: pending.defenderAttack,
+    devastatingToAttacker: pending.devastatingToAttacker,
+    devastatingToDefender: pending.devastatingToDefender,
+    devastatingToOthers: pending.devastatingToOthers,
+    stunnedAttacker: pending.stunnedAttacker,
+    stunnedDefender: pending.stunnedDefender,
+    log: pending.log,
+    damageToAttacker: pending.damageToAttacker,
+    damageToDefender: pending.damageToDefender,
+    incapacitated,
+  };
+}
+
+/**
+ * 解决失能前响应。`success` 缺省表示放弃；否则用所选未结算成功做一次 Strike。
+ * 若双方同时失能且另一方也可响应，会保留下一个窗口；全部响应结束后才统一移除失能者。
+ */
+export function settleUnendingBloodshed(
+  state: GameState,
+  success: "normal" | "critical" | undefined,
+  observer?: DamageObserver,
+): FightResult {
+  const pending = state.pendingUnendingBloodshed;
+  if (!pending) throw new Error("当前没有 Unending Bloodshed 响应窗口");
+  const suspension: FightSuspension = { ...pending };
+  const attackerTurn = pending.operativeId === pending.attackerId;
+  const available = suspensionSuccesses(suspension, pending.operativeId);
+  if (success !== undefined && available[success] <= 0) {
+    throw new Error(`${pending.operativeId} 没有未结算的 ${success} success`);
+  }
+
+  if (success !== undefined) {
+    if (attackerTurn) {
+      if (success === "normal") suspension.attackerNormals--;
+      else suspension.attackerCriticals--;
+    } else if (success === "normal") suspension.defenderNormals--;
+    else suspension.defenderCriticals--;
+
+    const self = findOperative(state, pending.operativeId);
+    const enemy = findOperative(state, pending.enemyId);
+    const weaponId = attackerTurn ? pending.attackerWeaponId : pending.defenderWeaponId;
+    const weapon = self?.weapons.find((w) => w.id === weaponId);
+    if (!self || !enemy || !weapon) throw new Error("Unending Bloodshed 找不到干员或近战武器");
+
+    let shockDiscard: "normal" | "critical" | undefined;
+    const shockKey = attackerTurn ? "shockUsedAttacker" : "shockUsedDefender";
+    if (success === "critical" && hasRule(weapon, "shock") && !suspension[shockKey]) {
+      suspension[shockKey] = true;
+      if (attackerTurn) {
+        if (suspension.defenderNormals > 0) {
+          suspension.defenderNormals--;
+          shockDiscard = "normal";
+        } else if (suspension.defenderCriticals > 0) {
+          suspension.defenderCriticals--;
+          shockDiscard = "critical";
+        }
+      } else if (suspension.attackerNormals > 0) {
+        suspension.attackerNormals--;
+        shockDiscard = "normal";
+      } else if (suspension.attackerCriticals > 0) {
+        suspension.attackerCriticals--;
+        shockDiscard = "critical";
+      }
+    }
+
+    const baseDamage = fightWeaponDamage(state, self, weapon);
+    let damage = success === "critical" ? baseDamage.dmgCrit : baseDamage.dmgNormal;
+    let vigourRoll: DisgustingVigourRoll | undefined;
+    if (success === "normal" && disgustingVigourApplies(enemy, damage)) {
+      const [roll] = ensureRoll(stateDiceRoller(state)(1), 1);
+      const reduced = roll! >= 5;
+      if (reduced) damage -= 1;
+      vigourRoll = { roll: roll!, reduced };
+    }
+    recordDamage(
+      state,
+      observer,
+      { operativeId: self.id, team: self.team },
+      enemy.id,
+      damage,
+      "fight",
+      weapon.id,
+    );
+    if (attackerTurn) suspension.damageToDefender += damage;
+    else suspension.damageToAttacker += damage;
+    suspension.log = [
+      ...suspension.log,
+      {
+        actor: attackerTurn ? "attacker" : "defender",
+        action: "strike",
+        die: success,
+        damage,
+        ...(shockDiscard ? { shockDiscard } : {}),
+        ...(vigourRoll ? { disgustingVigour: vigourRoll } : {}),
+      },
+    ];
+  }
+
+  delete state.pendingUnendingBloodshed;
+  // 当前失能者的窗口已消费（使用或放弃），不能因为 CP/已用记录在 apply 后才落账而再次打开。
+  if (openUnendingBloodshedResponse(state, suspension, pending.operativeId)) {
+    return fightResultFromSuspension(suspension, []);
+  }
+  return fightResultFromSuspension(suspension, removeIncapacitated(state));
+}
+
 /**
  * 结算一次 Fight 序列（攻击方 + 反击方）。[LR] p.2 四步；[UL] p.3「一方失能动作立即结束」。
  *
@@ -1021,7 +1190,7 @@ export function resolveFight(
   defenderWeapon: Weapon,
   params: RuleParams,
   roller: DiceRoller,
-  opts: { defenderCannotRetaliate?: boolean } = {},
+  opts: FightResolutionOptions = {},
   observer?: DamageObserver,
 ): FightResult {
   const attacker = findOperative(state, attackerId);
@@ -1288,14 +1457,22 @@ export function resolveFight(
     turn = attackerTurn ? "defender" : "attacker";
   }
 
-  const incapacitated = removeIncapacitated(state);
-  return {
+  const suspension: FightSuspension = {
+    actionKind: opts.actionKind ?? "fight",
+    actorId: opts.actorId ?? attackerId,
+    actorTeam: opts.actorTeam ?? attacker.team,
     attackerId,
     defenderId,
     attackerWeaponId: attackerWeapon.id,
     defenderWeaponId: defenderWeapon.id,
     attackerAttack,
     defenderAttack,
+    attackerNormals: an,
+    attackerCriticals: ac,
+    defenderNormals: dn,
+    defenderCriticals: dc,
+    shockUsedAttacker: shockUsed.attacker,
+    shockUsedDefender: shockUsed.defender,
     devastatingToAttacker: devFromDefender.toTarget,
     devastatingToDefender: devFromAttacker.toTarget,
     devastatingToOthers,
@@ -1304,6 +1481,13 @@ export function resolveFight(
     log,
     damageToAttacker,
     damageToDefender,
-    incapacitated,
+    ...(opts.interruptedOperativeId !== undefined
+      ? { interruptedOperativeId: opts.interruptedOperativeId }
+      : {}),
+    ...(opts.interruptedTeam !== undefined ? { interruptedTeam: opts.interruptedTeam } : {}),
   };
+  if (opts.pauseForUnendingBloodshed && openUnendingBloodshedResponse(state, suspension)) {
+    return fightResultFromSuspension(suspension, []);
+  }
+  return fightResultFromSuspension(suspension, removeIncapacitated(state));
 }

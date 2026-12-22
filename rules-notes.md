@@ -2707,3 +2707,39 @@
 - ActionSpec 非法形状拒绝、旧 Shoot spec 不写新键；快照导出导入与整步 `replayGame` 哈希一致。更新既有 ploy 数据/占位数量断言（`m9Ploys*`、`m9PloysUi`）。
 - `pnpm typecheck`、`pnpm test`（71 文件 750 项）、`pnpm build` 全部通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
 
+
+## 64. M9 打磨切片：Unending Bloodshed（Stage 59，已实现）
+
+依据：`[LG] p.7` UNENDING BLOODSHED 原文：「Use this firefight ploy when a friendly LEGIONARY KHORNE operative is incapacitated while fighting or retaliating. You can strike the enemy operative in that sequence with one of your unresolved successes before it's removed from the killzone.」。本阶段只接入该原文效果，不引入新的规则数值来源；Legionaries 8 条 ploy 至此全部接入。
+
+### 64.1 规则口径与响应窗口
+
+- **真实中途响应窗口**：不生成预声明变体；Fight 结算中若有友方 LEGIONARY KHORNE 失能，则在移出战场前暂停并写入可选状态 `GameState.pendingUnendingBloodshed`。窗口保存公开的双方攻击骰、尚未结算的 normal / critical success 数、Shock 已用标记、Devastating 累计、Stun、累计 `FightStepLog`、双方承伤、原动作类型（`fight` / `hatchway_fight` / `on_guard_interrupt`）与收尾所需干员/阵营，失能者暂不移出战场。
+- **打开条件**：仅当失能者同时含 `LEGIONARY` 与 `KHORNE`、该阵营本 TP 尚未用过 `unending_bloodshed`、CP 至少 1、且该失能者仍有未结算的 normal 或 critical success 时打开。任一条件不满足则不打开，按原规则立即移除失能者。只有实际 Fight 动作（正常激活 Fight、Hatchway Fight、on guard 免费 Fight）传入 `pauseForUnendingBloodshed: true`；直接调用 `resolveFight` 的既有单测/旧调用缺省保持一次性结算。
+- **双方同时失能**：按 attacker → defender 顺序依次响应；一方使用或放弃后排除该干员，若另一方仍符合条件则保留失能者并继续打开下一窗口；全部响应结束才统一调用 `removeIncapacitated`。已响应过的失能者不会因 CP / 已用记录在 `apply` 之后才落账而重复打开同一窗口。
+- **窗口内合法动作**：`activationGate` 仅放行窗口所属阵营的 `firefight_ploy("unending_bloodshed", { success })` 与 `skip_unending_bloodshed`；其他任何动作（含对方动作）均被拒绝且不改状态哈希。`success` 必须为 `"normal" | "critical"` 且该干员对应未结算成功数大于 0，缺省、非本窗口阵营、已用、CP 不足等均拒绝。独立于窗口使用或未带 `success` 一律拒绝。
+- **成本与记录**：`firefight_ploy` 走既有成本口径——仅在 `apply` 成功执行反击后由 `payCost` 扣 `params.ployCostCp`（当前 1CP）、写 `cpReason: "firefight_ploy"` 台账并写入 `firefightPloysUsed`（每 TP 每方一次，新 TP / Ready step 清空）；放弃动作 `skip_unending_bloodshed` 为 0AP / 0CP，不写台账与已用记录。原 Fight 动作自身的 AP / 武器台账已在原动作 `commit` 时入账；响应步骤不重掷骰（`rngDraws = 0`）。
+- **反击结算**：用所选的一枚未结算 success 执行一次 Strike：normal 取 `dmgNormal`、critical 取 `dmgCrit`（按既有 `fightWeaponDamage` / Marks 口径）；critical 反击且武器带 Shock 时沿用首次 Shock 口径（弃对方一枚 normal，无则 critical，已在之前步骤用过的 Shock 不重复触发）；目标为 LEGIONARY NURGLE 且 normal 伤害满足 Disgusting Vigour 条件时照常掷 1D6、5+ 该次 −1；伤害写入 `DamageObserver`、`damageToAttacker/Defender` 与追加的 strike 日志（含 `shockDiscard` / `disgustingVigour`）。响应本身不推进回合、不执行普通 Strike/Block 交替。
+- **窗口关闭与收尾**：响应后先删除或保留下一窗口；全部关闭时由 `commit` 统一执行原 Fight 被延后的收尾：刷新目标控制权，然后按原动作类型继续——普通激活中 `counteracting` 则标 `counteractedThisTp` 并 `advanceTurn`，当前激活者已失能则 `advanceTurn`，否则按既有规则尝试打开 on guard 窗口；on guard 打断中若被打断的原激活干员已失能则 `advanceTurn`。窗口存在或本步刚关闭时，`commit` 不提前执行目标控制刷新/激活结束/守卫窗口收尾。`enterTurningPoint`、`endTurn`（`advanceTurn`）与 `endTurningPoint`（game_end）均仅在键存在时清除 `pendingUnendingBloodshed`，防止悬挂；旧状态不含该键、哈希不变。
+- **快照与动作规格**：`firefight_ploy` 的 `ActionSpec` 新增条件可选 `success`（仅 `unending_bloodshed` 允许，其他 ploy 携带被 `checkActionSpec` 拒绝）；新增 `skip_unending_bloodshed` 动作类型与 spec；`actionFromSpec` 经同一工厂重建，回放/快照往返哈希一致。快照 `validateState` 校验 `pendingUnendingBloodshed` 的完整形状：动作类型、所引用干员存在且属于对应阵营、等待者必须为攻防之一且已失能（`woundsCurrent <= 0`）、`enemyId` 对应、四类成功数非负整数、AttackDice 形状、日志条目、可选打断元数据等。
+- **数据**：`src/data/ploys.ts` 的 `unending_bloodshed` 标为 `implemented: true`，登记 `effects: ["khorne_incapacitated_fight_strike_before_removal"]`。
+
+### 64.2 实现与界面
+
+- `src/engine/types.ts` / `actionSpec.ts`：新增 `PendingUnendingBloodshedState` 与 `GameState.pendingUnendingBloodshed?`、`skip_unending_bloodshed` ActionKind、`firefight_ploy` 的 `success?`。
+- `src/engine/combat.ts`：`resolveFight` 新增 `FightResolutionOptions`（`pauseForUnendingBloodshed` 与收尾元数据），新增 `openUnendingBloodshedResponse` / `settleUnendingBloodshed`；`FightResult` 在暂停时为 `incapacitated: []`，窗口关闭时才移除失能者。
+- `src/engine/actions.ts` / `engine.ts`：`applyFightWeapons` 透传暂停选项与 on guard 被打断干员；`firefightPloy` 校验并执行 Unending Bloodshed，新增 `skipUnendingBloodshed` 工厂；`firefightPloyTriggerError` 增加窗口/成功骰校验；`activationGate` 在窗口存在时独占放行本窗口响应；`commit` 增加 `finishUnendingBloodshedResponse` 并延后收尾；`OBJECTIVE_CONTROL_ACTIONS` 纳入 `skip_unending_bloodshed`。
+- `src/engine/snapshot.ts`：新可选字段校验与往返。
+- `src/data/ploys.ts`：`implemented: true` 与 effects 标签。
+- `src/ui/engineBridge.ts` / `viewModel.ts`：窗口期间 `ployCandidates` 按可用未结算成功数生成 normal / critical 的 `firefight_ploy` 候选（不生成独立占位），普通候选枚举产生放弃动作；`describeAction` 输出「使用火拼诡计：UNENDING BLOODSHED（用 normal success 反击）」与「放弃 Unending Bloodshed 失能前反击」；`buildPhaseIndicator` 显示窗口说明与剩余成功数，`buildActionBar` 归入诡计区、提示「失能前响应」并聚焦失能干员。
+- `src/ai/candidates.ts` / `driver.ts` / `utility.ts`：窗口期间 `enumerateCandidates` 只生成确定性的 `skip_unending_bloodshed`（AI 不主动花费 CP，人类经 UI / 动作入口使用），`fallbackAction` 同样优先放弃窗口，`KIND_PRIORITY` 补该项；旧 AI 对局与冻结回放不变。
+
+### 64.3 测试与验收（新增 `tests/m9UnendingBloodshed.test.ts` 10 项 + `tests/m9UnendingBloodshedUi.test.tsx` 2 项；全量 73 文件 762 项）
+
+- 数据与暂停：数据已接入；Fight 使 KHORNE 失能时暂停在移出战场前，不预扣 CP，保留日志与未结算成功；使用正常/关键成功扣 1CP、记台账与每 TP 记录并移除失能者；放弃 0CP、不写记录并交接。
+- 拒绝路径：独立使用、缺 `success`、错误 success、非窗口阵营、重复使用、无 CP 已用、非 KHORNE 或无未结算成功均不打开/拒绝且哈希不变；错误类型 ActionSpec 被拒。
+- 结算交互：critical + Shock 弃对方成功；normal 对 NURGLE 目标触发 Disgusting Vigour 减伤；反制与 on guard 中失能仍等响应结束再收尾；双 KHORNE 依次响应后才移除。
+- 规格/快照/AI/重放：`success` 仅 Unending 可用并可重建；AI 窗口中只确定性放弃；完整 Fight 提交进入窗口、响应步与快照导出导入、整段 `replayGame` 哈希一致；旧状态与冻结旧回放（133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`）保持不变。
+- UI（jsdom）：窗口提供 normal success 按钮与免费放弃按钮；点击 ploy 按钮扣 1CP、写 `firefightPloysUsed`/台账并移除失能者；点击放弃不扣 CP、不写已用记录并完成交接。
+- 同步更新既有 ploy 数据/占位断言（`m9Ploys*`、`m9PloysUi`）；`tests/repro.test.ts` 的 1000 次可复现重任务显式给 20s 超时，避免全量并行 worker 下的调度抖动误报（测试口径不变）。
+- `pnpm typecheck`、`pnpm test`（73 文件 762 项）、`pnpm build` 全部通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。

@@ -62,7 +62,7 @@ describe("N2 可复现：同种子 + 同动作序列 → 同一结果", () => {
     for (let i = 0; i < 1000; i++) hashes.add(stateHash(script(makeState())));
     expect(hashes.size).toBe(1);
     expect([...hashes][0]).toMatch(/^[0-9a-f]{64}$/);
-  });
+  }, 20000);
 
   it("脚本确实跑完整了，不是提前抛错被吞掉", () => {
     const end = script(makeState());
