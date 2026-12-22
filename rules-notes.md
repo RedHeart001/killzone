@@ -3194,3 +3194,87 @@
 - 装备选择 UI：默认双方 Legionaries 不显示；切到 AOD 显示 4 项已接入装备，勾选只改草稿并写日志，点「新开一局」写入 `state.equipment`；切回 Legionaries 隐藏且新局不带装备、草稿保留；非法装备被拒；导入快照回填。
 - 既有测试同步：`tests/combat.test.ts` 掩体墙夹具改为整段位于目标 1″ 内（原长墙在正确遮蔽规则下会同时造成遮蔽）；`tests/m9Equipment.test.ts` 4 项均 `implemented`、无 `unimplementedReason`。
 - `pnpm typecheck`、`pnpm test`（88 文件 854 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 73. M9 打磨：Angels of Death 数据卡专属能力 7 项（Stage 67，已实现）
+
+依据：本地官方 PDF `data/sources/official/teams/angels_of_death.pdf`（gitignored）p.1–3 数据卡原文与 p.10 勘误（`data/parsed/aod-pdfjs.txt` 人工校录；`aod-unicode.txt` 仅作字形交叉核对）与 `eng_02-12_kt_key_downloads_universal_equipment-*.pdf` p.2 EXPLOSIVE GRENADES（`data/parsed/universal-equipment.txt`）。本地官方 PDF 为最高可信度来源，本阶段未依赖二手转录。
+
+口径总则：
+- **不新增 `Operative.abilities` 状态键**（沿用 BREACH 的 GRENADIER 词、Fight assist 的 BUTCHER 同口径）：能力归属由数据卡印刷关键词推导，旧状态/旧快照/旧回放不写任何新键，状态哈希不变；引擎不 import 数据层。
+- 关键词映射（`src/engine/abilities.ts` `hasAodAbility`）：Heroic Leader / Iron Halo = `ANGEL OF DEATH` + `SPACE MARINE CAPTAIN`；Doctrine Warfare / Chapter Veteran = `ANGEL OF DEATH` + `LEADER` + `SERGEANT`；Grenadier = `ANGEL OF DEATH` + `GRENADIER`；Camo Cloak / OPTICS = `ANGEL OF DEATH` + `ELIMINATOR` + `SNIPER`。9 张数据卡中这些组合唯一确定角色（与 `AOD_DATASHEETS[].abilities` 一一对应）。
+- 数据登记：`src/data/angelsOfDeath.ts` 新增 `AOD_ABILITY_RULES`（7 项 `{id,name,text,source,implemented:true,effects}`，原文按 p.1–3 与 p.10 勘误校录）与 `AOD_IMPLEMENTED_ABILITY_IDS`；`AOD_ABILITY_NAMES` 保留。
+- 新增可选状态（仅实际使用时写入，快照校验形状并拒绝畸形）：`opticsEffects?: {team,operativeId}[]`、`heroicLeaderUsedThisTp?: Partial<Record<TeamId, "firefight_ploy"|"combat_doctrine"|"adjust_doctrine">>`、`doctrineWarfareUsed?: Partial<Record<TeamId, CombatDoctrineId[]>>`、`ironHaloUsed?: Partial<Record<TeamId, boolean>>`。前两者按 TP 清理（`enterTurningPoint` / Ready step，`opticsEffects` 仅在对应干员下次激活开始时清除、跨 TP 保留），后两者整场保留（`game_end` 清 `optimicsEffects`/`heroicLeaderUsedThisTp` 以外不回滚）。
+
+### 73.1 67a：GRENADIER（[AOD] p.2；[UE] p.2）
+
+- 原文：「This operative can use frag and krak grenades (see universal equipment). Doing so doesn't count towards any limited uses you have (i.e. if you also select those grenades from equipment for other operatives). Whenever it's doing so, improve the Hit stat of that weapon by 1.」
+- 数据：新建 `src/data/universalEquipment.ts` 登记 `[UE] p.2` 两枚手雷印刷值——Frag grenade：ATK 4 / HIT 4+ / DMG 2/4 / Range 6"、Blast 2"、Saturate；Krak grenade：ATK 4 / HIT 4+ / DMG 4/5 / Range 6"、Piercing 1、Saturate；`grenadierGrenadeWeapons()` 返回 HIT 3+（4+ 改善 1）的新副本。
+- 接入：`roster.ts` `teamOperativeToEngine` 对 `ds.abilities.includes("grenadier")` 的 Angels of Death 干员在武器表末尾追加两枚手雷（默认武器顺序不变，旧状态/非该角色不受影响）。
+- **口径与限制**：通用装备的整队战前选择与「整队合计有限次数」台账尚未建模（项目仅有 AOD Faction Equipment 4 项系统）；引擎把 GRENADIER 的手雷视为该干员固有可用武器（每激活仍受「每件远程武器 Shoot 一次」与 Astartes 两次 Shoot 限制，不模拟 Team 级次数池）。
+
+### 73.2 67a：CAMO CLOAK（[AOD] p.3）
+
+- 原文：「Whenever an operative is shooting this operative, ignore the Saturate weapon rule. This operative has the Stealthy CHAPTER TACTIC. If you selected that CHAPTER TACTIC, you can do both of its options (i.e. retain two cover saves – one normal and one critical success).」
+- 忽略 Saturate：`camoCloakIgnoresSaturate` 在两条射击防御骰调用点（`resolveShootSequence`、`finishShootAttackStage`）把有效 `saturate` 折算为 false（含手雷/Saturate 武器与 SIEGE SPECIALIST）；AI `defenceExpectation` 同口径。
+- 视为拥有 STEALTHY：`tacticStealthyCoverSave` 改为 `hasChapterTactic("stealthy") || camoCloakGrantsStealthy`，所有调用点（防御骰池、AI 估值）自动生效。
+- 同时选 STEALTHY 可两项都用：`rollDefenceDiceWithPool` 与 AI 在 `camoCloakDoublesStealthyCoverSave`（拥有 CAMO CLOAK 且 `chapterTactics` 含 `stealthy`）时额外保留 1 枚 normal cover save、少掷 1 枚（`poolCount >= 2` 且非 Brutal；Brutal 下 normal 不能格挡只保留 1 critical；池不足 2 枚只保留 critical）。固定策略口径记于此。
+
+### 73.3 67a：OPTICS（[AOD] p.3；1AP 专属动作）
+
+- 原文：「1AP. Until the start of this operative's next activation, whenever it's shooting, enemy operatives cannot be obscured. This operative cannot perform this action while within control range of an enemy operative.」
+- 新增 ActionKind `optics`（`ActionSpec {id,kind:"optics",actorId}`；可重建/校验；非 `unique` 注册表路径）。动作工厂 `opticsAction`：1AP（`OPTICS_AP_COST`）；`canExecute` 要求当前激活/反制中的 ANGEL OF DEATH + ELIMINATOR + SNIPER 干员、Firefight、未处于敌方 control range、该干员当前无生效 OPTICS；引擎闸门按 `OPERATIVE_ACTIONS` 约束「每次激活一次」与 APL。
+- 效果：`GameState.opticsEffects`（可多名干员同时存在，如双方各有 Eliminator Sniper）；`isObscured` 对生效持有者作为攻击方直接返回 false（仅射击路径调用 isObscured；与 AUSPEX 叠加时任一即豁免遮蔽）。清除时点：该干员 `setOrder`（下次激活开始）时 `clearOpticsEffectForOperative`；失能移除时 `pruneOpticsEffects`；`game_end` 清理；**不**在 TP 切换时清除（可跨 TP 持续到其下次激活）。反制不是激活，不触发清除。
+- 种子/候选：AI 候选枚举器 `addOperativeActions` 为拥有 OPTICS 且当前未生效的激活干员追加候选（UI `legalActionsFor` 共用同一枚举器并过滤合法性）；`KIND_PRIORITY.optics = 6`，AI 可能选择（无 CP 成本、纯收益，不属于「AI 不主动花 CP」限制）。`describeAction` 输出「使用 OPTICS（至其下次激活开始前，射击时敌方不能被遮蔽）」。
+
+### 73.4 67b：DOCTRINE WARFARE（[AOD] p.1–2, p.10）
+
+- 原文（p.10 勘误版）：ASSAULT INTERCESSOR SERGEANT——Assault / Tactical 两项各可每场一次 0CP；INTERCESSOR SERGEANT——Devastator / Tactical 两项各可每场一次 0CP；条件均为「if this operative is in the killzone」。
+- 实现：`combatDoctrineCpCost(state, team, doctrine, params)` 查找该阵营**已部署且未失能**的对应军士（关键词推导），若其可折扣 Doctrine 匹配且 `doctrineWarfareUsed[team]` 未含该 Doctrine ⇒ `cp 0, doctrineWarfare: true`；否则 `params.ployCostCp`。`strategicGambit("combat_doctrine")` 增加 `effectiveCost`、`canExecute` 按有效成本校验 CP、`apply` 在 0CP 来自 Doctrine Warfare 时写 `doctrineWarfareUsed`（每项每场一次）；0CP 不写 CP 台账。`heroicLeaderCombatDoctrine` 同样可叠加使用该折扣（优先于消耗 Heroic Leader，见 73.5）。
+- 口径：ASSAULT INTERCESSOR 关键词区分两军士；「in the killzone」= `deployed && woundsCurrent > 0`。
+
+### 73.5 67b：HEROIC LEADER（[AOD] p.1, p.10）
+
+- 原文（p.10 勘误版）：「Once per turning point, you can do one of the following: • Use a firefight ploy for 0CP if this is the specified ANGEL OF DEATH operative (excluding Command Re-roll). • Use the Combat Doctrine strategy ploy when you activate a friendly ANGEL OF DEATH operative if this operative is in the killzone and isn't within control range of enemy operatives (pay its CP cost as normal). Note that you cannot do so if you've already used that ploy during this turning point. • Use the Adjust Doctrine firefight ploy for 0CP if this operative is in the killzone and isn't within control range of enemy operatives.」
+- 记录：`heroicLeaderUsedThisTp[team]` 三选一（每 TP 一次）；`enterTurningPoint` 与 Ready step 清除。
+- 选项 1（specified operative 即 Captain 的 firefight ploy 0CP）：`firefightPloyCpCost` 在既有 CHAPTER RELIQUARIES（Wrath 0CP，优先且不消耗 Heroic Leader）之后判断 `heroicLeaderFirefightDiscount`：Wrath of Vengeance（`pendingWrathOfVengeance.operativeId`）、Transhuman Physiology（`pendingRollWindow(shoot_defence).targetId`）、Adjust Doctrine（当前激活者即 Captain）、Shock Assault（`fight` 变体当前激活者即 Captain）均按「指定干员是 Captain 且在战场」给 0CP。`firefight_ploy` 全部走 `effectiveCost`；`canExecute` 按有效 CP；`apply` 在折扣来自 Heroic Leader 时登记已用并仅扣除实际 CP（Transhuman 的窗口前预扣同步改为有效成本，0CP 不扣）；`Shock Assault` 在 `fight` 工厂内提供 `effectiveCost` 与 apply 登记。0CP 不写 CP 台账。
+- 选项 2（激活时使用 Combat Doctrine）：新增 ActionKind `heroic_leader_combat_doctrine`（`ActionSpec {actorId(阵营), doctrine}`；`cpReason:"strategic_gambit"`；`effectiveCost` 走 `combatDoctrineCpCost`）。`canExecute`：Firefight、非反制、`activeTeam===team`、`activeOperativeId` 为友方 AOD 干员且已 `setOrder` 开始激活、**尚未执行任何动作**（`actionsUsed.size===0 && aplSpent===0 && weaponsUsed.length===0`，对齐原文「when you activate」）、本 TP 未用过 Combat Doctrine（`gambitsUsed`）与 Heroic Leader、Captain 已部署且未失能且不在敌方 control range 内、CP 足够。`apply`：写 `combatDoctrine`、向 `gambitsUsed` 追加 `combat_doctrine`（阻断本 TP 再次使用与 Adjust Doctrine 前置一致）、登记 `heroicLeaderUsedThisTp = "combat_doctrine"`；若 `combatDoctrineCpCost` 给出 Doctrine Warfare 0CP 则同步登记 `doctrineWarfareUsed`。UI 在 `engineBridge.ployCandidates` 为满足前置形状的当前激活生成三种 Doctrine 候选（合法性由引擎闸门与 canExecute 过滤）；AI 不生成。
+- 选项 3（Adjust Doctrine 0CP）：当前激活者为 Captain 时按选项 1；否则若 Captain 在战场且不在敌方 control range 内，`firefightPloyCpCost` 返回 `heroicLeaderOption:"adjust_doctrine"`（Adjust Doctrine 自身触发条件不变）。
+- 与既有 ploy 交互：Wrath 同时满足 CHAPTER RELIQUARIES 与 Heroic Leader 时只取 CHAPTER RELIQUARIES（不消耗 Captain 每 TP 一次）；Combat Doctrine 同时满足 Doctrine Warfare 与 Heroic Leader 时只取 Doctrine Warfare（不消耗 Heroic Leader，仍消耗 Heroic Leader 选项 2 吗？——**口径**：选项 2 是「用 Heroic Leader 的这次机会去使用 Combat Doctrine」，因此无论 CP 是否被 Doctrine Warfare 降为 0，该次使用都会消耗本 TP 的 Heroic Leader 选项并写 `gambitsUsed`；Doctrine Warfare 仅决定 CP 成本）。
+
+### 73.6 67c：IRON HALO（[AOD] p.1）
+
+- 原文：「Once per battle, when an attack dice inflicts Normal Dmg on this operative, you can ignore that inflicted damage.」
+- 实现（按既有「can」自动口径：触发该能力的第一枚 Normal Dmg 攻击骰自动被无视）：`ironHaloAvailable(state, op)` = Captain 能力 + `ironHaloUsed[team] !== true`；`ironHaloUsed` 每场一次（每阵营一条，不随 TP 重置）。
+- 射击：`resolveShootSequence` 与 `finishShootDefenceStage` 在防御分配后、伤害结算前，若有至少 1 枚未挡住 normal 攻击骰且可触发 ⇒ 伤害减去该武器 `dmgNormal`（下限 0），登记 `ironHaloUsed`；`ShootSequenceResult.ironHalo?: true` 仅触发时写入。仅 critical / Devastating / Hot / Breach 不触发（非 Normal Dmg 攻击骰）；未挡住的 normal 骰多于 1 枚时只无视其中 1 枚。
+- Fight：`resolveFightFromAttackDice` 与 Unending Bloodshed 结算 `settleUnendingBloodshed` 的 normal strike 命中 Captain 时，该次 `dmg = 0` 并登记 `ironHaloUsed`，`FightStepLog` 增加可选 `ironHaloIgnored?: true`（与 Disgusting Vigour 互斥：被无视则不再掷 Vigour 骰）。省略了既有固定策略对 Iron Halo 的预判（仍按名义伤害选择 Strike/Block，属工程近似，见 73.8）。
+
+### 73.7 67c：CHAPTER VETERAN（[AOD] p.1–2）
+
+- 原文：「At the end of the Select Operatives step, if this operative is selected for deployment, select one additional CHAPTER TACTIC for it to have for the battle. Unlike primary and secondary CHAPTER TACTICS, you don't have to select the same one for each battle in a campaign or tournament.」
+- 数据/军表：`Roster.veteranChapterTactic?: string`（可选，仅 AOD；`validateRoster` 校验白名单、不得与 `roster.chapterTactics` 主/副重复、军表须含拥有 `chapter_veteran` 能力的干员）；`defaultAodAlphaRoster / defaultAodBetaRoster / defaultRosterForTeam` 增加可选 `veteranChapterTactic` 参数；`rosterToOperatives` / `teamOperativeToEngine` 仅把额外战规追加给 `ds.abilities.includes("chapter_veteran")` 的干员（规范化排序去重后写入其 `chapterTactics`，允许 3 项；其它干员仍为主/副 2 项）。快照现有 `chapterTactics` 白名单/去重校验天然接受 3 项。
+- UI/会话：`CreateUiGameOptions.alphaVeteranTactic / betaVeteranTactic`；`UiState.alphaVeteranTactic / betaVeteranTactic` 草稿 + `setGameVeteranTactic`（校验该侧默认军表含 Chapter Veteran 干员、白名单、不得与主/副重复；写「切换 CHAPTER VETERAN」/「切换 CHAPTER VETERAN 被拒绝」日志），store `setVeteranTactic`；`buildTeamPickerVM` 按 `teamDefaultHasChapterVeteran` 暴露 `veteranEnabled/veteran`，`GameShell` 为 Beta AOD（默认含 ASSAULT INTERCESSOR SERGEANT；Alpha 默认军表为 Captain 领队无军士）显示 `beta-veteran-tactic` 下拉；主/副选择与已选额外战规冲突时自动清除额外战规；`resetGame` 带入新局；导入快照时 `inferChapterTacticsFromState` 优先取 ≤2 项干员的战规避免第三项污染主/副，`inferVeteranTacticsFromState` 以全队交集差推断额外战规并回填。
+- **口径**：默认 AOD Beta 军表（含 Chapter Veteran）之外，ASSAULT INTERCESSOR SERGEANT 可选 Assault/Tactical 的 Doctrine Warfare 折扣、Alpha 默认无军士但自定义导入军表（若包含 INTERCESSOR/ASSAULT INTERCESSOR SERGEANT）同样按关键词生效。
+
+### 73.8 口径与已知近似
+
+- 能力归属按关键词推导（不新增 `Operative.abilities` 键）：若未来出现非标准关键词组合的自定义数据卡，需要同步扩展 `hasAodAbility` 映射（已在代码注释标明）。
+- GRENADIER 的手雷为固有武器（不模拟通用装备整队选择/次数池）；如未来接入通用装备系统，应改为由装备次数台账约束（当前口径与「不需要占用你的有限次数」一致但默认总会携带）。
+- IRON HALO 固定策略未预判（按既有伤害选 Strike/Block 后再无视首枚 Normal Dmg），且「can ignore」按自动首个 Normal Dmg 口径；若官方 FAQ 或玩家需要选择时机，可改为窗口动作。
+- CAMO CLOAK + STEALTHY 双 cover save 在 Brutal 下只保留 critical；池不足 2 枚时只保留 critical（固定策略）。
+- OPTICS 与 AUSPEX 均按固定自动豁免遮蔽实现（前者动作、后者 Shoot 变体）；`opticsEffects` 跨 TP 持续到下次激活，期间若该干员在 TP 结束前未再激活则保留到下一 TP（符合原文「Until the start of this operative's next activation」）。
+- HEROIC LEADER 选项 1 对「specified ANGEL OF DEATH operative」的认定限定为本项目已接入的 AOD firefight ploy 变体（Wrath / Transhuman / Adjust / Shock Assault）；Legionaries ploy 不在范围内。Command Re-roll 明确排除（不折扣）。
+- HEROIC LEADER 选项 2 的「when you activate」按「已 setOrder 且尚未执行任何动作」实现；反制不是激活，不可用。
+- 所有新状态键可选且仅触发时写入；旧状态/旧快照/旧回放（未使用能力时）哈希不变；冻结 133 步回放终局哈希不变。
+
+### 73.9 测试与验收（新增 23 项：`tests/m9AodAbilities.test.ts` 21 + `tests/m9AodAbilitiesUi.test.tsx` 2；全量 90 文件 877 项）
+
+- 数据：`AOD_ABILITY_RULES` 7 项全部 implemented、原文/来源/effects 完整，覆盖全部数据卡 abilities。
+- GRENADIER：军表转换追加两枚手雷（HIT 3+、ATK 4、Range 6"、Blast 2"/Saturate 与 Piercing 1/Saturate），非 GRENADIER 不追加。
+- CAMO CLOAK：视为 STEALTHY；忽略 Saturate 并保留 critical cover save；同时选 STEALTHY 双保留（含 Brutal 只留 critical、池不足/未选 STEALTHY 不双保留）；实际射击序列掩体保留。
+- OPTICS：候选/成本/描述；敌方 control range 内不可用；拒绝不改状态；ActionSpec 校验/重建；使用写 `opticsEffects` + AP + actionsUsed；射击不再遮蔽（其他干员仍遮蔽）；`resolveShootSequence` 保留 critical；快照往返哈希一致；重复使用被拒；跨 TP 保留、下次 `setOrder` 清除；畸形/空/重复 `opticsEffects` 被拒。
+- DOCTRINE WARFARE：IS（Devastator/Tactical 0CP、Assault 1CP）与 AIS（Assault/Tactical 0CP、Devastator 1CP）；每项每场一次；未部署/失能/非军士不折扣；1CP 台账。
+- HEROIC LEADER：选项 1（Wrath 0CP、每 TP 仅一次、CP 重用时 1CP 台账；Transhuman 0CP 真实窗口；Shock Assault 0CP 与已用后 1CP）；选项 2（正常 1CP、写 gambitsUsed/combatDoctrine/heroicLeaderUsedThisTp；动作后/已用 Combat Doctrine/Captain 在敌方 control range/已用 Heroic Leader/反制中均被拒；ActionSpec 校验重建；TP 清理）；选项 3（Adjust Doctrine 0CP 并登记；敌方靠近/Captain 失能不折扣）。
+- IRON HALO：射击路径（首枚 normal 减 dmgNormal、多发只减一枚、第二次不复触发、仅 critical 不触发、非 Captain 不触发）；掷骰窗口关闭后路径（减伤、`ironHaloUsed`、伤害 0）；Fight normal strike 无视与日志 `ironHaloIgnored`、已用后恢复；快照往返与畸形拒绝。
+- CHAPTER VETERAN：Beta 默认军表 + veteran ⇒ 军士 3 项、其余 2 项，第三项 STEALTHY 在防御骰生效；`validateRoster` 拒绝重复/未知/非 AOD/无军士；非 Chapter Veteran 干员不追加、非 AOD 传入抛错；快照往返保留 3 项。
+- UI（jsdom）：Beta 切 AOD 显示额外战规下拉（Alpha 默认无）；只改草稿、日志/notice；与主/副重复被拒；点「新开一局」军士 3 项；导入快照回填额外战规且主/副不被第三项污染。
+- `pnpm typecheck`、`pnpm test`（90 文件 877 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
