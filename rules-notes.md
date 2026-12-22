@@ -2878,3 +2878,32 @@
 - 快照/重放：提交后导出导入哈希一致、`replayGame` 一致；新夹具不含 `ignoresInjured`。
 - 同步更新 `tests/m9AodPloys.test.ts` 的 AOD `implemented` 列表断言（加入 `and_they_shall_know_no_fear`）。
 - `pnpm typecheck`、`pnpm test`（78 文件 801 项）、`pnpm build` 全部通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 69. M9 打磨切片：Angels of Death INDOMITUS + TRANSHUMAN PHYSIOLOGY（Stage 63，已实现）
+
+依据（本地官方 PDF）：`[AOD] p.6` INDOMITUS 原文（**Strategy ploy** 左栏）：「Whenever an operative is shooting a friendly ANGEL OF DEATH operative, if you roll two or more fails, you can discard one of them to retain another as a normal success instead.」；`[AOD] p.7` TRANSHUMAN PHYSIOLOGY 原文（**Firefight ploy** 右栏）：「Use this firefight ploy when an operative is shooting a friendly ANGEL OF DEATH operative, in the Roll Defence Dice step. You can retain one of your normal successes as a critical success instead.」。**与 PLAN.md 的差异**：PLAN 把两条都列为防御窗口 Firefight 反应；核对 PDF 双栏后确认 INDOMITUS 属 **Strategy ploy**（在 Strategy phase gambit 轮次使用、持续本 TP），因此按 PDF 实现：INDOMITUS 走 `strategic_gambit` + 防御结算自动转换，TRANSHUMAN PHYSIOLOGY 走 Stage 61 防御骰响应窗口的 `firefight_ploy`。
+
+### 69.1 INDOMITUS（Strategy，[AOD] p.6）
+
+- 数据：`src/data/ploys.ts` 的 `indomitus`（`kind: "strategy"`）置 `implemented: true`、`effects: ["defence_fails_ge_2_retain_one_fail_as_normal"]`；通过既有 `strategic_gambit` 候选出现（`gambitsUsed` 每 TP 每方一次，1CP，`cpReason: "strategic_gambit"`）。
+- 效果：`src/engine/ploys.ts` 新增 `aodIndomitusRetain(state, target)`（目标关键词含 `ANGEL OF DEATH` 且其阵营本 TP `gambitsUsed` 含 `indomitus`）。在 `defenceResultFromPool` 的保留阶段（重掷完成、Fickle Fates 之前）结算：按骰池分类统计后若 `fails >= 2`，则 `fails -= 1; normals += 1`（弃 1 枚 fail，把另 1 枚保留为 normal success；cover 自动保留的骰子不计入「掷出 fail」）。按既有「can」自动生效口径（与 Fickle Fates 一致），不消耗额外次数。
+
+### 69.2 TRANSHUMAN PHYSIOLOGY（Firefight，[AOD] p.7）
+
+- 数据：`transhuman_physiology` 置 `implemented: true`、`effects: ["defence_convert_one_normal_to_critical"]`。
+- 响应窗口：复用 `pendingRollWindow`（`kind: "shoot_defence"`），不新增状态类型。窗口开放条件扩展为 `shootDefenceWindowCanOpen`：防守方 CP ≥ `params.ployCostCp` 且（有未重掷骰子可 CR，或防守干员为 AOD、本 TP 未用该 ploy 且池中有 normal success）。`eligibleRollWindowTeams` 对 `shoot_defence` 同口径判断是否继续开窗（CR 可用 **或** TRANSHUMAN 仍可用）。
+- 动作：`firefight_ploy("transhuman_physiology")`；`firefightPloyTriggerError` 校验：Firefight 子阶段、当前处于 `shoot_defence` 响应窗口、`window.defenderTeam === 队伍`、目标干员为 `ANGEL OF DEATH`、本 TP 未用（`firefightPloysUsed`）、至少 1 枚 normal success（含掩体自动保留的 normal；**口径待官方 FAQ**，见下）。独立于窗口或错误阵营/条件均拒绝且哈希不变。成本 1CP（`cpReason: "firefight_ploy"`），使用后写 `firefightPloysUsed`（每 TP 每方一次）。
+- 转换：`applyTranshumanDefenceConversion`：优先消耗 `coverNormals`（−1）并 +1 `coverCriticals`；否则取池中第一枚 `state === "normal"` 的骰子改为 `critical` 并标 `converted: true`（`RollWindowDie.converted?`，可选字段，仅使用时写入）。`defenceResultFromPool` 对 `converted` 骰子直接读取其 `state`；`applyRollWindowReroll`、窗口候选生成与 `commandReRoll.canExecute` 均排除 `converted` 骰（已保留的骰子不能再被重掷）。
+- 窗口续行：与 `command_re_roll` 同口径，`firefight_ploy.apply` 在转换后先从克隆状态扣除 CP，再按 `eligibleRollWindowTeams` 判断继续开窗或删除窗口并 `resumeRollWindow`；`payCost` 以同一数值覆盖并写 `firefight_ploy` 台账（不重复扣）。
+- 口径（显式标注，待官方 FAQ）：`normal success` 同时包含掷出的成功骰与掩体自动保留的 normal success（规则文字为 “retain one of your normal successes… instead”，且仅禁止重掷自动保留骰）；若官方将来限定仅限掷出骰，可在 `applyTranshumanDefenceConversion` 单点收紧。被转换的骰子视为已保留，不再可被 Command Re-roll 重掷。
+- 界面：`engineBridge.ployCandidates` 在 `shoot_defence` 窗口为防守方 AOD 追加 `firefight_ploy("transhuman_physiology")` 候选；CR 候选排除 `converted` 骰；`describeAction` 走既有 firefight_ploy 文案（官方名）、成本 1CP。AI 窗口期仍只生成确定性 `pass_command_reroll`。
+- 快照：`validateRollWindowDiceListAt` 校验可选 `converted` 布尔值。
+
+### 69.3 测试与验收（新增 `tests/m9AodDefencePloys.test.ts` 7 项 + `tests/m9AodDefencePloysUi.test.tsx` 1 项；全量 80 文件 809 项）
+
+- 数据：两条均 `implemented`、effects 与显示名正确；INDOMITUS 为 strategy、TRANSHUMAN 为 firefight。
+- INDOMITUS：Strategy gambit 候选与提交（扣 CP、写 gambitsUsed）；`defenceResultFromPool` 在 2 fail 时 normals 2→3、fails 2→1；1 fail 不变；非 AOD 不生效；敌方使用不影响；`resolveShoot` 完整流程（2 命中 vs 3 防守 fail）：未用受 6 伤、使用后 3 伤。
+- TRANSHUMAN：种子搜索到防御窗口并验证候选/提交（扣 1CP、`firefight_ploy` 台账、`firefightPloysUsed`、骰子 `converted`、二次使用拒绝、`converted` 骰不出现在 CR 候选且 CR 提交被拒、pass 关闭并完成结算）；掩体 normal 转换（`coverNormals`−1/`coverCriticals`+1）；拒绝矩阵（非 AOD、无 normal、已用、无 CP、非窗口、错误阵营，均哈希不变）；窗口中途快照往返、逐步 `replayGame` 一致、畸形 `converted` 被拒。
+- UI（jsdom）：防御骰窗口显示 1CP 的 TRANSHUMAN PHYSIOLOGY 按钮，点击后扣 CP、写 `firefightPloysUsed`、转换骰子。
+- 同步更新 `tests/m9AodPloys.test.ts` 的 implemented 列表与 `tests/m9AodNoFear.test.ts` 的 AOD Strategy 候选期望（追加 `indomitus`）。
+- `pnpm typecheck`、`pnpm test`（80 文件 809 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。

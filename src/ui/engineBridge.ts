@@ -519,10 +519,21 @@ function ployCandidates(state: GameState, params: RuleParams): Action[] {
               ? window.attackerPool.dice
               : window.defenderPool.dice;
       dice.forEach((die, index) => {
-        if (!die.rerolled) {
+        if (!die.rerolled && die.converted !== true) {
           out.push(commandReRoll(team, params, pool, index, `rule:commandReRoll:${team}:${pool}:${index}`));
         }
       });
+      // TRANSHUMAN PHYSIOLOGY（[AOD] p.7，Stage 63 §69）：防御骰窗口内为防守方 AOD 追加候选；
+      // 触发条件 / CP / 每 TP 一次由引擎同一套闸门过滤。
+      if (window.kind === "shoot_defence") {
+        const target = state.operatives.find((o) => o.id === window.targetId);
+        if (
+          target?.keywords.includes("ANGEL OF DEATH") &&
+          !(state.firefightPloysUsed?.[team] ?? []).includes("transhuman_physiology")
+        ) {
+          out.push(firefightPloy(team, "transhuman_physiology", params));
+        }
+      }
       return out;
     }
     if (state.pendingUnendingBloodshed !== undefined) {

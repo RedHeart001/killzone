@@ -156,10 +156,16 @@ describe("Stage 60 Angels of Death ploys 数据（§65，[AOD] p.6–7）", () =
     }
     expect(ANGEL_OF_DEATH_PLOYS.filter((p) => p.implemented).map((p) => p.id)).toEqual([
       "and_they_shall_know_no_fear",
+      "indomitus",
+      "transhuman_physiology",
       "shock_assault",
     ]);
     const noFear = ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "and_they_shall_know_no_fear")!;
     expect(noFear.effects).toEqual(["aod_ignore_injured_stat_changes"]);
+    const indomitus = ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "indomitus")!;
+    expect(indomitus.effects).toEqual(["defence_fails_ge_2_retain_one_fail_as_normal"]);
+    const transhuman = ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "transhuman_physiology")!;
+    expect(transhuman.effects).toEqual(["defence_convert_one_normal_to_critical"]);
     const shock = ANGEL_OF_DEATH_PLOYS.find((p) => p.id === "shock_assault")!;
     expect(shock.effects).toEqual(["charged_activation_fight_shock_and_first_strike_plus_1_cap_7"]);
     expect(TEAM_REGISTRY.angels_of_death!.ploys).toBe(ANGEL_OF_DEATH_PLOYS);

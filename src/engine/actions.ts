@@ -11,6 +11,8 @@ import {
 import {
   applyDamage,
   applyRollWindowReroll,
+  applyTranshumanDefenceConversion,
+  eligibleRollWindowTeams,
   isValidShootTarget,
   isValidTorrentSecondary,
   removeIncapacitated,
@@ -2095,12 +2097,29 @@ export function firefightPloy(
         if (targetId === undefined || !applyAplPenalty(next, targetId, 1)) {
           return { aborted: true, reason: "Sickening Captivation 无法对目标施加 APL 惩罚" };
         }
+      } else if (ployId === "transhuman_physiology") {
+        if (!applyTranshumanDefenceConversion(next)) {
+          return { aborted: true, reason: "Transhuman Physiology 需要至少 1 枚 normal success" };
+        }
       }
       const previous = next.firefightPloysUsed;
       const updated: Record<string, string[]> = {};
       for (const team of next.teams) updated[team] = [...(previous?.[team] ?? [])];
       updated[teamId] = [...(updated[teamId] ?? []), ployId];
       next.firefightPloysUsed = updated;
+      if (ployId === "transhuman_physiology") {
+        // 与 command_re_roll 同口径：先从克隆状态扣除 CP，窗口关闭后的继续结算看到真实剩余 CP
+        // （payCost 会用同一数值覆盖并写台账，不重复扣）。
+        next.cp = { ...next.cp, [teamId]: (state.cp[teamId] ?? 0) - params.ployCostCp };
+        const window = next.pendingRollWindow;
+        if (window) {
+          const eligible = eligibleRollWindowTeams(next, window, params);
+          if (!eligible.includes(teamId)) {
+            delete next.pendingRollWindow;
+            resumeRollWindow(next, window, params, ctx2.damageObserver);
+          }
+        }
+      }
       return next;
     },
   };
@@ -2162,7 +2181,7 @@ export function commandReRoll(
       if (pool === "attack" && window.kind === "shoot_defence") return false;
       const dice = rollWindowDiceFor(window, teamId, pool);
       if (!dice || !Number.isInteger(dieIndex) || dieIndex < 0 || dieIndex >= dice.length) return false;
-      if (dice[dieIndex]!.rerolled) return false;
+      if (dice[dieIndex]!.rerolled || dice[dieIndex]!.converted === true) return false;
       return true;
     },
     apply(state, ctx2) {

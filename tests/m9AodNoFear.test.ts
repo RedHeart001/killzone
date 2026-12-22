@@ -76,11 +76,16 @@ describe("Stage 62 数据与 Strategy 使用（§68，[AOD] p.6）", () => {
     });
     const legal = legalActionsFor(state, PARAMS);
     const gambits = legal.filter((a) => a.kind === "strategic_gambit");
-    expect(gambits).toHaveLength(1);
-    const spec = gambits[0]!.spec;
-    expect(spec?.kind === "strategic_gambit" && spec.ployId).toBe("and_they_shall_know_no_fear");
-    expect(actionCostText(gambits[0]!, state, PARAMS)).toBe("1CP");
-    expect(describeAction(gambits[0]!, state, PARAMS)).toContain("AND THEY SHALL KNOW NO FEAR");
+    // Stage 63 起 INDOMITUS 亦已接入；未接入的 combat_doctrine / adaptive_tactics 不出现
+    const ids = gambits.map((a) =>
+      a.spec?.kind === "strategic_gambit" ? a.spec.ployId : "",
+    );
+    expect(ids.sort()).toEqual(["and_they_shall_know_no_fear", "indomitus"]);
+    const noFear = gambits.find(
+      (a) => a.spec?.kind === "strategic_gambit" && a.spec.ployId === "and_they_shall_know_no_fear",
+    )!;
+    expect(actionCostText(noFear, state, PARAMS)).toBe("1CP");
+    expect(describeAction(noFear, state, PARAMS)).toContain("AND THEY SHALL KNOW NO FEAR");
     // 未接入的 AOD strategy ploy 不出现在候选里
     expect(
       legal.some(

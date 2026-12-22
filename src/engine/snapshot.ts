@@ -239,6 +239,7 @@ function validateRollWindowDiceListAt(value: unknown, path: string): void {
     integerAt(die.value, `${diePath}.value`, 1, 6);
     oneOfAt(die.state, ROLL_WINDOW_DIE_STATES, `${diePath}.state`);
     booleanAt(die.rerolled, `${diePath}.rerolled`);
+    if (die.converted !== undefined) booleanAt(die.converted, `${diePath}.converted`);
   });
 }
 

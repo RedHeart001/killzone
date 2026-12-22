@@ -531,6 +531,12 @@ export interface RollWindowDie {
   value: number;
   state: "normal" | "critical" | "fail";
   rerolled: boolean;
+  /**
+   * 被响应型 ploy 转换后「已保留」的骰子（Stage 63 §69：Indomitus 把 fail 保留为 normal、
+   * Transhuman Physiology 把 normal 保留为 critical）。转换后的骰子不能再被 Command Re-roll
+   * 重掷（已保留），故 `command_re_roll` 与重掷候选均排除 converted 骰。
+   */
+  converted?: boolean;
 }
 
 /** 攻击骰池快照（含已自动重掷的骰子；rolledValues 记全部实际掷出的骰面，按时间顺序）。 */

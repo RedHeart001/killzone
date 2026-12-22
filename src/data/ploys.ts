@@ -189,8 +189,8 @@ export const ANGEL_OF_DEATH_PLOYS: readonly TeamPloy[] = [
     phase: "strategy",
     text: "Whenever an operative is shooting a friendly ANGEL OF DEATH operative, if you roll two or more fails, you can discard one of them to retain another as a normal success instead.",
     source: "[AOD] p.6",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["defence_fails_ge_2_retain_one_fail_as_normal"],
   },
   {
     id: "adjust_doctrine",
@@ -213,8 +213,8 @@ export const ANGEL_OF_DEATH_PLOYS: readonly TeamPloy[] = [
     phase: "firefight:defence_roll",
     text: "Use this firefight ploy when an operative is shooting a friendly ANGEL OF DEATH operative, in the Roll Defence Dice step. You can retain one of your normal successes as a critical success instead.",
     source: "[AOD] p.7",
-    implemented: false,
-    effects: [],
+    implemented: true,
+    effects: ["defence_convert_one_normal_to_critical"],
   },
   {
     id: "shock_assault",

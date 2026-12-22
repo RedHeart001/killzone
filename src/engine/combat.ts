@@ -3,6 +3,7 @@ import { countAssistingOperatives } from "./assist";
 import { applyStun, coverProfile, findOperative, inControlRange, inCover, isInjured, isVisible } from "./engine";
 import type { RuleParams } from "./params";
 import {
+  aodIndomitusRetain,
   bloodForBloodGodFirstStrike,
   fickleFatesDefenceRetain,
   ignoresInjuredStats,
@@ -384,10 +385,19 @@ export function defenceResultFromPool(
   let criticals = pool.coverCriticals;
   let fails = 0;
   for (const die of pool.dice) {
-    const st = classifyDefenceDie(die.value, target.save, hardyCritOnFive);
+    const st =
+      die.converted === true
+        ? die.state
+        : classifyDefenceDie(die.value, target.save, hardyCritOnFive);
     if (st === "critical") criticals++;
     else if (st === "normal") normals++;
     else fails++;
+  }
+  // INDOMITUS（[AOD] p.6，Strategy ploy，Stage 63 §69）：掷出 2+ 枚 fail 时，弃 1 枚 fail
+  // 并把另 1 枚保留为 normal success（保留阶段，重掷之后结算；按既有「can」自动口径）。
+  if (state && fails >= 2 && aodIndomitusRetain(state, target)) {
+    fails -= 1;
+    normals += 1;
   }
   // FICKLE FATES 第二段发生在保留阶段（重掷之后）：保有 critical 与 fail 时，把一枚 fail 保留为 normal。
   if (state && fails > 0 && criticals > 0 && fickleFatesDefenceRetain(state, target)) {
@@ -1125,10 +1135,63 @@ export function eligibleRollWindowTeams(
   window: PendingRollWindowState,
   params: RuleParams,
 ): TeamId[] {
+  if (window.kind === "shoot_defence") {
+    const team = window.defenderTeam;
+    if ((state.cp[team] ?? 0) < params.ployCostCp) return [];
+    const canReroll = window.defencePool.dice.some((d) => !d.rerolled && d.converted !== true);
+    return canReroll || transhumanAvailable(state, window, team) ? [team] : [];
+  }
   return rollWindowCandidates(window)
-    .filter((entry) => entry.dice.some((d) => !d.rerolled))
+    .filter((entry) => entry.dice.some((d) => !d.rerolled && d.converted !== true))
     .filter((entry) => (state.cp[entry.team] ?? 0) >= params.ployCostCp)
     .map((entry) => entry.team);
+}
+
+/**
+ * TRANSHUMAN PHYSIOLOGY（[AOD] p.7）：防御骰窗口中防守方为 AOD 干员、本 TP 未用该 ploy，
+ * 且本次防御结果至少有 1 枚 normal success（含掩体自动保留的 normal，口径见 rules-notes §69）时可用。
+ */
+function transhumanAvailable(
+  state: GameState,
+  window: PendingShootRollWindow & { kind: "shoot_defence" },
+  team: TeamId,
+): boolean {
+  const target = findOperative(state, window.targetId);
+  if (!target || !target.keywords.includes("ANGEL OF DEATH")) return false;
+  if ((state.firefightPloysUsed?.[team] ?? []).includes("transhuman_physiology")) return false;
+  const pool = window.defencePool;
+  return pool.coverNormals > 0 || pool.dice.some((d) => d.state === "normal" && d.converted !== true);
+}
+
+/** 防御骰响应窗口是否需要打开：Command Re-roll（有未重掷骰子）或 TRANSHUMAN PHYSIOLOGY 可用。 */
+export function shootDefenceWindowCanOpen(
+  state: GameState,
+  params: RuleParams,
+  target: Operative,
+  pool: RollWindowDefencePool,
+): boolean {
+  if ((state.cp[target.team] ?? 0) < params.ployCostCp) return false;
+  if (pool.dice.some((d) => !d.rerolled && d.converted !== true)) return true;
+  if (!target.keywords.includes("ANGEL OF DEATH")) return false;
+  if ((state.firefightPloysUsed?.[target.team] ?? []).includes("transhuman_physiology")) return false;
+  return pool.coverNormals > 0 || pool.dice.some((d) => d.state === "normal" && d.converted !== true);
+}
+
+/** TRANSHUMAN PHYSIOLOGY（[AOD] p.7）：把 1 枚 normal success retain 为 critical success。 */
+export function applyTranshumanDefenceConversion(state: GameState): boolean {
+  const window = state.pendingRollWindow;
+  if (!window || window.kind !== "shoot_defence") return false;
+  const pool = window.defencePool;
+  if (pool.coverNormals > 0) {
+    pool.coverNormals -= 1;
+    pool.coverCriticals += 1;
+    return true;
+  }
+  const die = pool.dice.find((d) => d.state === "normal" && d.converted !== true);
+  if (!die) return false;
+  die.state = "critical";
+  die.converted = true;
+  return true;
 }
 
 export interface RollWindowTurnDecision {
@@ -1179,7 +1242,7 @@ function canOpenRollWindow(
     (entry) =>
       (onlyIfTurn === undefined || entry.team === onlyIfTurn) &&
       (state.cp[entry.team] ?? 0) >= params.ployCostCp &&
-      entry.dice.some((d) => !d.rerolled),
+      entry.dice.some((d) => !d.rerolled && d.converted !== true),
   );
 }
 
@@ -1194,6 +1257,7 @@ export function applyRollWindowReroll(state: GameState, pool: "attack" | "defenc
   const roller = stateDiceRoller(state);
   const [value] = ensureRoll(roller(1), 1);
   const die = dice[dieIndex]!;
+  if (die.converted === true) throw new Error("applyRollWindowReroll：已保留的骰子不能再重掷");
   let attackPool: RollWindowAttackPool | null = null;
   if (window.kind === "shoot_defence") {
     const target = findOperative(state, window.targetId);
@@ -1380,14 +1444,7 @@ function finishShootAttackStage(
     roller,
     state,
   );
-  if (
-    canOpenRollWindow(
-      state,
-      params,
-      [{ team: stillAlive.team, dice: bundle.pool.dice }],
-      stillAlive.team,
-    )
-  ) {
+  if (shootDefenceWindowCanOpen(state, params, stillAlive, bundle.pool)) {
     state.pendingRollWindow = {
       kind: "shoot_defence",
       ...shootWindowMeta(plan),

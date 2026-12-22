@@ -729,6 +729,29 @@ export function firefightPloyTriggerError(
   if (ployId === "shock_assault") {
     return "Shock Assault 只能作为友方 ANGEL OF DEATH 干员在 Charge 后的 Fight 动作变体使用";
   }
+  if (ployId === "transhuman_physiology") {
+    if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+      return "Transhuman Physiology 只在 Firefight 子阶段合法";
+    }
+    const window = state.pendingRollWindow;
+    if (!window || window.kind !== "shoot_defence") {
+      return "Transhuman Physiology 只能在友方 ANGEL OF DEATH 干员被射击的防御骰响应窗口中使用";
+    }
+    if (window.defenderTeam !== teamId) return `当前掷骰响应窗口属于 ${window.turn}`;
+    const target = findOperative(state, window.targetId);
+    if (!target || !target.keywords.includes("ANGEL OF DEATH")) {
+      return "Transhuman Physiology 只能用于友方 ANGEL OF DEATH 干员";
+    }
+    if ((state.firefightPloysUsed?.[teamId] ?? []).includes(ployId)) {
+      return `${teamId} 本 TP 已经使用过 Transhuman Physiology`;
+    }
+    const pool = window.defencePool;
+    const hasNormal =
+      pool.coverNormals > 0 ||
+      pool.dice.some((d) => d.state === "normal" && d.converted !== true);
+    if (!hasNormal) return "Transhuman Physiology 需要至少 1 枚 normal success";
+    return null;
+  }
   if (ployId === "unending_bloodshed") {
     if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
       return "Unending Bloodshed 只在 Firefight 子阶段合法";
@@ -894,7 +917,19 @@ export function activationGate(state: GameState, action: Action, params: RulePar
       }
       return null;
     }
-    return `等待 ${window.turn} 处理掷骰响应窗口（Command Re-roll 或放弃）`;
+    const windowPloy =
+      action.kind === "firefight_ploy" && action.spec?.kind === "firefight_ploy"
+        ? action.spec.ployId
+        : null;
+    if (windowPloy === "transhuman_physiology") {
+      if (action.actorId !== window.turn) return `当前掷骰窗口等待 ${window.turn} 响应`;
+      if (window.kind !== "shoot_defence") {
+        return "Transhuman Physiology 只在防御骰响应窗口中使用";
+      }
+      // 继续走下方通用 firefight_ploy 闸门（阶段 / 触发条件 / 每 TP 一次校验）
+    } else {
+      return `等待 ${window.turn} 处理掷骰响应窗口（Command Re-roll 或放弃）`;
+    }
   }
   if (action.kind === "command_re_roll" || action.kind === "pass_command_reroll") {
     return "当前没有掷骰响应窗口";

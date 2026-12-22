@@ -81,6 +81,19 @@ export function aodIgnoresInjured(
   );
 }
 
+/**
+ * INDOMITUS（[AOD] p.6，Stage 63 §69）：Strategy ploy。本 TP 已使用时，敌方射击友方
+ * ANGEL OF DEATH 干员，防御骰掷出 2+ 枚 fail 时，可弃 1 枚 fail 并把另 1 枚保留为
+ * normal success（按既有「can」自动结算口径）。
+ */
+export function aodIndomitusRetain(state: GameState | undefined, target: Operative): boolean {
+  return (
+    !!state &&
+    target.keywords.includes("ANGEL OF DEATH") &&
+    teamUsedStrategyPloy(state, target.team, "indomitus")
+  );
+}
+
 /** 汇总所有「无视 Injured 属性变化」的阵营 ploy（IMPLACABLE / AND THEY SHALL KNOW NO FEAR）。 */
 export function ignoresInjuredStats(state: GameState | undefined, op: Operative): boolean {
   return implacableIgnoresInjured(state, op) || aodIgnoresInjured(state, op);
