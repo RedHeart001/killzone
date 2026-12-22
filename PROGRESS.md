@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22
 > 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：`0bc66c5`（Stage 56）
+> 最新 HEAD：`86eea0d`（Stage 57）
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 1. 当前验证基线
@@ -101,7 +101,7 @@
 | 54 | Legionaries Firefight ploy 第一批（Mutability and Change：TZEENTCH 激活开始前使用，本激活 APL +1 且不能重复同一动作、优先于重复例外与 Astartes，WARRIOR Marks of Chaos 条款挂起待 S5；Sickening Captivation：SLAANESH 激活中动作前后使用，要求显式 `targetId` 且敌方/部署/存活/可见/4″ 内，目标下次激活结束前 APL −1；保持旧回放哈希） | `e013ec5` |
 | 55 | Marks of Chaos 静态被动（KHORNE 近战 Severe / TZEENTCH 远程 Severe / SLAANESH Move +1″ 并入 `effectiveMoveIn` / UNDIVIDED 对 6″ 内敌方攻击 Ceaseless，纯读取不改状态；NURGLE 与 Infernal Pact 待后续；保持旧回放哈希） | `228f2d4` |
 | 56 | NURGLE Disgusting Vigour（LEGIONARY NURGLE 受到 Normal Dmg ≥3 时逐枚 normal 命中 / 每次 normal strike 掷 1D6，5+ 该次 −1；critical / Devastating / Hot / Breach 不受影响；射击逐目标含 Blast/Torrent 次要目标、Fight 双方与固定策略同口径；不新增状态字段、保持旧回放哈希） | `0bc66c5` |
-| 57 | Infernal Pact + Mutability WARRIOR 锁（每队每场一次，当前激活 LEGIONARY WARRIOR 在首个动作前可把 Marks of Chaos 关键词改为另一个 Mark，0AP/0CP 非干员动作；Mutability 用于 WARRIOR 时写本 TP 锁并拒绝 Infernal Pact，锁跨激活保留至 TP 清理；新可选字段 `infernalPactUsed` / `marksLockedThisTp` 仅按需写入） | 待回填 |
+| 57 | Infernal Pact + Mutability WARRIOR 锁（每队每场一次，当前激活 LEGIONARY WARRIOR 在首个动作前可把 Marks of Chaos 关键词改为另一个 Mark，0AP/0CP 非干员动作；Mutability 用于 WARRIOR 时写本 TP 锁并拒绝 Infernal Pact，锁跨激活保留至 TP 清理；新可选字段 `infernalPactUsed` / `marksLockedThisTp` 仅按需写入） | `86eea0d` |
 
 ### Stage 28–57 关键约定
 
