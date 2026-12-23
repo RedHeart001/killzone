@@ -1,6 +1,7 @@
 import { auditBattleResult, auditCpLedger } from "./audit";
 import { SHOCKWAVE_TOKEN } from "./engine";
 import { KT3_PARAMS, type RuleParams } from "./params";
+import type { ApprovedOpsState } from "./approvedOps";
 import { replayGame } from "./replay";
 import type {
   BattleResult,
@@ -151,6 +152,8 @@ export interface BattleReport {
   steps: number | null;
   /** 任务规则/状态摘要（仅 mission 且带 missionRules 时写入该键）。 */
   mission?: MissionReportSummary;
+  /** Approved Ops 计分及流程快照（仅 approved_ops 对局写入；旧模式不改变报告形状）。 */
+  approvedOps?: ApprovedOpsState;
 }
 
 export interface ReportOptions {
@@ -409,6 +412,9 @@ export function buildReport(state: GameState, options: ReportOptions = {}): Batt
         .filter((op) => op.statuses.has(SHOCKWAVE_TOKEN))
         .map((op) => op.id),
     };
+  }
+  if (state.mode === "approved_ops" && state.approvedOps) {
+    report.approvedOps = structuredClone(state.approvedOps);
   }
 
   return report;

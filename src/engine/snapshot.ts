@@ -1,5 +1,6 @@
 import { checkActionSpec, specMatchesStepMeta } from "./actionSpec";
 import { auditState } from "./audit";
+import { validateApprovedOpsSnapshot } from "./approvedOpsSnapshot";
 import { canonicalize, hashJson, stateHash } from "./canonical";
 import { CHAPTER_TACTIC_IDS, isChapterTacticId } from "./chapterTactics";
 import { KT3_PARAMS, type RuleParams } from "./params";
@@ -44,10 +45,10 @@ export interface RestoredSession {
   stateHash: string;
 }
 
-const MODES = ["open_play", "mission"] as const;
+const MODES = ["open_play", "mission", "approved_ops"] as const;
 const PHASES = ["setup", "deploy", "turning_point", "game_end"] as const;
 const SUB_PHASES = ["strategy", "firefight"] as const;
-const STRATEGY_STEPS = ["roll", "decide", "gambits"] as const;
+const STRATEGY_STEPS = ["roll", "decide", "gambits", "primary", "sequence"] as const;
 const ORDERS = ["engage", "conceal"] as const;
 const ACTIVATION_STATES = ["ready", "expended"] as const;
 const WEAPON_KINDS = ["ranged", "melee"] as const;
@@ -1293,6 +1294,19 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
   stringArrayAt(state.casualties, "state.casualties");
   const objectives = arrayAt(state.objectives, "state.objectives");
   objectives.forEach((objective, index) => validateObjective(objective, `state.objectives[${index}]`, teams));
+  if (mode === "approved_ops") {
+    if (state.approvedOps === undefined) throw new SnapshotError("快照字段 state.approvedOps 缺失");
+    const operativeTeams = new Map<string, string>();
+    for (const rawOp of operativesRaw) { const op = rawOp as Record<string, unknown>; operativeTeams.set(op.id as string, op.team as string); }
+    const objectiveIds = new Set((objectives as unknown[]).map((raw) => (raw as Record<string, unknown>).id as string));
+    try {
+      validateApprovedOpsSnapshot(state.approvedOps, state, { teams, operativeTeams, objectiveIds, phase, tp, vp: state.vp as Record<string, unknown> });
+    } catch (error) {
+      throw new SnapshotError(error instanceof Error ? error.message : String(error));
+    }
+  } else if ("approvedOps" in state && state.approvedOps !== undefined) {
+    throw new SnapshotError("快照字段 state.approvedOps 只能出现在 approved_ops 模式对局");
+  }
   const terrain = arrayAt(state.terrain, "state.terrain");
   terrain.forEach((feature, index) => validateTerrain(feature, `state.terrain[${index}]`));
   const accessPoints = arrayAt(state.accessPoints, "state.accessPoints");

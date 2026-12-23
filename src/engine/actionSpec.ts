@@ -37,6 +37,7 @@ import {
   strategicGambit,
   useTiltingShields,
 } from "./actions";
+import { approvedOpsAction, checkApprovedOpsActionSpec } from "./approvedOps";
 import { CHAPTER_TACTIC_IDS, isChapterTacticId } from "./chapterTactics";
 import { BOARD_EDGES, type BoardEdge } from "./dropZone";
 import { MARK_OF_CHAOS_KEYWORDS } from "./marks";
@@ -216,6 +217,7 @@ class SpecChecker {
  */
 export function checkActionSpec(raw: unknown): ActionSpecCheck {
   if (!isRecord(raw)) return { ok: false, error: "动作参数应为对象" };
+  if (raw.kind === "approved_ops") return checkApprovedOpsActionSpec(raw);
   const c = new SpecChecker();
   const kind = c.oneOf(raw.kind, SPEC_KINDS, "action.kind") as SpecKind | undefined;
   const id = c.nonEmptyString(raw.id, "action.id");
@@ -525,6 +527,7 @@ export function actionFromSpec(
   const checked = checkActionSpec(raw);
   if (!checked.ok) throw new ReplayError(`动作参数非法：${checked.error}`);
   const spec = checked.spec;
+  if (spec.kind === "approved_ops") return approvedOpsAction(spec, params);
   switch (spec.kind) {
     case "reposition": {
       const opts = {

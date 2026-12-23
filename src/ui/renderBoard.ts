@@ -4,6 +4,7 @@ import {
   MOVE_KIND_COLORS,
   objectiveBoardLabel,
   teamColor,
+  teamLabel,
   type GameView,
   type MoveTargetVM,
 } from "./viewModel";
@@ -336,7 +337,9 @@ function drawFeatures(ctx: CanvasRenderingContext2D, layout: BoardLayout, state:
     const center = polygonCentroidPx(layout, objective.zone);
     drawPill(
       ctx,
-      objectiveBoardLabel(objective),
+      state.approvedOps
+        ? `合成目标 ${objective.id === "ao-centre" ? "中央" : objective.id === "ao-alpha" ? "Alpha 主场" : objective.id === "ao-beta" ? "Beta 主场" : objective.id}${objective.controller ? ` · ${teamLabel(objective.controller)}` : " · 中立/争夺"}`
+        : objectiveBoardLabel(objective),
       center.x,
       center.y,
       "rgba(120, 53, 15, 0.85)",

@@ -2,6 +2,7 @@ import {
   BOARD_EDGES,
   SHOCKWAVE_TOKEN,
   actionCostFor,
+  approvedOpsTitle,
   actionSpecOf,
   availableTeamIds,
   chapterTacticsForTeam,
@@ -668,6 +669,40 @@ export function describeAction(action: Action, state: GameState, params: RulePar
   const actor = actorDisplay(state, action.actorId);
   if (!spec) return `${actor} · ${action.kind}`;
   switch (spec.kind) {
+    case "approved_ops": {
+      const op = spec.op;
+      const who = spec.actorId === "system" ? "系统" : actor;
+      const maybeNames = (spec.operativeIds ?? []).map((id) => operativeLabel(id)).join("、");
+      switch (op) {
+        // 选择本身是秘密信息：行动按钮在公开前只显示通用文案，不能泄露卡名。
+        case "setup_choose_tac": return `${who} 秘密选择 Tac Op（公开前不显示卡名）`;
+        case "setup_roll": return "掷骰决定部署选边先手（2D6）";
+        case "setup_decide": return `让 ${teamLabel(spec.chosenTeam)} 赢得部署选边先手`;
+        case "setup_drop_zone": return `${who} 选择部署区边：${edgeLabel(spec.edge ?? "top")}`;
+        case "tp_roll": return "掷先手骰（2D6，掷出平点可继续使用卡牌）";
+        case "tp_initiative_card":
+          return spec.card === "reroll"
+            ? `${who} 使用 Re-roll 卡重掷先手骰`
+            : `${who} 使用先手修正卡（${(spec.delta ?? 0) > 0 ? "+" : ""}${spec.delta ?? 0}）`;
+        case "tp_initiative_pass": return `${who} 放弃使用先手卡（Pass）`;
+        case "tp_decide": return `${who} 选择 ${teamLabel(spec.chosenTeam)} 获得本 TP 先手`;
+        case "primary_choose": return `${who} 秘密选择 Primary 计分轨（终局公开）`;
+        case "sequence_choose": return `${who} 为目标 ${spec.objectiveId} 分配 Sequence Code ${spec.code}`;
+        case "gambit_use": return `${who} 使用 Tac Op 战略诡计：${approvedOpsTitle(spec.tacOpId)}（回应者另选）`;
+        case "gambit_resolve": return `${who} 为 ${approvedOpsTitle(state.approvedOps?.pendingGambit?.kind === "seekers" ? "OP-TAC-2026-SECURITY-01" : "OP-TAC-2026-SEEKANDDESTROY-01")} 选定：${maybeNames}`;
+        case "gambit_pass": return `${who} 跳过 Tac Op 战略诡计`;
+        case "secure": return `${actor} 执行 Secure（目标 ${spec.objectiveId}）`;
+        case "loot": return `${actor} 执行 Loot（目标 ${spec.objectiveId}）`;
+        case "transmit": return `${actor} 执行 Initiate Transmission（目标 ${spec.objectiveId}）`;
+        case "convert": return `${actor} 执行 Convert Data-Spirit（目标 ${spec.objectiveId}）`;
+        case "desecrate": return `${actor} 执行 Desecrate（目标 ${spec.objectiveId}）`;
+        case "extract_key": return `${actor} 执行 Extract Key（目标 ${spec.objectiveId}）`;
+        case "direct_signal": return `${actor} 执行 Direct Signal（目标 ${spec.objectiveId}）`;
+        case "input_code": return `${actor} 执行 Input Code（目标 ${spec.objectiveId}，转移至 ${spec.destinationId}）`;
+        case "claim_trophy": return `${actor} 执行 Claim Trophy（${spec.trophyId}）`;
+        default: return `${who} · Approved Ops ${op}`;
+      }
+    }
     case "start_deployment":
       return "开始部署（掷部署先手）";
     case "choose_drop_zone":
@@ -1540,6 +1575,10 @@ export function buildActionBar(
       push("ploy", optionOf(action, index, { group: "ploy" }));
       return;
     }
+    if (action.kind === "approved_ops") {
+      push("approved_ops", optionOf(action, index, { group: "approved_ops" }));
+      return;
+    }
     if (FLOW_KINDS.includes(action.kind)) {
       push("flow", optionOf(action, index, { group: "flow" }));
       return;
@@ -1586,6 +1625,13 @@ export function buildActionBar(
     flowHint = `TP1 双方各 +${params.firstStrategyPhaseCp}CP；之后先手 +${params.laterStrategyPhaseCp.withInitiative}CP、后手 +${params.laterStrategyPhaseCp.withoutInitiative}CP。`;
   }
   addSection("flow", "流程动作", flowHint);
+  addSection(
+    "approved_ops",
+    "Approved Ops 规则动作",
+    state.mode === "approved_ops"
+      ? "只列出引擎当前合法且已实现的候选；先手卡、Tac Op、Crit 行动与反制窗口均包含在内。部署在棋盘上点选落点即可。"
+      : undefined,
+  );
 
   let ployHint: string | undefined;
   if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "gambits") {

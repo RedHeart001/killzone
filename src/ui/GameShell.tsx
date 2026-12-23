@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { ActionPanel } from "./ActionPanel";
 import { AiPanel } from "./AiPanel";
+import { ApprovedOpsPanel } from "./ApprovedOpsPanel";
 import { BoardCanvas } from "./BoardCanvas";
 import { EventLog } from "./EventLog";
 import type { RosterExportFormat, RosterSide } from "./gameController";
@@ -494,12 +495,13 @@ export function GameShell() {
               <span>拖动部署/移动时实时显示绿色可放置或红色原因；非法落点不会提交</span>
             </div>
           </section>
+          <ApprovedOpsPanel view={view} />
           <MissionPanel mission={view.mission} />
         </div>
 
         <div className="side-column">
           <ActionPanel view={view} />
-          <AiPanel />
+          {view.session.state.mode !== "approved_ops" && <AiPanel />}
           <ActivationQueue queue={view.activationQueue} />
           <ReportPanel />
           <EventLog log={log} />

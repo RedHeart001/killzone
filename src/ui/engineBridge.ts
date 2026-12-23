@@ -19,6 +19,9 @@ import {
 import { observe, perspectiveTeam, type OrderHistoryAction } from "../ai/observation";
 import { DEFAULT_WEIGHTS, mergeWeights } from "../ai/utility";
 import { createOpenPlayGame } from "../data/openPlay";
+import { allowedApprovedOpsTacOpIds, createApprovedOpsGame, syntheticApprovedOpsRoster } from "../data/approvedOpsGame";
+import { getApprovedOp } from "../data/approvedOps2026";
+export { RULES as APPROVED_OPS_RULES, CRIT_OPS, KILL_OP, TAC_OPS, OPERATIONS, ACTION_DEFINITIONS, getApprovedOp, getActionDef, killThresholdsFor } from "../data/approvedOps2026";
 import {
   DEFAULT_GAME_SEED,
   defaultOperativeLabel,
@@ -143,6 +146,7 @@ export type {
   Weights,
 };
 export type { BoardEdge, CoverGrade };
+export type { ApprovedOpsState } from "../engine/approvedOps";
 export type { AiChoice, AiTurnState, DecisionSource };
 export type { BoardIntentParseResult, BoardIntentResult, TacticalSummary };
 export type { Roster };
@@ -561,6 +565,42 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
   });
   const replay = createReplay(seed, params.edition);
   return { state, replay, params, seed, initial: state, rosters: { alpha: alphaRoster, beta: betaRoster } };
+}
+
+/** UI 展示用名称查询；未登记的编号原样显示，不静默伪装成已实现卡牌。 */
+export function approvedOpsTitle(opId: string | null | undefined): string {
+  return opId ? (getApprovedOp(opId)?.title ?? opId) : "—";
+}
+
+/** Approved Ops 合成试验场（非官方地图）：调用数据层合成夹具，不写入生产任务注册表。 */
+export interface CreateApprovedOpsUiGameOptions {
+  seed?: string;
+  critOpId?: string;
+  alphaTacOpId?: string;
+  betaTacOpId?: string;
+}
+
+export function createApprovedOpsUiGame(options: CreateApprovedOpsUiGameOptions = {}): UiGameSession {
+  const seed = (options.seed ?? "ao-synthetic-demo").trim();
+  if (seed === "") throw new Error("随机种子不能为空（N2：同种子可复现）");
+  const params = KT3_PARAMS;
+  const alpha = syntheticApprovedOpsRoster("alpha");
+  const beta = syntheticApprovedOpsRoster("beta");
+  const allowed = allowedApprovedOpsTacOpIds(alpha, beta);
+  const alphaTacOpId = options.alphaTacOpId ?? allowed.alpha[0] ?? "";
+  const betaTacOpId = options.betaTacOpId ?? allowed.beta.find((id) => id !== (allowed.alpha[0] ?? "")) ?? allowed.beta[0] ?? "";
+  const state = createApprovedOpsGame({
+    seed, alpha, beta, params,
+    critOpId: options.critOpId ?? "OP-CRIT-2026-01",
+    alphaTacOpId, betaTacOpId,
+  });
+  // 此入口就是双方的秘密选卡屏：将表单实际选定的卡写入内核，避免界面展示与实际选择不一致。
+  // 默认内核工厂仍从 null 开始并逐步执行 setup_choose_tac，供 API/内核测试覆盖该流程。
+  state.approvedOps!.teams.alpha!.tacOpId = alphaTacOpId;
+  state.approvedOps!.teams.beta!.tacOpId = betaTacOpId;
+  state.approvedOps!.flow = "setup_roll";
+  const replay = createReplay(seed, params.edition);
+  return { state, replay, params, seed, initial: state, rosters: { alpha, beta } };
 }
 
 /**
@@ -1493,14 +1533,22 @@ export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PAR
   const { alphaChapterTactics, betaChapterTactics } = inferChapterTacticsFromState(restored.state);
   let initial: GameState | undefined;
   try {
-    const candidate = createUiGame({
-      seed,
-      params,
-      alphaTeam,
-      betaTeam,
-      alphaChapterTactics,
-      betaChapterTactics,
-    }).state;
+    let candidate: GameState;
+    if (restored.state.mode === "approved_ops") {
+      const ao = restored.state.approvedOps;
+      if (!ao || !ao.teams.alpha?.tacOpId || !ao.teams.beta?.tacOpId) throw new Error("AO 快照缺少已选 Tac Op");
+      // 合成入口初始会记录双方已秘密选卡；无回放时也必须与实际初始状态一致，不能借用旧开放对战工厂。
+      candidate = createApprovedOpsUiGame({ seed, critOpId: ao.critOpId, alphaTacOpId: ao.teams.alpha.tacOpId, betaTacOpId: ao.teams.beta.tacOpId }).state;
+    } else {
+      candidate = createUiGame({
+        seed,
+        params,
+        alphaTeam,
+        betaTeam,
+        alphaChapterTactics,
+        betaChapterTactics,
+      }).state;
+    }
     const replayed = replayGame(candidate, restored.replay, params);
     if (stateHash(replayed.state) === stateHash(restored.state)) initial = candidate;
   } catch {

@@ -2,6 +2,12 @@ import { baseGap, distancePointToSegment, pointInPolygon, visibilityRatio } from
 import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
 import {
+  approvedOpsActivationGate,
+  enterApprovedOpsTurningPoint,
+  refreshApprovedOpsControllers,
+  settleApprovedOpsTurnEnd,
+} from "./approvedOps";
+import {
   doctrineWarfareDoctrines,
   doctrineWarfareUsed,
   hasAodAbility,
@@ -255,6 +261,7 @@ export function operativeContestsObjective(
  * 仅在 mission 且带 `missionRules` 的对局生效，保证旧任务/开放对战状态哈希不变（§37）。
  */
 export function refreshObjectiveControl(state: GameState, params: RuleParams): boolean {
+  if (state.mode === "approved_ops" && state.approvedOps) return refreshApprovedOpsControllers(state, params);
   if (state.mode !== "mission" || !state.missionRules || state.objectives.length === 0) return false;
   let changed = false;
   for (const objective of state.objectives) {
@@ -407,6 +414,7 @@ export function enterTurningPoint(state: GameState, tp: number): void {
   for (const objective of state.objectives) {
     if (objective.transmitting) objective.transmitting = false;
   }
+  if (state.mode === "approved_ops" && state.approvedOps) enterApprovedOpsTurningPoint(state, tp);
 }
 
 /** 某方控制的 transmitting objective 数（Hivestorm VP 条件用；controller 由 refreshObjectiveControl 判定）。 */
@@ -484,7 +492,9 @@ export function computeBattleResult(state: GameState): BattleResult {
 export function endTurningPoint(state: GameState, params: RuleParams): void {
   // Objective 控制：TP 结束时重判 controller，并把本 TP 计入控制方的 controlledTps（§37）。
   // 仅 mission 且带 missionRules 的对局生效；旧任务/开放对战状态哈希不变。
-  if (state.mode === "mission" && state.missionRules) {
+  if (state.mode === "approved_ops" && state.approvedOps) {
+    settleApprovedOpsTurnEnd(state, params);
+  } else if (state.mode === "mission" && state.missionRules) {
     refreshObjectiveControl(state, params);
     for (const objective of state.objectives) {
       if (objective.controller === null) continue;
@@ -562,6 +572,7 @@ export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam:
 
 /** 同一动作一次激活只能做一次，除非规则给了例外。[LR] p.1；例外如 [LG] p.6 的 Astartes */
 export function canRepeat(op: Operative, kind: ActionKind): boolean {
+  if (kind === "approved_ops") return true; // AO 每种 Mission Action 有独立次数限制
   if (!op.actionsUsed.has(kind)) return true;
   // Mutability and Change（[LG] p.7, p.11）：本次激活不能重复同一动作，优先于所有重复例外。
   if (op.repeatLockedThisActivation) return false;
@@ -815,6 +826,7 @@ const OPERATIVE_ACTIONS: readonly ActionKind[] = [
   "initiate_transmission",
   "unique",
   "optics",
+  "approved_ops",
 ];
 
 export function isOperativeAction(kind: ActionKind): boolean {
@@ -843,6 +855,7 @@ const OBJECTIVE_CONTROL_ACTIONS: readonly ActionKind[] = [
   "skip_unending_bloodshed", // 关闭响应窗口后移除失能者，可能改变 contest APL
   "end_activation", // 激活结束可能移除 Stun / APL 惩罚，改变 contest APL
   "unique",
+  "approved_ops",
 ];
 
 /**
@@ -1337,6 +1350,22 @@ export function activationGate(state: GameState, action: Action, params: RulePar
     return `必须先完成 ${state.pendingMove.actorId} 的剩余移动（finish_move）`;
   }
 
+  // ---- Approved Ops：独立规则内核；旧的 mission gambit / initiative 流程不可调用 ----
+  if (state.mode === "approved_ops" && state.approvedOps) {
+    if (action.kind === "approved_ops") {
+      if (!action.spec || action.spec.kind !== "approved_ops") return "Approved Ops 动作缺少参数";
+      const err = approvedOpsActivationGate(state, action.spec, params);
+      if (err) return err;
+      if (!findOperative(state, action.actorId)) return null;
+    } else if (
+      action.kind === "start_deployment" || action.kind === "choose_drop_zone" ||
+      action.kind === "roll_initiative" || action.kind === "choose_initiative" ||
+      action.kind === "pass_gambit" || action.kind === "strategic_gambit"
+    ) {
+      return "Approved Ops 对局必须使用 approved_ops 流程动作，不能调用旧任务/开放对战流程";
+    }
+  }
+
   // ---- 流程动作（不属于某枚干员） ----
   if (action.kind === "start_deployment") {
     return state.phase === "setup" ? null : "start_deployment 只在 setup 阶段合法";
@@ -1809,6 +1838,9 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   } else if (tiltingBefore !== undefined) {
     // 本步关闭了最后一道 TILTING SHIELDS 窗口（且未随即打开其它窗口）：补做原动作收尾。
     finishTiltingShieldsAction(next, tiltingBefore, ctx.params);
+  } else if (next.mode === "approved_ops" && next.approvedOps && action.kind === "approved_ops") {
+    // AO 的流程/任务动作只更新状态，绝不进入旧版 operative 回合交接。
+    refreshObjectiveControl(next, ctx.params);
   } else if (responseBefore !== undefined) {
     refreshObjectiveControl(next, ctx.params);
     finishUnendingBloodshedResponse(next, responseBefore, ctx.params);

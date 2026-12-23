@@ -1,4 +1,5 @@
 import { circleFitsInZone, distance } from "../geometry";
+import { approvedOpsCandidates } from "./approvedOpsCandidates";
 import {
   breach,
   charge,
@@ -555,6 +556,19 @@ export function enumerateCandidates(state: GameState, params: RuleParams): Actio
       actions.push(action);
     },
   };
+  if (state.mode === "approved_ops" && state.approvedOps) {
+    if (state.phase === "deploy" && state.approvedOps.flow === "deploy") {
+      deployCandidates(state, out, params);
+      return actions;
+    }
+    if (state.phase === "turning_point" && state.subPhase === "firefight" && state.approvedOps.flow === "firefight") {
+      firefightCandidates(state, out, params, state.activeTeam);
+      for (const action of approvedOpsCandidates(state, params)) out.push(action);
+      return actions;
+    }
+    for (const action of approvedOpsCandidates(state, params)) out.push(action);
+    return actions;
+  }
   if (state.phase === "setup") {
     out.push(startDeployment());
     return actions;

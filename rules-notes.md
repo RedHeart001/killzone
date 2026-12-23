@@ -3412,3 +3412,67 @@
 - Unleash Daemon：0AP、每场一次、ActionSpec 校验/重建、门控关闭不可用；Claw Lethal 5+（掷 5 → critical，未启用时 normal）；受伤 Dmg ≥4 −1 与未启用对照。
 - Siphon Life：射击（normal 逐骰 +1 确定性）回复、每 TP 一次、无候选不消耗、门控关闭不回复；Fell Dagger 近战逐 strike 回复；快照往返含全部新键、畸形（未知阵营/未知干员/空对象/false 门控）被拒。
 - `pnpm typecheck`、`pnpm test`（91 文件 889 项）、`pnpm build` 通过；冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。
+
+## 76. S3-1 · Approved Ops 2026 P0 来源与核验台账（二手转录，待官方原文；2026-12-23）
+
+本节为 Approved Ops 2026 规则数据的 P0 来源/核验底账：固定官方材料实际覆盖范围、二手证据链、相对 §74 的校正与尚未决的工程假设。**截至 2026-12-23 未取得官方免费完整卡牌规则全文、官方 FAQ/errata 或实体卡包原件；不得把 Wahapedia、GitHub 社区数据或本节的转录与推断称为「官方规则」。** §74 历史记录保持原样，本节只追加校正与补充。AO 规则引擎只在**合成地图/测试夹具**上落地与验证，不对 Hivesprawl 等真实地图的地形、坐标、几何、部署区或可见性作任何结论。
+
+### 76.1 来源分级与证据边界
+
+| 来源 | 定位 | 可确认内容 | 限制（不能据此主张） |
+|---|---|---|---|
+| 本地官方 `data/sources/official/missions/approved_ops_2026.pdf`（12 页，gitignored；解析 `data/parsed/approved-ops.txt`） | 官方一手文件，非卡牌全文 | 赛事/任务包框架；Killzone: Hivesprawl 地形规则 p.5–7；地图键 p.8–9；6 张地图 p.10–12（图片、1″ 网格、字母件号） | **不含 9 Crit Ops / 12 Tac Ops / Primary Op / Kill Op 卡牌规则全文**；p.10–12 解析文本只有字母与标题、无坐标；不能用于核定卡牌 VP、阈值或任务动作 |
+| 官方预览 `https://www.warhammer-community.com/en-gb/articles/kgxjgcwa/shake-up-your-games-with-kill-team-approved-ops-2026/`（2026-12-04） | 官方发布文章/预览，非规则正文或勘误 | 确认 6 个新 Crit Ops、12 个新 Tac Ops、四 archetype 各 3；仅 Secure、Loot、Transmission 三张经典 Crit Op 保留（合计 9 Crit Ops）；给出 Sequence Code、Blood Rites 等示例，Blood Rites 段使用 "ceremony mission markers" | 只有数量、概览与举例，**无完整规则文本**，不覆盖全部 VP/阈值/回合细节；不能单独作为卡文依据 |
+| 二手全文转录 `https://wahapedia.ru/kill-team3/the-rules/approved-ops-2026`（访问 2026-12-23） | **二手社区转录**，P0 规则文本主要参考 | Set Up、initiative 发卡/使用/平手；Kill Op 阈值表与 +1VP；9 Crit Ops、12 Tac Ops；Primary Op 与每 op 6VP 上限；四张 initiative 卡及 12 个 Tac Op 等内容 | 非官方，无原文影印对照；Kill 表列头串联、行序系还原推断；全部卡文待官方核对；不得称为官方 |
+| GitHub `https://github.com/xDavidLeon/killteamjson/pull/19` `en/packs/ops_2026.json`，blob sha `c83504a65c9b1db76f6f90f1adef3edff420eb04`，ref `f962872198122ac077e8de3e25758a39bf6180f0`（PR 2026-12-10 合并） | 社区二手结构化转录（PR 称据卡手录） | 9 Crit / 12 Tac 的名称、actions、VP 文本；PR 正文明确写 Transmission 删除 2025 的 "max 2VP per turning point"；明确注明 Blood Rites 印文 Ritual/Ceremony 混用且保留原文 | 非官方；与 Tabletop Battles 在 Transmission 上冲突；Blood Rites 内部矛盾无法据此裁决；Kill Op 阈值不在社区 ops 数组内（当前取自 Wahapedia） |
+| 本地 `data/sources/ops_2026.community.json`（gitignored） | 上述 PR 数据的本地核对快照（`ops[]` + `actions[]`，558 行） | 可直接检索 Transmission 无每 TP 2VP 上限句、Blood Rites 的 Ceremony/Ritual 文本；与上游文件内容一致，仅末尾换行差异（本地保存无末尾 LF，所以本地 `git hash-object` 为 `29193d9a8e596ba28168af98824b3acbb69ac1ef`，PR blob sha 为 `c83504...`） | 非官方；上游版本定位以 PR/ref/blob sha 为准；本地 hash 不替代上游指纹；不作官方证据 |
+| Tabletop Battles 评测 `https://www.tabletopbattles.com/tabletop-battles-reviews-kill-team-approved-ops-2026`（2026-12-05） | 二手社区评测，非规则文本 | 独立佐证 **6 人队 Kill grade 3 阈值=3**（2025 为 4）；并称 Crit Ops 1–3（Secure、Loot、Transmission）与旧版大体相同 | 无逐条规则原文、无裁决力；不能证明其余 Kill 阈值；其 Transmission 评价与新版转录冲突，只能作线索 |
+
+证据强度：官方一手仅覆盖框架/地形/地图；数量结构有官方预览与二手转录互证；**所有逐条卡牌规则（动作、VP、Kill 阈值细目、Primary 上限）目前均为二手转录或工程推断**。
+
+### 76.2 关键校正与已固定口径
+
+- **Initiative 卡（校正 §74.1）**：Set Up 的 roll-off 决定谁有 initiative，有 initiative 者选 drop zone，其对手获得 `Re-roll initiative card`。之后**每个 TP（包括 TP1）**都 roll-off 定 initiative，平手不重掷；修正可超出 1–6；若在修正后使用 Re-roll，新结果取代此前修正；平手时当前无 initiative 的一方为胜者。**除 TP4 外，roll-off 败者获得等于 TP 数的 initiative 卡：TP1 `+1/-1`、TP2 `+2/-2`、TP3 `+3/-3`；TP4 不发卡。** 所以不是「TP1 没有 TP 卡、只有 Re-roll」：开局未获 initiative 的玩家已持有 Re-roll 卡，TP1 roll-off 的败者**另得** `+1/-1`；四张卡为 Re-roll、`+1/-1`、`+2/-2`、`+3/-3`。发卡对象是 roll-off 败者，不是「没有 initiative 的玩家」。
+- **Kill Op 结算时点（校正「只在 TP4」的误读）**：Kill grade 从 0 起，按敌方初始干员数阈值升至 1–5 级，每次升级 +1VP。**终局时**若己方 kill grade 严格高于对手，再 +1VP；该 +1VP 只做一次终局比较，**不是 TP4 专属、也不在每 TP 末重复触发**。即使因一方场上无干员而继续打完剩余 TP，仍按最终 grade 做终局比较。当前两队均为 6 人：等级 1–5 的累计失能阈值为 **1/2/3/5/6**（全表转录见 §74.5）。阈值表只有 Wahapedia 单一二手来源；**唯独「6 人队 grade 3 = 3」获 Tabletop Battles 独立交叉**，其余格（尤其 7–14 人行）均待官方卡包确认。
+- **卡池结构（交叉一致）**：9 Crit Ops 为 Secure、Loot、Transmission、Align Data-Spirits、Sacred Ground、Key Extraction、Signal Pulse、Unlock Archeotech、Sequence Code；12 Tac Ops 为 Infiltration / Recon / Security / Seek & Destroy 各 3（名称见 §74.1 台账与社区 JSON）。Wahapedia 与 GitHub 数据逐项名称一致；官方预览确认「6 新 Crit + 3 保留」与「12 新 Tac、四 archetype 各 3」。**名称/数量核过，不代表各卡细文已核。**
+- **Primary Op / 6VP 上限（仅确认二手文本）**：每名玩家从每项常规 op（Crit / Kill / Tac）至多获得 6VP；TP1 必需 STRATEGIC GAMBIT 从三轨秘密指定 primary；终局揭示后按该 op 已得分的半数向上取整追加 VP。上限交互与终局顺序见 §76.3 的工程假设，**不能写成官方 FAQ 结论**。
+
+### 76.3 未决冲突与工程假设（待官方）
+
+- **Transmission 每 TP 2VP 上限（冲突未决；暂按新版转录）**：
+  - GitHub PR #19 正文明确 "Transmission no longer has the 2025 'max 2VP per turning point' line"；`ops_2026.json`/本地快照的 Transmission VP 仅两条（控制任意 transmitting marker +1VP；控制数多于对手 +1VP），无每 TP 上限句；Wahapedia 2026 同样无上限句。
+  - Tabletop Battles 评测却称 Crit Ops 1–3（含 Transmission）与旧版大体相同；2025 版有每 TP 2VP 上限，因此二手来源存在张力。
+  - **当前工程假设**：AO2026 Transmission **不施加每 TP 2VP 上限**，只按 2026 转录的 VP 条件结算。若官方卡文/errata 表明沿用旧上限，须修正并补回归。
+- **Blood Rites 的 Ritual / Ceremony 混用（原文内部冲突；不猜）**：
+  - 同一转录的 additionalRules 是「place your three **Ceremony** mission markers」；Blood Ritual action 文本也指 blooded **Ceremony** mission marker；但 VP 行写「for each of your **Ritual** mission markers that is blooded」及 anointed 加分。GitHub PR 注明 VP 行印作 Ritual（probably meant Ceremony）并保留原文；本地快照一致。WarComm 预览使用 "ceremony mission markers"，但预览不是勘误，不能据此改写卡文。
+  - **处置**：Blood Rites 规则数据保持 **`implemented:false`**，不执行、也不把 Ritual 猜改为 Ceremony；待官方卡包/errata/FAQ 明确后再实现并更新台账。
+- **Primary Op 终局追加（工程假设，非官方定论）**：
+  - 二手文本只写到：每 op 最多 6VP；终局揭示后 "additional VP equal to half of what they scored from that op (rounding up)"。无法由现有材料确定追加 VP 是否仍受该 6VP 上限约束，也无官方 FAQ/errata。
+  - **当前工程假设**：Primary **不是第四条计分轨道**，而是从所选常规轨道派生的终局奖励；以该轨道**结算完上限后的最终常规 VP** 为基数，奖励 = `ceil(final regular VP / 2)`，并在常规 6VP 上限**之外**追加（不占/不回算该 6VP）。**「上限外追加」未经官方确认，是临时实现口径，须优先向官方规则/勘误复核。**
+- **终局结算顺序（工程固定，非官方步骤）**：
+  - 同一终局窗口固定为：① 当前时点的 Kill Op 击杀升级 VP 先入账 → ② 终局 kill grade 比较，严格高者 +1VP → ③ 按所选 primary 轨道最终 regular VP 计算并追加 Primary Op 奖励。
+  - 因此若 Primary 选 Kill Op，半额基数取包含终局比较 +1VP 后的最终常规 Kill VP；若选 Crit/Tac，则取各自最终常规 VP。该先后关系是当前引擎的工程约定，官方未给多事件终局顺序的 FAQ，待核。
+
+### 76.4 范围声明与待核清单
+
+- **仅合成地图**：本轮 AO2026 规则引擎仅在合成地图/测试夹具验证任务规则与计分；未转译或声称复现 Hivesprawl/Armageddon/Volkus/Tomb World 的真实地图，不对任何真实地图的地形件、轮廓、坐标、部署区、掩体、可见性或几何关系下结论。§74.2–74.5 的地形/地图待核项保持有效，不被本节视为已核。
+- **待官方核对**：
+  1. Kill Op 5–14 人完整阈值表、Kill grade 升级/比较原文与终局时点；当前仅 6 人队 grade 3=3 有独立二手佐证。
+  2. Transmission AO2026 是否删除每 TP 2VP 上限，以及 9 Crit / 12 Tac 的完整卡文、任务动作限制、VP 时点与每 TP/整场上限。
+  3. Blood Rites 的 Ceremony/Ritual 用词与 VP 计算；澄清前保持 `implemented:false`。
+  4. Primary Op 追加 VP 是否在 6VP 上限之外、基数是否包含终局 Kill 比较 +1VP、终局结算顺序；官方 FAQ/errata 或实体卡包原文。
+  5. Initiative 四卡的发卡/使用/持有及平手细节；目前均为 Wahapedia 二手转录（四卡内容由公开卡表/转录一致印证）。
+- **版本纪律**：后续拿到官方全文或勘误时，在本节追加修订日期与官方定位，并同步规则数据/测试；不把 `implemented:true` 或二手来源写成「官方已认证」。
+
+### 76.5 S3-1/S3-2 合成规则内核实现与验收（2026-12-23）
+
+- **实现边界与入口**：在用户明确接受二手规则的工程基线并批准按 P0→P4 推进后，落地独立 `approved_ops` 模式与可选 `GameState.approvedOps` 命名空间；`createApprovedOpsGame` 仅创建合成地图夹具（不进入生产 `MISSION_REGISTRY`，不修改旧 Hivestorm 任务数据/流程）。规则数据集中于 `src/data/approvedOps2026.ts`，标记 `official:false`、`sourceStatus:"secondary-unverified"`；4 项来源校正与 5 项待核假设见 §76.2–76.4，本处不重复宣称官方规则。
+- **已接通规则**：
+  - **Crit Op 9/9**（`implemented:true`）：Secure、Loot、Transmission、Align Data-Spirits、Sacred Ground、Key Extraction、Signal Pulse、Unlock Archeotech、Sequence Code。各自独立的任务动作 / 标记 / 每 TP 或终局结算 / 对象归属与次数限制进入 AO 命名空间；没有复用或改写旧 Hivestorm 的 `transmitting` 状态。
+  - **Kill Op 与 Primary**：按敌方初始人数快照（5–14 人表）累计失能升级、每级 +1VP、严格更高 grade 的终局 +1VP；TP1 秘密选择所选常规轨道，终局揭示后按 §76.3 的假设追加 `ceil(final regular VP/2)`。每方 Crit/Kill/Tac 轨经统一计分网关独立封顶 6VP；Primary 不是第四条常规轨。
+  - **Tac Op 5/12 可执行**：Security 的 Seekers、Secure Perimeter、Ritual；Seek & Destroy 的 Targeted for Elimination、Trophies。按双方军表 archetype 校验战前选择；支持揭示、选取/回应、标记、计分、终局或每 TP 时机。**Blood Rites 因 §76.3 未决文本保持 `implemented:false`；其余六张待对应 archetype 的 Tac 也是 `implemented:false`（仅数据占位，绝不静默给分）**。
+  - **流程**：设置阶段的 Tac 选择 / roll-off / drop zone 决定 / 部署；每 TP 的 initiative roll-off、TP1–3 败者修正卡、开局 Re-roll 卡、交替使用/连续 pass、不夹到 1–6 的数值修正与取代修正的 Re-roll、平手归上一轮非 initiative 方；TP 的 Ready、CP、先手选择、Primary 秘密选择、Sequence、策略 Gambit、Firefight、每 TP / 终局结算与清理。引擎 `approved_ops` 单一 ActionSpec/重建/审计路径支持运营门槛（TP2+、敌 control range、AP、每次激活/每反制窗口命名动作、每 TP/全场限制），AI 候选只枚举合法动作。
+- **记录为工程假设而非官方结论的剩余口径**：Trophies 的可选放置被确定性自动化（优先击杀者、取敌方阵亡点与其友方 control range 内的最近合法点；无合法点则不放/不揭示）；Ritual site 搜索使用 1″ 标记半径近似、neutral 边距只量横向棋盘边；AO 击杀触发用默认 `KT3_PARAMS` 的 control range；敌 control range 竞争/几何沿用合成地图的既有近似。**未完整建模**：某些规则之外的 ignored-for-kill-op 选择限制；Key marker 的 Pick Up Marker、携运时冲刺/重部署等细则；旧 Hivestorm 及真实地图地形/LOS/坐标；其它队伍或未实现 Tac。不得把这些缺口表述为全规则覆盖。
+- **界面**：合成 AO 测试台可从 UI 选 Crit + 当前可用 Tac 开局，`ApprovedOpsPanel` 展示三条轨道与 6VP 上限/终局 Primary、flow、标记/limit/合法任务动作入口；赛前／揭示前不泄露对手秘密 Primary，只有终局揭示后才展示奖励；既有棋盘渲染/操作桥/撤销/快照恢复/战报/回放接 AO 状态。
+- **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **98 文件 / 951 项全部通过**（既有 889 项加 AO 62 项：数据 14、规则内核 35、引擎/UI 冒烟 1、AI 1、UI 5、快照 3、自然四 TP 验收 3）；`pnpm build` 生产构建通过。AO 覆盖含阈值/多级跃升/终局比较、九 Crit、五 Tac、initiative 全流程、重复限制/反制、非法/未实现拒绝、秘密信息隐藏、快照/回放/报告与合法候选四 TP 完赛。独立脚本候选 seed `ao-acceptance-full4` 经 188 步合法候选自然打到 TP4 终局（双轨各 3VP + Primary 各 2VP，5–5 和局；步数含全部 12 次/TP 激活等），重放/中途恢复一致；简化 AI seed `ao-lead-ai-probe` 274 步终局哈希固定为 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`。
+- **兼容回归**：冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；旧 Hivestorm 任务测试全绿；旧状态不写 AO 键，旧任务/开放对战流程未切换。新 AO 哈希只证明此冻结合成基线的确定性，不证明官方规则正确性或真实地图适配。

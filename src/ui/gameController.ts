@@ -9,6 +9,8 @@ import {
   boardTacticalSummary,
   chapterTacticName,
   createUiGame,
+  createApprovedOpsUiGame,
+  type CreateApprovedOpsUiGameOptions,
   edgeForPoint,
   equipmentForTeamUI,
   equipmentName,
@@ -1449,6 +1451,28 @@ function inferVeteranTacticsFromState(state: GameState): { alpha: string; beta: 
     else if (team === "beta") out.beta = extra;
   }
   return out;
+}
+
+/** 新开 Approved Ops 2026 合成试验场；旧开放对战仍由 resetGame 创建，互不改写。 */
+export function startApprovedOpsGame(
+  state: UiState,
+  options: CreateApprovedOpsUiGameOptions = {},
+): UiState {
+  const raw = options.seed ?? state.seedDraft;
+  const seed = raw.trim();
+  if (seed === "") return { ...state, error: "随机种子不能为空（N2：同种子可复现）", notice: null };
+  try {
+    const session = createApprovedOpsUiGame({ ...options, seed });
+    const next = uiStateForSession(session, seed, { alphaTeam: "legionaries", betaTeam: "legionaries" });
+    return {
+      ...next,
+      notice: "Approved Ops 2026 合成试验场（二手规则参考，非官方认证）",
+      log: [{ id: 1, kind: "info", text: "新局开始：种子 " + seed + " · Approved Ops 2026 合成试验场（非官方）" }],
+      nextLogId: 2,
+    };
+  } catch (error) {
+    return { ...state, error: error instanceof Error ? error.message : String(error), notice: null };
+  }
 }
 
 export function resetGame(state: UiState, seed?: string): UiState {

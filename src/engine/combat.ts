@@ -1,5 +1,6 @@
 import { baseGap } from "../geometry";
 import { countAssistingOperatives } from "./assist";
+import { approvedOpsOnKill } from "./approvedOps";
 import {
   camoCloakDoublesStealthyCoverSave,
   camoCloakIgnoresSaturate,
@@ -717,6 +718,8 @@ function handleKillTriggers(
   victimId: string,
   kind: DamageKind,
 ): void {
+  // Approved Ops 的 Kill Op / 目标类 Tac Op 也要看见击杀，独立于 Legionaries 数据卡开关。
+  if (state.approvedOps) approvedOpsOnKill(state, killerId, victimId);
   // Stage 68 §75 门控：旧状态/冻结回放不含 `legionaryAbilities` 键 ⇒ 能力不触发（哈希不变）。
   if (state.legionaryAbilities !== true) return;
   const killer = findOperative(state, killerId);

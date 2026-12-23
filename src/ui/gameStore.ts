@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Action, AiControl, MovePreviewKind, Point } from "./engineBridge";
+import type { Action, AiControl, CreateApprovedOpsUiGameOptions, MovePreviewKind, Point } from "./engineBridge";
 import {
   AI_AUTO_MAX_STEPS,
   aiAutoPlay,
@@ -30,6 +30,7 @@ import {
   rejectRosterFileRead,
   replayStepBy,
   resetGame,
+  startApprovedOpsGame,
   resumeFromReplay,
   seekReplay,
   selectOperative,
@@ -154,6 +155,8 @@ async function runWithLlmPending(
 export interface GameActions {
   dispatch: (action: Action) => void;
   reset: (seed?: string) => void;
+  /** 新开 Approved Ops 2026 合成试验场（不替换旧开放对战 reset 行为）。 */
+  startApprovedOps: (options?: CreateApprovedOpsUiGameOptions) => void;
   updateSeedDraft: (value: string) => void;
   setTool: (tool: BoardTool) => void;
   selectOperative: (id: string | null) => void;
@@ -220,6 +223,11 @@ export const useGameStore = create<GameStore>()((set) => ({
     cancelLlmRequest();
     llmRunEpoch += 1;
     set((s) => resetGame(s, seed));
+  },
+  startApprovedOps: (options) => {
+    cancelLlmRequest();
+    llmRunEpoch += 1;
+    set((s) => startApprovedOpsGame(s, options));
   },
   updateSeedDraft: (value) => set((s) => setSeedDraft(s, value)),
   setTool: (tool) => set((s) => setActiveTool(s, tool)),

@@ -1041,6 +1041,7 @@ export function scoreAction(obs: Observation, action: Action, weightsOverride?: 
 }
 
 const KIND_PRIORITY: Record<ActionKind, number> = {
+  approved_ops: 85,
   shoot: 100,
   fight: 98,
   hatchway_fight: 98,

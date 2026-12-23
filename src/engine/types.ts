@@ -5,6 +5,7 @@
 
 import type { AttackDiceResult, FightStepLog } from "./combat";
 import type { RuleParams } from "./params";
+import type { ApprovedOpsActionSpec, ApprovedOpsState } from "./approvedOps";
 
 export type TeamId = string;
 
@@ -26,7 +27,7 @@ export type Phase = "setup" | "deploy" | "turning_point" | "game_end";
  * - open_play：无任务开放对战（[LR] p.1 明确允许），没有 objectives、不结算任务 VP，
  *   部署区由 initiative 方在 4 条 killzone 边中选一条（§13）。
  */
-export type GameMode = "open_play" | "mission";
+export type GameMode = "open_play" | "mission" | "approved_ops";
 
 /** TP 内的两个子阶段（[LR] p.1「Each turning point includes a Strategy and Firefight phase」）。 */
 export type TurningPointPhase = "strategy" | "firefight";
@@ -36,7 +37,7 @@ export type TurningPointPhase = "strategy" | "firefight";
  * roll = 双方掷 1D6 决定谁有决定权；decide = 决定权持有者指定 initiative 归属；
  * gambits = 从 initiative 方开始轮流使用 STRATEGIC GAMBIT 或 pass，直到连续两次 pass。
  */
-export type StrategyStep = "roll" | "decide" | "gambits";
+export type StrategyStep = "roll" | "decide" | "gambits" | "primary" | "sequence";
 
 /** 第 3 版对「本 TP 是否已激活」的命名与取值（[LR] p.1）。 */
 export type ActivationState = "ready" | "expended";
@@ -60,6 +61,7 @@ export const ACTION_KINDS = [
   "breach", // Close Quarters 任务动作，2AP，可减至 1AP（[TW] p.4）
   "initiate_transmission", // Hivestorm 任务动作，1AP（[HG] p.2；[W-CR] objective 控制口径）
   "unique",
+  "approved_ops", // AO2026 flow and operative mission actions (secondary-source kernel)
   "infernal_pact", // LEGIONARY WARRIOR 激活开始时改 Mark（[LG] p.3, p.11；0AP/0CP，不算干员动作）
   "finish_move", // 嵌入 Operate Hatch 的 Dash/Reposition 剩余移动（0AP，不算新动作；[TW] p.3）
   "on_guard_interrupt", // on guard 打断窗口中的免费 Shoot/Fight（[TW] p.7）
@@ -397,7 +399,7 @@ export interface CpEvent {
  * 第 3 版 VP 收支项。本地免费 PDF 没有任务计分规则（§12）；
  * 这里只预留流水形状，任务包数据接入前不产生任何 VP 事件（§14）。
  */
-export const VP_REASONS = ["mission_objective"] as const;
+export const VP_REASONS = ["mission_objective", "approved_ops"] as const;
 export type VpReason = (typeof VP_REASONS)[number];
 
 export interface VpEvent {
@@ -748,6 +750,8 @@ export interface GameState {
    * 任务运行时规则（仅 mission 且任务定义带 rules 时存在；缺省不写键 ⇒ 旧状态哈希不变）。
    */
   missionRules?: MissionRuntimeRules;
+  /** Approved Ops 2026 secondary-source runtime; absent from legacy states/hashes. */
+  approvedOps?: ApprovedOpsState;
   /**
    * Facing the Firing 随机确定的中立 killzone edge（仅 setup 规则启用时写入；旧状态不写键）。
    */
@@ -994,6 +998,7 @@ export interface Action {
  * 坐标用 Point 字面量，参数对象按 kind 区分，可无歧义 JSON 往返。
  */
 export type ActionSpec =
+  | ApprovedOpsActionSpec
   | {
       id: string;
       kind: "reposition" | "dash" | "fall_back" | "charge";
