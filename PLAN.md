@@ -368,3 +368,12 @@ S3 任务模式线（独立里程碑，独立提交序列）
   - 结论：**整体 NO-GO**——① 地图为图片无文本坐标且本地无 PDF 渲染/图像工具链，未产出标定样本（判据 ① 不满足）；② 地形扩展中 Electrified 依赖缺失的攀爬/垂直模型，Vantage/Ceiling/门/地板缺口需改 LOS/cover，工作量接近或超过 2 阶段（判据 ② 有条件）；③ Approved Ops 规则全文为二手转录，Kill Op 表存在列头串联、Tac Op 全文/initiative 卡需官方卡包核对（判据 ③ 未满足）。
 - **阻塞与停止说明**：按 §6 G7 与用户「遇阻塞停止并说明」约定，**S3-1 / S3-2 / S3-3 未开始**。解锁条件：获得官方 Approved Ops 2026 卡包/规则原文（或确认接受二手文本并逐项核对）与 PDF 渲染/标定工具链；届时可按 §74.5 待核清单重启 S3-1（可先用合成地图）、S3-2、S3-3。
 - **验收结论**：本轮已完成项（Stage 67、S3-0 文档）验收通过；S3 引擎/地图实现因上述阻塞未执行，未提交任何未经完整验收的改动。
+
+### 10.1 后续执行回填：Approved Ops 2026 合成规则内核（2026-12-23，P0→P4）
+
+> 本节追加于用户明确接受二手规则证据并批准「保留真实地图 NO-GO、解耦推进合成 AO2026 内核」的方案之后；上文 §10 的 S3-0 结论保留为当时历史，不改写为已核官方规则。
+
+- **批准范围与实际交付**：S3-1、S3-2 在合成地图/合成军表上实现，不启动 S3-3、不转译或注册真实地图、不扩地形/LOS/攀爬模型。P0 已把来源、四项校正、冲突与工程假设登记到 `rules-notes.md` §76；P1 独立 AO 状态/规则内核；P2 Crit Op **9/9**；P3 当前队伍 archetype 可用的 Tac Op **5 张**（Security：Seekers / Secure Perimeter / Ritual；Seek & Destroy：Targeted for Elimination / Trophies）；P4 UI 测试台、面板、候选策略、快照/回放/报告与全流程验收。
+- **明确未实现 / 不宣称**：Blood Rites 因 Ceremony/Ritual 原文矛盾保持 `implemented:false`，其余六张待新 archetype 的 Tac 仅数据占位、拒绝执行（合计 5/12 可执行）。未完整建模 ignored-for-kill-op 特异限制、Key Pick Up Marker/携运细则及真实地形；Trophies 自动放置、Ritual 1″ 半径近似、终局 Primary/上限口径等按 §76.3–76.5 标注为待官方核对的工程假设。结果仍不是官方认证，也不封住以官方勘误修订的路径。
+- **兼容与验收**：旧任务/开放流程、未写 AO 键的旧状态与冻结回放不切换；AO 用独立 `mode:"approved_ops"` + 可选命名空间，不进入生产 `MISSION_REGISTRY`。最终 `pnpm typecheck` 通过、`pnpm test` **98 文件 / 951 项**全绿（原 91/889 + AO 62）、`pnpm build` 通过；冻结旧回放 133 步终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。AO seed `ao-acceptance-full4` 的合法候选自然四 TP 游戏、快照中段恢复与重放一致；简化 AI seed `ao-lead-ai-probe` 固定 274 步及哈希 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`（只证明冻结合成基线确定性）。详细证据与未实现项见 §76.5。
+- **提交**：规则/内核代码、测试与规则笔记 §76.1–76.5 为 `56c70dd`（feat）；本记录与 `PROGRESS.md` 回填随其后的 docs 提交，最终核对 `git status` 干净且 main 与 origin/main 同步。

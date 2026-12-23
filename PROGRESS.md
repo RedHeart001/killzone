@@ -1,9 +1,22 @@
 # KillZone Local 项目进度记录
 
-> 更新时间：2026-12-22
-> 当前里程碑：M9 / v4 打磨阶段
-> 最新 HEAD：Stage 68（提交号见 git log；Stage 67 为 `bead49f`）
+> 更新时间：2026-12-23
+> 当前里程碑：M9 / v4 打磨阶段 · Approved Ops 2026 合成规则内核已验收（S3-1/S3-2）
+> 最新代码提交：`56c70dd`（feat：Approved Ops 2026 合成内核；随后 docs 记录回填）；Stage 68 为 `6261f6b`
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
+
+## 最新完成：Approved Ops 2026 合成规则内核（S3-1/S3-2，2026-12-23）
+
+> 用户接受二手规则证据作为明确标注的工程基线，并批准先完成 P0→P4（合成地图/军表）、验收通过后才回填进度。真实地图/特殊地形仍不做；不是官方规则认证。口径、证据、校正与未决项以 `rules-notes.md` §76 为准，旧 NO-GO 历史保留在下方与 `PLAN.md` §10。
+
+- **P0 来源底账**：`rules-notes.md` §76.1–76.4 固定官方材料实际覆盖范围（官方 12 页只有框架/地形/地图，无卡牌全文）、Wahapedia/GitHub/评测的二手分级；登记 initiative 发卡含 TP1、Kill grade 比较只在终局、TP1–3 修正卡、Transmission 2026 无每 TP 2VP 上限的暂定口径、Primary 上限外追加假设，以及 Blood Rites Ritual/Ceremony 冲突不猜。
+- **P1 独立 AO 内核**：新 `approved_ops` 模式、可选 `GameState.approvedOps`、`createApprovedOpsGame` 合成夹具（不进入生产 `MISSION_REGISTRY`、不改旧 Hivestorm 任务）。含设置/部署、每 TP roll-off 与 initiative 卡（含开局 Re-roll 卡、TP1–3 发卡、交替 pass、不计 1–6 夹值、Re-roll 取代修正、平手归原非先手）、Ready/CP、TP1 秘密 Primary、Sequence、战前 Tac/揭示、Firefight、每 TP/终局结算。AO ActionSpec 校验/重建、AP/敌 control range/TP2+ 与每卡/每次激活/反制限制、快照校验、确定性回放/战报/候选 AI 同路径。
+- **P2 Crit Op 9/9**：Secure、Loot、Transmission、Align Data-Spirits、Sacred Ground、Key Extraction、Signal Pulse、Unlock Archeotech、Sequence Code 的全部任务动作、标记、时点、限制、封顶与终局条件接入独立 AO 状态；未改写旧 Hivestorm transmitting。
+- **Kill/Primary**：按起始敌方人数 5–14 表升级（每级 +1VP、终局 grade 严格高者再 +1）、Kill grade 比较非纯击杀数、多级跃升/重复失能不计；Crit/Kill/Tac 各轨 6VP 统一网关、Primary 终局 `ceil(final regular/2)` 上限外追加并单独入账。
+- **P3 Tac Op 5/12 可执行**：Security 的 Seekers、Secure Perimeter、Ritual；Seek & Destroy 的 Targeted for Elimination、Trophies。支持 archetype 校验、TP1 禁用、选取/对手回应、标记、得分/限制/终局。Blood Rites 仍 `implemented:false`；其余六张待新 archetype 的 Tac 仅数据占位，选择/动作均拒绝且不静默计分。**按原批准计划的歧义门控，实质完成 5 张（原目标清单列 6 张，Blood Rites 不猜实现）。**
+- **P4 UI / AI**：新增 `ApprovedOpsPanel` 合成测试台，可从界面选 Crit 与当前可用 Tac，展示三条轨道/6VP/Primary/标记/限制/合法任务动作/流水；秘密 Primary 揭示前不泄露；用既有棋盘、操作桥、AI、回放/恢复/战报。简化合法 AI 仅按现有估值选候选，不等于强 AI。
+- **显式范围/缺口**：仅合成地图和两支合成 Legionaries 夹具；真实地图坐标/地形扩展/LOS/特殊地形仍是 NO-GO，未开始 S3-3。未完整建模 ignored-for-kill-op 特异选择限制、Key Pick Up Marker/携运冲刺/重部署细则、Trophies 的官方可选放置（当前确定性自动合法放置）、Ritual 1″ 半径近似及 §76.3 假设。其余队伍/未实现 Tac 不得声称支持。
+- **验收证据（最终）**：`pnpm typecheck` 通过；`pnpm test` **98 文件 / 951 项全部通过**（原 889 + AO 62：数据 14、内核 35、冒烟 1、AI 1、UI 5、快照 3、自然四 TP 验收 3）；`pnpm build` 通过。旧冻结回放 133 步哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变，旧 Hivestorm 回归通过。AO 验证覆盖九 Crit/五 Tac/Kill 阈值及多级/终局、所有流程与拒绝、秘密隐藏、合法候选自然 TP4（seed `ao-acceptance-full4`，188 步，5–5 和局且双轨 3+Primary2）、中途快照重放/恢复/战报一致；AI seed `ao-lead-ai-probe` 274 步哈希 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2` 已固定回归。
 
 ## 0. 最近完成：Stage 68（Legionaries 数据卡专属能力，11 项登记 / 8 项接入）
 
@@ -42,9 +55,10 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **91 个测试文件 / 889 项全部通过** |
+| `pnpm test` | **98 个测试文件 / 951 项全部通过**（含 Approved Ops 2026 合成内核 62 项；原 Stage 68 为 91 / 889） |
 | `pnpm build` | 通过（Next.js 生产构建） |
-| 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` |
+| 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`（AO 后不变） |
+| AO 合成基线 | `ao-lead-ai-probe` 简化 AI 274 步；终局哈希 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`；自然候选 seed/重放见最新完成 |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
 | 数据边界 | 官方 PDF 与 `data/sources/`、`data/parsed/` 均已 gitignore，不入库、不分发 |
 
@@ -60,6 +74,12 @@
 - 快照导出/导入（中断恢复、版本/哈希/结构校验）与回放日志（`ActionSpec` 可重建动作、逐步骤重放、单步查看）。
 - 战报：VP/CP 曲线、objective 控制时长、存亡/失能、存活 TP、伤害来源统计（含可选 `DamageObserver`，不写入状态哈希）。
 - 任务规则数据驱动的引擎能力：objective 控制（APL contesting，[W-CR] 二手口径 + 几何近似）、`controlledTps` 累计、`INITIATE TRANSMISSION` 任务动作，以及 Hivestorm 的 transmitting VP 结算、TP Move 修正、TP4 Dash 失误、随机 Massif Ballistus edge、TP3 Ready step 伤害与 Shockwave token。
+
+### Approved Ops 2026 合成规则内核（独立模式）
+
+- 独立 `approved_ops` 模式与 `approvedOps` 命名空间，不占旧 `MissionDefinition`/`missionRules`，生产 `MISSION_REGISTRY` 仍不编造真实任务。
+- 九 Crit + Kill + Primary（三条常规轨各 6VP、Primary 终局派生奖励）+ 五张可执行 Tac（另七张数据占位）；主流程/限制/每 TP 与终局结算、快照校验、ActionSpec、AI 候选、报告与合成测试台 UI。
+- 口径为二手工程基线（`rules-notes.md` §76），合成地图与夹具限定；真实地图/地形、未实现 Tac 与已标注缺口不包含在完成范围内。
 
 ### 军表与数据驱动
 
@@ -226,7 +246,7 @@
 ### 任务/规则数据
 
 - Hivestorm 官方 2 页 PDF 不含任务地图、objective marker 数量/坐标、部署区多边形；引用的 `Transmission crit op` 与 `game sequence` 在付费 Team Core Book。
-- 生产 `MISSION_REGISTRY` 仍为空；界面尚无任务包选择/任务模式开局入口。
+- 生产 `MISSION_REGISTRY` 仍为空，真实任务地图的任务包选择/任务模式开局入口仍缺；AO2026 只在独立合成测试台运行（不注册生产任务，见最新完成/§76.5）。
 - 已通过网络检索确认（标注为在线二手来源，待官方 PDF 页码核对）：
   - Core Rules Markers：objective marker 40mm；contesting 按 control range；控制权按 contesting operatives 总 APL 严格多数；action 期间控制不变。
   - Approved Ops 2026 的 `Transmission` crit op 文案与 Hivestorm 一致；官方 Approved Ops 2026 Tournament Companion PDF 含 Armageddon/Volkus/Tomb World/Hivesprawl 地图，可作为后续坐标转译来源。
@@ -234,8 +254,9 @@
   - contest 几何为工程近似（以 `objective.zone` + marker 中心可见近似 control range），待官方核心规则书 PDF 页码核对后校准。
   - Hivestorm 任务地图 / objective 坐标 / 部署区多边形缺失，`Transmission crit op` 与 `game sequence` 在付费 Team Core Book；界面尚无任务包选择/任务模式开局入口。
   - TP1 SUPPORT 规则距离 +3″（引擎尚无 SUPPORT 规则族）。
-  - 真实任务地图/objective 坐标人工转译与生产任务数据注册。**Stage 60 前置核查**：`approved_ops_2026.pdf` 的 6 张地图均为 Hivesprawl 图片地图（仅 1″ 网格与字母标记、无文本坐标），且 Hivesprawl 特殊地形（Electrified / Obscuring / Manufactorum Ruin / Vantage 等）未建模；不编造坐标，S3 暂缓。
-  - 任务展示面板/战报任务摘要仅在载入带 `missionRules` 的任务会话（快照导入或测试注入）时可用，任务模式开局入口仍缺。
+  - 真实任务地图/objective 坐标人工转译与生产任务数据注册。**Stage 60 前置核查**：`approved_ops_2026.pdf` 的 6 张地图均为 Hivesprawl 图片地图（仅 1″ 网格与字母标记、无文本坐标），且 Hivesprawl 特殊地形（Electrified / Obscuring / Manufactorum Ruin / Vantage 等）未建模；不编造坐标；S3-3 真实地图仍未启动（S3-1/S3-2 合成 AO 内核另按用户批准验收，见最新完成/§76.5）。
+  - 旧 `missionRules` 任务展示面板/战报摘要仅在载入带该字段的任务会话（快照导入或测试注入）时可用，生产任务开局入口仍缺；AO 合成测试台由独立 `ApprovedOpsPanel` 展示，不依赖旧任务字段。
+- **AO2026 合成内核的显式遗留**：Tac 5/12 可执行；Blood Rites 因 Ceremony/Ritual 冲突保持未实现，其余六张待新 archetype 的 Tac 仅数据。ignored-for-kill-op 特异选择限制、Key Pick Up Marker/携运/重部署细则、Trophies 官方可选放置交互、Ritual 标记半径与终局 Primary 上限口径仍待官方核对；不包含真实地图/LOS/特殊地形。未实现项不得声称支持或静默计分。
 
 ### 其它
 
@@ -245,11 +266,11 @@
 - 无自动推演运行中暂停（`aiLlmAutoPlay` 两次 TP 等待之间仍为同步循环，受 `AI_AUTO_MAX_STEPS` 上限保护）；「暂停/单步回退继续」以「回看第 N 步 + 从这里继续对局」实现（丢弃后续步骤，无分支树、不自动先导出快照；同 TP 内回退保留该 TP 已记录权重）；未拦截玩家手动操作被接管阵营。
 - 3D 棋盘（可选）未做。
 
-### 后续推进顺序（Stage 67 后）
+### 后续推进顺序（Stage 68 / AO 合成内核后）
 
 - **规则线（PLAN.md Stage 61–67）已全部完成**：Stage 61A/61B、62、63、64、65、66（含补齐 §72A）、67 全部接入并通过验收。
-- **S3 任务模式线（PLAN.md §6）**：**S3-0 设计探针已完成（见 §0A / rules-notes §74），结论整体 NO-GO**，S3-1/S3-2/S3-3 未开始并暂停。解锁条件：官方 Approved Ops 2026 卡包/规则原文（或确认接受 Wahapedia 二手文本并逐项核对）与 PDF 渲染/栅格标定工具链；S3-1 可先用合成地图启动，S3-3 真实地图在可复核坐标前不启动（待核清单见 rules-notes §74.5）。
-- **其它未做**：通用装备整队选择与次数池（GRENADIER 目前为固有手雷）；Legionaries DEVASTATING ONSLAUGHT 第二条（自由 Charge 窗口）与依赖任务系统的 3 项能力（见 §75）；contest 几何校准（待官方核心书 PDF）；其余队伍。
+- **Approved Ops 2026 线（原 PLAN.md §6）**：S3-0 设计探针的历史结论仍保留（§0A / rules-notes §74：真实地图 NO-GO）。用户随后明确接受二手规则文本并批准解耦路线；**S3-1/S3-2 合成内核已完成并验收**（见“最新完成”与 rules-notes §76.5），不冒充官方规则；**S3-3 真实地图仍未启动**，须先满足可复核的官方原文/勘误、地图渲染栅格标定与工具链及协调确认（待核清单 rules-notes §74.5），本轮不填真实任务坐标。
+- **其它未做**：AO 遗留见 §4（Blood Rites/六张 Tac 数据占位、规则建模缺口）；通用装备整队选择与次数池（GRENADIER 目前为固有手雷）；Legionaries DEVASTATING ONSLAUGHT 第二条（自由 Charge 窗口）与依赖任务系统的 3 项能力（见 §75）；contest 几何校准（待官方核心书 PDF）；其余队伍。
 - 注：因 Stage 61 拆为 §66（61A）与 §67（61B），`PLAN.md` 中 Stage 62 起的 `rules-notes` 编号相应各顺延 +1；Stage 66 补齐记为 §72A，Stage 67 记为 §73。
 
 ## 5. 常用验证命令
