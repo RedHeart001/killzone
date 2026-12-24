@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-24
 > 当前里程碑：M9 / v4 打磨阶段 · Stage 69 Legionaries BUTCHER「Devastating Onslaught」第二段已验收
-> 最新代码提交：`待回填`（feat：Stage 69 免费响应 Charge）；前序 AO 为 `56c70dd`，Stage 68 为 `6261f6b`
+> 最新代码提交：`6a3674b`（feat：Stage 69 免费响应 Charge）；前序 AO 为 `56c70dd`，Stage 68 为 `6261f6b`
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 最新完成：Stage 69（Legionaries BUTCHER · DEVASTATING ONSLAUGHT，2026-12-24）
@@ -17,7 +17,7 @@
 - **测试矩阵**：新增 `tests/stage69DevastatingOnslaught.test.ts` **31 项**（数据/开关 5、回放快照与独立 Charge/AI 集成回归 7、响应窗口与候选 3、免费 Charge 结算 4、反制结束与交接 4、落点/control range/pad 3、传送分支 3、previewMove 2）与 `tests/stage69OnslaughtUi.test.tsx` **22 项**（jsdom 选目标/高亮/预览原因/取消/切换/放弃、store dispatch、Teleport ActionSpec 控制器、MOBILE、ActionPanel）。扩展 `tests/m9LegionaryAbilities.test.ts` 数据断言与 `tests/approvedOpsAi.test.ts` 轨迹长度。覆盖活/未部署/Butcher 无目标/2″ 边界、0AP 与状态保持、失败回滚、on guard/Wrath/AO、独立 Charge 不继承限制、成功刷新控制、ActionSpec 往返/坏字段、快照往返及坏窗口、逐步 replay、AI 直接评分/确定性选择/无合法落点 skip 等；旧 `pnpm test` 951 项全部保留。
 - **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **100 个测试文件 / 1004 项全部通过**（Stage 69 新增 53 项 + 原 951 项）；`pnpm build` 通过（Next.js 16.5.3）；`git diff --check` 通过（仅 LF/CRLF 提示）。验收通过后才回填本节。
 - **冻结基线**：开放对战冻结回放仍 **133 步**，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。AO 简化合法 AI seed `ao-lead-ai-probe` 因新窗口自然出现 skip，由 **274 → 276 步**；终局哈希仍为 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`，`tests/approvedOpsAi.test.ts` 仅更新步骤数。未改 AO 274 步旧基线记录的含义：那是 AO 交付时、尚未启用本窗口前的历史记录。
-- **提交**：`待回填`（feat，代码/测试/规则笔记/PROGRESS 同提交；随后 docs 提交回填哈希与 header HEAD 并推送 `origin/main`）。
+- **提交**：`6a3674b`（feat，代码/测试/规则笔记/PROGRESS 同提交；随后 docs 提交回填哈希与 header HEAD 并推送 `origin/main`）。
 
 ## 前序完成：Approved Ops 2026 合成规则内核（S3-1/S3-2，2026-12-23）
 
