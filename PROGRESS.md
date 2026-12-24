@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-24
 > 当前里程碑：M9 / v4 打磨阶段 · Stage 70 Legionaries ICON BEARER / FAVOURED OF THE DARK GODS 已验收
-> 最新代码提交：`待回填`（feat：Stage 70 Legionaries ICON BEARER / FAVOURED OF THE DARK GODS）；前序 Stage 69 为 `6a3674b`，AO 为 `56c70dd`，Stage 68 为 `6261f6b`
+> 最新代码提交：`2b5148a`（feat：Stage 70 Legionaries ICON BEARER / FAVOURED OF THE DARK GODS）；前序 Stage 69 为 `6a3674b`，AO 为 `56c70dd`，Stage 68 为 `6261f6b`
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 最新完成：Stage 70（Legionaries ICON BEARER / FAVOURED OF THE DARK GODS，2026-12-24）
@@ -17,7 +17,7 @@
 - **新增测试**：`tests/stage70LegionaryAbilities.test.ts` 8 项覆盖官方文本/登记、ICON 加成与真实 APL/Bonus 叠加及 Ritual 排除/边界/门控、真实 `tp_decide` 的污化与 +1CP/负例/重复污化/多 marker/TP2 易手仍保留、同 seed 合法 AI 四 TP 完赛（含导出导入、战报、坏 `taintedBy` 与历史 id 校验）；`tests/stage70FavouredUi.test.tsx` 1 项验证目标行显示污化状态且不误标其他目标。
 - **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **102 个测试文件 / 1013 项全部通过**（Stage 70 新增 9 项，原 1004 项回归保留）；`pnpm build` 通过（Next.js 16.5.3）；`git diff --check` 通过（仅 LF/CRLF 提示）。验收通过后才回填本节。
 - **确定性与兼容**：新增专用验收军表（双方各把一名 WARRIOR 换成 ICON BEARER，不改变队伍）仍用 seed `ao-lead-ai-probe`、Crit `OP-CRIT-2026-01`、Alpha Tac `OP-TAC-2026-SECURITY-01`、Beta Tac `OP-TAC-2026-SEEKANDDESTROY-01`；合法 AI **276 步**到 TP4 `game_end`，新终局哈希 `e449a2006b81da26ee79bbdf00ef623f4ee225256e96c5557280f71d8bae115c`，自然在 TP2 由 Alpha 得 1CP 且只污化己方 `ao-alpha`；同一状态导出→导入→再导出字节一致，重放战报无错且 CP 收尾吻合。**既有不含该 icon 的默认合成军表基线仍为 276 步 / `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`，旧开放冻结回放仍为 133 步 / `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`，均不替换。**
-- **提交**：`待回填`（feat，代码/测试/规则笔记/PROGRESS 同提交；随后 docs 提交回填哈希与 header HEAD 并推送 `origin/main`）。
+- **提交**：`2b5148a`（feat，代码/测试/规则笔记/PROGRESS 同提交；随后 docs 提交回填哈希与 header HEAD 并推送 `origin/main`）。
 
 ## 前序完成：Stage 69（Legionaries BUTCHER · DEVASTATING ONSLAUGHT，2026-12-24）
 
