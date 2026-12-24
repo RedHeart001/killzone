@@ -377,3 +377,455 @@ S3 任务模式线（独立里程碑，独立提交序列）
 - **明确未实现 / 不宣称**：Blood Rites 因 Ceremony/Ritual 原文矛盾保持 `implemented:false`，其余六张待新 archetype 的 Tac 仅数据占位、拒绝执行（合计 5/12 可执行）。未完整建模 ignored-for-kill-op 特异限制、Key Pick Up Marker/携运细则及真实地形；Trophies 自动放置、Ritual 1″ 半径近似、终局 Primary/上限口径等按 §76.3–76.5 标注为待官方核对的工程假设。结果仍不是官方认证，也不封住以官方勘误修订的路径。
 - **兼容与验收**：旧任务/开放流程、未写 AO 键的旧状态与冻结回放不切换；AO 用独立 `mode:"approved_ops"` + 可选命名空间，不进入生产 `MISSION_REGISTRY`。最终 `pnpm typecheck` 通过、`pnpm test` **98 文件 / 951 项**全绿（原 91/889 + AO 62）、`pnpm build` 通过；冻结旧回放 133 步终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。AO seed `ao-acceptance-full4` 的合法候选自然四 TP 游戏、快照中段恢复与重放一致；简化 AI seed `ao-lead-ai-probe` 固定 274 步及哈希 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`（只证明冻结合成基线确定性）。详细证据与未实现项见 §76.5。
 - **提交**：规则/内核代码、测试与规则笔记 §76.1–76.5 为 `56c70dd`（feat）；本记录与 `PROGRESS.md` 回填随其后的 docs 提交，最终核对 `git status` 干净且 main 与 origin/main 同步。
+
+---
+
+## 11. Stage 69 待实施方案：Legionaries BUTCHER · `DEVASTATING ONSLAUGHT` 第二段（2026-12-24）
+
+> 记录日期：2026-12-24；方案状态：**已设计、尚未实施**。
+> 代码基线：`main @ f9b3ee1`（工作区干净）；基线验证 `pnpm typecheck` 通过、`pnpm test` 98 文件 / 951 项通过、`pnpm build` 通过。
+> 本节仅记录待执行方案，不代表已改代码、`rules-notes.md` 或 `PROGRESS.md` 的验收状态；实施时仍须按 §8 流程更新文档并提交。两个实施前默认取舍见 §11.11。
+
+### 11.1 目标与官方来源
+
+为 Legionaries `BUTCHER` 的 `DEVASTATING ONSLAUGHT` 接入第二条效果：
+
+1. 每当一名敌方干员的激活或反制真正结束时，若己方 `BUTCHER` 满足条件，打开可选响应窗口。
+2. 选择一名距 `BUTCHER` 不超过 2″ 的敌方干员。
+3. `BUTCHER` 可执行一次免费（0 AP）Charge：允许先将 order 从 Conceal 改为 Engage；移动最多 2″；必须停在所选目标的 control range 内。
+4. 可以放弃窗口。
+
+第一条效果（fighting / retaliating 时敌方不能 assist）已在 Stage 49 接入，不在本阶段重做。
+
+来源已在本地官方 PDF `data/sources/official/eng_28-10_kill_team_team_rules_legionaries-6yndlnh6ss-sj6tq9mwfg.pdf` `[LG] p.2` 核实（`data/parsed/legionaries.txt` 66–74 行）；`[LG] p.10–11` Update Log / Errata 未修改该能力。原文：
+
+> Whenever this operative is fighting or retaliating, enemy operatives cannot assist. At the end of each enemy operative’s activation or counteraction, you can select one enemy operative within 2" of this operative. This operative can perform a free Charge action (you can change its order to Engage to do so), but it cannot move more than 2" and must end that move within control range of that selected operative.
+
+兼容性红线：
+
+- 冻结旧开放对战回放（133 步）终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 必须保持不变。
+- 新状态字段全部为可选键，只在窗口存在时写入，窗口关闭即删除；旧状态、旧快照、旧回放不得出现新键。
+- `legionaryAbilities !== true` 时新效果不触发；新对局工厂默认写 `true`。
+- 规则数值只取自官方 PDF，不编造；不触碰真实地图坐标。
+- 保持 M6/M8 架构不变量：UI 仅经 `engineBridge.ts` 接触引擎；不使用计时器/自动数据库写入；不使用 `NEXT_PUBLIC_`；API 路由仍为 12。保持 N2/N6 确定性、固定版本和跨版本回放拒绝。
+- 本动作成本为 0，只在 `apply` 成功后生效；非法/中止不改变原状态、order、窗口和 RNG。
+
+### 11.2 默认锁定的规则口径
+
+#### 11.2.1 免费 Charge 的约束范围
+
+把这次 Charge 当作 `BUTCHER` 自己激活/反制之外的一次独立免费动作：
+
+- **保留的 Charge 本体约束**：
+  - 允许把 Conceal 改成 Engage 后再做（普通 Charge 的 `order === "conceal"` 拒绝不适用于本动作）。
+  - 不能从敌方 control range 内开始（`MOBILE` 等允许的战规例外仍生效）。
+  - 落点须在棋盘内、不与其他基座重叠、不非法占用 teleport pad。
+  - 若提供 `teleport` 变体，沿用既有 `teleportResult` / `teleportedThisActivation` 限制，并按传送后的最终站位判断是否在所选目标 control range 内。
+  - 非传送移动距离硬上限 2″，不叠 Move 属性/任务修正/Injured/charge bonus；传送不按移动距离计算，其终点约束由所选目标 control range 承接。
+- **不继承的“同一次激活/反制”限制**：
+  - 不因 `BUTCHER` 上一次激活/反制中做过 Reposition / Dash / Fall Back 而禁止。
+  - 不因 `BUTCHER` 上一次激活/反制中使用过 Heavy 武器或移动过而禁止。
+  - 不因减费 Breach 标记而禁止。
+  - 不复用旧 `actionsUsed` / `weaponsUsed` 做上述检查。
+- **效果边界**：
+  - 0 AP；不消耗 APL、不写 `aplSpent` / `actionsUsed`、不改 `activationState` / `counteractedThisTp`。
+  - 成功时若原 order 为 Conceal，永久写为 Engage；失败/中止不改变 order。
+  - 成功时清除 `onGuard`。
+  - 不影响自身下一次激活台账。
+  - 若本阵营本 TP 已用 QUICKSILVER SPEED，仍调用 `markMovedThisTp` 记录这次 Charge 移动（它确实是一次移动动作）；未用时不写新键。
+  - 成功后刷新 objective control；放弃不刷新。
+- 该解释属于工程口径。实施时须在 `rules-notes.md` §75 明示：“官方原文未细化激活外免费动作与同激活限制的关系，本引擎按不继承处理。”
+
+#### 11.2.2 AO 模式
+
+- 新能力在 `state.legionaryAbilities === true` 的所有模式生效，包括 `approved_ops`。
+- AO 合成对局含 Butcher，AI 轨迹预计会新增响应窗口步骤；只有在确认新轨迹正常（能终局、无死循环、所有步骤合法）后，才更新 `tests/approvedOpsAi.test.ts` 的步骤数/哈希基线，并在 `rules-notes.md`、`PROGRESS.md` 记录旧值与新值及原因。
+- 不通过关闭 `legionaryAbilities` 或跳过 AO 触发来“保基线”；冻结旧开放对战回放哈希仍是绝对红线。
+
+### 11.3 状态与动作设计
+
+#### 11.3.1 新窗口状态
+
+`src/engine/types.ts` 增加：
+
+```ts
+export interface PendingDevastatingOnslaughtState {
+  /** 响应方阵营（本次响应的决定方） */
+  team: TeamId;
+  /** 获得本次机会的 BUTCHER id */
+  operativeId: string;
+  /** 刚刚结束激活或反制的敌方阵营，用于窗口关闭后继续原交接 */
+  lastActorTeam: TeamId;
+}
+```
+
+`GameState` 新增可选键 `pendingDevastatingOnslaught?: PendingDevastatingOnslaughtState`。
+
+- 只选一名 `BUTCHER` 进入窗口；官方军表 `BUTCHER` 为 unique 数据卡，合法军表每队至多一名；不新增多 Butcher 排队状态。若非法状态出现多名，只按确定性顺序选第一名并在文档说明合法性依赖 roster 的 unique 校验。
+- 打开窗口时把 `state.activeTeam` 设为响应方 `team`。
+- 目标不单独存入窗口状态，而是在 `onslaught_charge` 的 spec 里通过 `targetId` 选择；UI 的临时选择放 `UiState.selectedTargetId`，不写引擎状态。
+
+#### 11.3.2 两个新动作种类
+
+`ACTION_KINDS` 加入：
+
+- `onslaught_charge`：免费受限 Charge。
+- `skip_devastating_onslaught`：放弃窗口。
+
+不单设“选择目标”动作。ActionSpec 形状：
+
+```ts
+// onslaught_charge
+{ id: string; kind: "onslaught_charge"; actorId: string; targetId: string; to: Point; teleport?: true }
+
+// skip_devastating_onslaught
+{ id: string; kind: "skip_devastating_onslaught"; actorId: string }
+```
+
+动作工厂建议置于 `src/engine/actions.ts`：
+
+- `onslaughtCharge(actorId, targetId, to, params, id?, opts?: MoveActionOptions): Action`
+- `skipDevastatingOnslaught(teamId, id?): Action`
+
+成本均为 `{ ap: 0 }`。
+
+#### 11.3.3 闸门（`activationGate`）
+
+- 存在 `pendingDevastatingOnslaught` 时：
+  - 仅允许 `onslaught_charge`（`actorId === window.operativeId`，且操作者属于 `window.team`）和 `skip_devastating_onslaught`（`actorId === window.team`）。
+  - 其他动作一律拒绝，理由写明等待该响应窗口。
+  - 校验 spec：`onslaught_charge` 必须有合法 `targetId` 与 `to`；`skip_*` 仅 `{ id, kind, actorId }`。
+- 不存在该窗口时：两种新动作一律拒绝。
+- 新窗口与所有其他待决窗口严格互斥：`pendingMove`、`guardWindow`、`pendingRollWindow`、`pendingTiltingShields`、`pendingWrathOfVengeance`、`wrathExtraAction`、`pendingUnendingBloodshed`。
+
+#### 11.3.4 `onslaught_charge.canExecute`
+
+顺序：
+
+1. 存在 `pendingDevastatingOnslaught`，且 `window.operativeId === actorId`、`window.team === op.team`。
+2. `op` 存活、已部署、是 `BUTCHER` 且 `hasLegionaryAbility(op, "devastating_onslaught")`（窗口期间防御性复查）。
+3. 目标存在：`targetId !== op.id`、已部署、存活、`target.team !== op.team`，且 `baseGap(op, target) <= 2`（2″ 内基座间距，不要求可见）。
+4. 普通 Charge 本体限制（不查 `actionsUsed` / `weaponsUsed` / `breachAtReducedCost`）：
+   - 不因 order 为 Conceal 拒绝。
+   - `enemiesInControlRange(state, op, params.controlRangeIn).length > 0` 时，除非 `tacticAllowsChargeInControlRange(op)`，否则拒绝。
+   - `opts.teleport`：调用 `teleportResult(state, actorId, params)`；失败则拒绝。在 `t.finalState` / `t.finalActor` 上以所选目标判断 `inControlRange(t.finalState, t.finalActor, targetAfter, params.controlRangeIn)`，且目标仍存活；不检查 2″ 直线距离。执行传送会照常写入 `teleportedThisActivation`，由既有清理时机重置。
+   - 非传送：
+     - `distance(op.position, to) <= 2 + 1e-9`（硬上限，与 `effectiveMoveIn` / 反制 cap / 任务修正无关）。
+     - `placeable(state, op, to, params)`。
+     - `teleportPadSpaceAvailable(state, op.id, to)`。
+     - 用移动后临时状态判断 `inControlRange({ ...state, operatives: [moved, target] }, moved, target, params.controlRangeIn)`——必须是**所选目标**，不能以其他敌人替代。
+5. 回到窗口层再校验目标仍合格。
+
+#### 11.3.5 `onslaught_charge.apply`
+
+1. `cloneState`。
+2. 找 actor 与当前窗口；找不到则 `aborted`（不改原状态）。
+3. 防御性复查目标仍满足。
+4. 若 `teleport`：调用 `planTeleport` / `withTeleportApplied`；失败 `aborted`。非传送：`actor.position = to`。
+5. 若 `actor.order === "conceal"`，设为 `"engage"`；原 `"engage"` 不变。
+6. `actor.onGuard = false`。
+7. 清理窗口并完成延迟的回合交接：调用 `finishDevastatingOnslaughtWindow(next, params, { refreshObjectives: true })` 之类的引擎导出辅助：
+   - 删除 `pendingDevastatingOnslaught`。
+   - 刷新 objective control。
+   - 按保存的 `lastActorTeam` 执行原本的交接（对方 ready → 交对方；否则看原行动方 ready / 反制窗口；否则结束 TP）；**不得再次检查触发本窗口**。
+8. 返回 `next`。
+
+#### 11.3.6 `skip_devastating_onslaught.apply`
+
+1. `cloneState`，读取并删除窗口（缺失则 `aborted`）。
+2. 不移动、不改 order、不记 moved、不刷新控制。
+3. 调用同一核心交接函数，按窗口里的 `lastActorTeam` 继续交接；不得再次触发窗口。
+
+### 11.4 触发与回合交接
+
+#### 11.4.1 统一触发点
+
+把现 `advanceTurn(state, params, lastActorTeam)` 拆成两层：
+
+```ts
+// 清掉本次激活/反制已结束的临时状态，仅真正交接时调用
+function clearEndedActivationState(state: GameState): void { /* ... */ }
+
+// 检查是否打开窗口；只读当前 state
+function tryOpenDevastatingOnslaughtWindow(
+  state: GameState, params: RuleParams, lastActorTeam: TeamId,
+): boolean {
+  if (state.legionaryAbilities !== true) return false;
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
+  const responder = otherTeam(state, lastActorTeam);
+  if (responder === null) return false;
+  const butcher = state.operatives.find(
+    (op) => op.team === responder && op.deployed && op.woundsCurrent > 0 &&
+      hasLegionaryAbility(op, "devastating_onslaught"),
+  );
+  if (!butcher) return false;
+  const hasTarget = state.operatives.some(
+    (op) => op.team === lastActorTeam && op.deployed && op.woundsCurrent > 0 &&
+      op.id !== butcher.id && baseGap(butcher, op) <= 2,
+  );
+  if (!hasTarget) return false;
+  state.pendingDevastatingOnslaught = { team: responder, operativeId: butcher.id, lastActorTeam };
+  state.activeTeam = responder;
+  return true;
+}
+
+// 真正交接：ready / counteract / endTurningPoint
+function handOffTurn(state: GameState, params: RuleParams, lastActorTeam: TeamId): void { /* ... */ }
+
+export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam: TeamId): void {
+  clearEndedActivationState(state);
+  if (tryOpenDevastatingOnslaughtWindow(state, params, lastActorTeam)) return;
+  handOffTurn(state, params, lastActorTeam);
+}
+
+// skipCounteract 专用：取消尚未行动的反制/放弃机会，不算真正反制结束
+export function advanceTurnWithoutOnslaught(state: GameState, params: RuleParams, lastActorTeam: TeamId): void {
+  clearEndedActivationState(state);
+  handOffTurn(state, params, lastActorTeam);
+}
+
+// 窗口关闭后继续原交接，不重复清理也不触发窗口
+export function finishDevastatingOnslaughtWindow(
+  state: GameState, params: RuleParams, options: { refreshObjectives: boolean },
+): void {
+  const window = state.pendingDevastatingOnslaught;
+  if (!window) return;
+  delete state.pendingDevastatingOnslaught;
+  if (options.refreshObjectives) refreshObjectiveControl(state, params);
+  handOffTurn(state, params, window.lastActorTeam);
+}
+```
+
+补充：
+
+- `clearEndedActivationState` 保留既有清理：`counteracting=false`、`activeOperativeId=null`、`pendingMove=null`、`guardWindow=null`、`guardInterruptUsed=false`；删除 `pendingUnendingBloodshed` / `pendingWrathOfVengeance` / `wrathExtraAction` / `pendingTiltingShields` / `auspexEffect`；清理 `cannotRetaliate`；防御性删除残留的 `pendingDevastatingOnslaught`。
+- 触发检查必须在清理之后、交接之前；`tryOpen...` 为真时不执行 `handOffTurn`，把 TP 结束/下一方接手推迟到窗口关闭后。
+- 窗口打开时 `activeTeam` 改为响应方；关闭后 `handOffTurn` 按原逻辑重算。
+
+#### 11.4.2 所有调用路径核对
+
+| 位置 | 语义 | 是否触发 |
+|---|---|---|
+| `endActivation.apply` | 敌方激活结束 | 是 |
+| `on_guard_interrupt.apply`（打断中敌方失能） | 敌方激活结束 | 是 |
+| `finishCounteractionAction`（普通反制 / Wrath 第二动作完成） | 敌方反制结束 | 是 |
+| `skipWrathOfVengeance.apply` | 放弃 Wrath，反制真正结束 | 是 |
+| `finishUnendingBloodshedResponse` / `completeOperativeActionTail` / `finishRollWindowAction` / `finishTiltingShieldsAction` 中行动者失能 | 敌方激活结束 | 是 |
+| `commit` 中行动后失能 | 敌方激活结束 | 是 |
+| `aoAfterCounteractionAction` | AO 反制结束 | 是 |
+| `skipCounteract.apply` | 取消尚未行动的反制或放弃机会 | **否**，改调 `advanceTurnWithoutOnslaught` |
+
+`skipUnendingBloodshed` 本身不直接交接；窗口关闭后由既有 `finishUnendingBloodshedResponse` 补做，最终调用 `advanceTurn` 时才触发。
+
+### 11.5 `commit` 的延迟与回填
+
+现 `commit` 已捕捉 `responseBefore = state.pendingUnendingBloodshed`、`rollBefore = state.pendingRollWindow`、`tiltingBefore = state.pendingTiltingShields`；增加 `onslaughtBefore = state.pendingDevastatingOnslaught`。
+
+延迟条件（`apply`/`payCost` 之后）：以下任一仍存在则本步不执行后续通用收尾，保留窗口等待响应：
+
+```ts
+next.pendingDevastatingOnslaught !== undefined ||
+next.pendingRollWindow !== undefined ||
+next.pendingUnendingBloodshed !== undefined ||
+next.pendingTiltingShields !== undefined
+```
+
+本步关闭新窗口时（`onslaughtBefore !== undefined`，且因互斥本步只能是 `onslaught_charge` 或 `skip_devastating_onslaught`），两个动作的 `apply` 已调用 `finishDevastatingOnslaughtWindow` 完成交接；`commit` 跳过默认 tail（不二次刷新、不调用 `openGuardWindowAfterAction` / `finishCounteractionAction`、不进 AO 分支）。建议分支顺序：
+
+```ts
+if (
+  next.pendingDevastatingOnslaught !== undefined ||
+  next.pendingRollWindow !== undefined ||
+  next.pendingUnendingBloodshed !== undefined ||
+  next.pendingTiltingShields !== undefined
+) {
+  // 仍有窗口，等待
+} else if (onslaughtBefore !== undefined) {
+  // 本步已由 apply 完成交接
+} else if (rollBefore !== undefined) {
+  finishRollWindowAction(...);
+} else if (tiltingBefore !== undefined) {
+  finishTiltingShieldsAction(...);
+} else if (AO mission action) {
+  ...
+} else if (responseBefore !== undefined) {
+  ...
+} else {
+  ...默认 tail
+}
+```
+
+成本、记录与刷新：
+
+- `payCost`：`OPERATIVE_ACTIONS` **不加入** `onslaught_charge` / `skip_devastating_onslaught`，不写 `aplSpent` / `actionsUsed`，不触发 Astartes 计数。
+- `markMovedThisTp`：`commit` 对 `reposition` / `dash` / `fall_back` / `charge` 的移动记录判断加入 `onslaught_charge`（仅当 `actorBefore` 存在），沿用既有工程口径。
+- `OBJECTIVE_CONTROL_ACTIONS`：无需依赖 `commit` 刷新；由 `onslaught_charge.apply` 调 `finishDevastatingOnslaughtWindow(..., { refreshObjectives: true })` 刷新一次；避免重复刷新。
+- `onGuard`：`apply` 中清除。
+- 反制/激活标记：不改 `activationState`、`counteractedThisTp`、`aplSpent`、`actionsUsed`。
+
+### 11.6 ActionSpec、快照与回放
+
+#### 11.6.1 `src/engine/actionSpec.ts`
+
+- `SPEC_KINDS` 加入 `onslaught_charge`、`skip_devastating_onslaught`。
+- `checkActionSpec`：
+  - `onslaught_charge` 校验非空 `actorId`、非空 `targetId`、合法 Point `to`、`teleport` 只能 `undefined` 或 `true`；缺失/多余关键字段拒绝。
+  - `skip_devastating_onslaught` 仅允许 `{ id, kind, actorId }` 且 `actorId` 非空。
+- `actionFromSpec`：
+  - `onslaught_charge` → `onslaughtCharge(actorId, targetId, to, params, id, teleport ? { teleport: true } : {})`
+  - `skip_devastating_onslaught` → `skipDevastatingOnslaught(actorId, id)`
+- 旧动作形状保持不变。
+
+#### 11.6.2 `src/engine/snapshot.ts`
+
+- `pendingDevastatingOnslaught` 只在存在时序列化；旧快照缺键不写。
+- 校验：
+  - `team`、`lastActorTeam` 为合法阵营且 `team !== lastActorTeam`；
+  - `operativeId` 引用存在的干员且其阵营等于 `team`；
+  - 该干员 `keywords` 含 `BUTCHER`（只校验关键词，不引入数据层能力表；具体能力总开关另校验）；
+  - `state.legionaryAbilities === true`；
+  - 仅允许 `phase === "turning_point" && subPhase === "firefight"`；
+  - `activeTeam === team`；
+  - 不能与其他任何阻塞/响应窗口共存：`pendingMove`、`guardWindow`、`pendingRollWindow`、`pendingTiltingShields`、`pendingWrathOfVengeance`、`wrathExtraAction`、`pendingUnendingBloodshed`；
+  - 在相关互斥检查中对称拒绝新窗口与其他窗口并存，防止导入多窗口状态。
+- 按现有字段顺序/序列化规范放置新可选键，不默认写 `undefined`/`null`。
+
+#### 11.6.3 回放
+
+- 回放日志沿用 `action.spec` 自动记录；重放时 `actionFromSpec` 重建两种新动作。
+- 旧日志无新 kind/窗口键，重放不受影响；冻结夹具 `tests/fixtures/legacy-open-play-replay.json` 和哈希断言不得改动。
+
+### 11.7 AI 接口
+
+#### 11.7.1 `src/ai/candidates.ts`
+
+- 导入 `onslaughtCharge`、`skipDevastatingOnslaught`。
+- `firefightCandidates` 最前优先判断 `state.pendingDevastatingOnslaught`：打开时只生成该窗口响应候选，不再生成其他激活/反制候选。
+- 找窗口 `operativeId` 的 BUTCHER 与所有合格目标（敌方、已部署、存活、`baseGap <= 2`）：
+  - **必有放弃候选**：`skipDevastatingOnslaught(window.team)`。
+  - **Charge 候选**：对每个目标在 2″ 内采样落点（复用 `movementPositions(state, butcher, 2, params)`，可补目标 control range 附近/2″ 边界采样点），过滤到目标 control range 的合法落点；每个点构造 `onslaughtCharge(butcher.id, target.id, point, params)`；`teleportPads.length === 2` 时追加 `onslaughtCharge(..., butcher.position, ..., { teleport: true })`，合法性由引擎校验。
+  - 返回该窗口候选，避免同时生成 `skipCounteract` 等无关动作；使用确定性 id（如 `onslaught:${butcher.id}:${target.id}:${i}`）。
+- 候选数量可能较大，保持现有去重/序号机制与可复现性。
+
+#### 11.7.2 `src/ai/driver.ts`
+
+- `chooseAiAction` / `fallbackAction` 增加新窗口分支：存在窗口时从候选中选合法 onslaught 动作或 skip；无合法候选时至少返回 `skipDevastatingOnslaught(window.team)`，避免卡死。
+- AI 内部的 `pendingTeam` 等团队判定把窗口阵营判给 `window.team`；观察/过滤允许该窗口动作。
+- `fallbackAction` 在各类窗口分支之前先处理新窗口（返回 skip 或优先合法 charge）。
+
+#### 11.7.3 `src/ai/utility.ts`
+
+- `KIND_PRIORITY` 加入两个 kind：`onslaught_charge` 复用既有 `charge`/移动策略给分；`skip_devastating_onslaught` 低优先级兜底。
+- 评分复用移动/占点启发式：按移动后的占点/目标距离改善等给分，不因免费而无条件选择无收益冲锋；无改善时 skip 应胜出。这是启发式，不改变引擎合法性；在 `rules-notes` 注明 AI 不追求最优。
+
+### 11.8 UI 接口
+
+#### 11.8.1 `src/ui/engineBridge.ts`
+
+- 导出 `onslaughtCharge`、`skipDevastatingOnslaught` 构造（或由内部使用，UI 不直接 import engine）。
+- 扩展 `MovePreviewKind` / `MOVE_KINDS`：加入 `"onslaught_charge"`。
+- `buildMoveAction` 增加分支，需要 `actorId`、`targetId`、`to`；建议给 `previewMove` 增加可选 `targetId?: string | null` 参数（新 kind 必须提供，其他 kind 忽略，旧调用不变），新 kind 调用 `onslaughtCharge`。
+- `moveCapFor`：`onslaught_charge` 返回 2″（不取 `effectiveMoveIn`，也不受 `state.counteracting` cap 影响，因为窗口时 `counteracting` 已清）。
+- `previewMove` 非法原因：
+  - 新 kind 且 `op.order === "conceal"` 时不报“Conceal 不能 Charge”，由动作合法性处理（允许改 Engage）。
+  - 起点在敌方 control range 内且不允许时提示“不能从敌方 control range 内开始”。
+  - 超过 2″ 提示“超过 Devastating Onslaught 的 2″ 上限”。
+  - 落点不在所选目标 control range 内提示“必须停在所选目标的 control range 内”。
+  - 无目标/目标非法/窗口不存在时给出明确原因。
+  - 其他落点问题沿用既有原因。
+- `ployCandidates` 不为新窗口加目标 Charge（玩家通过点击目标/落点预览）；`legalActionsFor` / `pendingTeam` 识别新窗口；`pendingTeam(state)` 优先返回 `pendingDevastatingOnslaught.team`；若存在“是否处于响应窗口”的只读汇总一并加入新窗口。
+
+#### 11.8.2 `src/ui/viewModel.ts`
+
+- `focusActorId` 链最前加入 `state.pendingDevastatingOnslaught?.operativeId`。
+- `MOVE_KINDS` / `MOVE_KIND_LABELS` / `MOVE_KIND_COLORS`：加入 `onslaught_charge`（标签如“冲锋（Devastating Onslaught）”，颜色可沿用 `charge` 或单独）。
+- `buildPhaseIndicator`：新窗口 subtitle 说明“Devastating Onslaught：{Butcher} 可选择一个 2″ 内敌方目标，执行免费 Charge（最多 2″，必须停在所选目标 control range 内；Conceal 可改为 Engage），或放弃。”
+- `buildActionBar`：新窗口打开时提供专属 section（如 `onslaught`，标题“Devastating Onslaught”，含放弃按钮，避免塞进通用 ploy 误认为 0CP）；`focusActorId` 为 Butcher；`moveModes` 可在已选中合法目标时给出 `onslaught_charge` 移动按钮，或由 `gameController` 进入模式（同步调整 `buildActionBar` 参数/`legalActions` 推导）；`maxIn = 2`、`ap = 0`；按钮文案与预览明确目标。
+- `buildBoardHighlights`：新窗口下把合格目标列为 `targets`（kinds 含 `onslaught_charge`），高亮 Butcher；移动圆环半径 2″（以 Butcher 为中心），仅合法落点 `moveTargets` 可点击。
+- `describeAction`：`onslaught_charge` 说明目标、0AP 免费、2″、目标 control range；`skip_devastating_onslaught` 说明“放弃 Devastating Onslaught”。
+- `specTargetId` / `actionTargetId`：`onslaught_charge` 取 `targetId`；`specPoint` 及相关坐标解析补 `to`。
+- 阶段 subtitle 与 focus 不破坏其他窗口的互斥判断顺序。
+
+#### 11.8.3 `src/ui/gameController.ts` / `ActionPanel.tsx` / `gameStore.ts`
+
+- `resolveMoveActorId`：`moveMode === "onslaught_charge"` 时返回窗口 `operativeId`（窗口存在时），不依赖 `selectedOperativeId`；其余不变。
+- `previewMoveAt`：新模式下把 `state.selectedTargetId` 传给 `previewMove`；其余保持旧行为。
+- `clickAtPoint`：`moveMode === "onslaught_charge"` 走移动预览/提交分支（现有通用分支覆盖，确认传入目标）；窗口打开且点到合格目标时 `selectTarget(state, hit.id)` 并自动设 `moveMode = "onslaught_charge"`（允许“点目标→点落点”两步）；再次点击目标可取消/切换目标并清空预览；点 Butcher/空白不产生非法动作，放弃按钮可用；已在模式中点击另一合格目标时切换目标并清空预览；`setMoveMode("onslaught_charge")` 无合法目标时返回错误或忽略。
+- 提交/关闭窗口后清理 `moveMode` 与 `selectedTargetId`（检查 `dispatchAction` 状态清理逻辑并补新 kind）。
+- `ActionPanel`：新 section 显示放弃按钮；新窗口/模式下隐藏无关攻击面板；现有 `selectedTargetId !== null` 仅过滤 `attack`/`guard_window` 分区的逻辑不影响新 section。
+- 若需提示“请选择 2″ 内目标”“已选目标：…”，由 VM 字段提供，不在组件内算规则；skip 按钮仍走 `dispatch(option.action)`，UI 与引擎只经 Action 交互。
+
+### 11.9 数据与文档更新
+
+- `src/data/legionaries.ts` 的 `devastating_onslaught`：
+  - `source` 改为 `[LG] p.2`（或同格式的官方 PDF 核实标注）；
+  - `implemented: true`，移除 `unimplementedReason`；
+  - `effects` 保留第一条 `enemy_cannot_assist_while_fighting_or_retaliating`，增加第二段标识（如 `free_onslaught_charge_after_enemy_activation_or_counteraction`）；
+  - `text` 保持官方原文。
+- `src/engine/abilities.ts`：`devastating_onslaught: ["BUTCHER"]` 保持；如需可加纯 helper，不跨层 import 数据定义。
+- `rules-notes.md` §75（约 3380–3400 行）：
+  - 把 `DEVASTATING ONSLAUGHT` 从 `implemented:false` 清单移出；
+  - 记录 `[LG] p.2` 原文核实、`p.10–11` 未改动，删除旧“BattleScribe/字形乱码待核”表述；
+  - 记录窗口触发/`advanceTurn` 统一入口、`skipCounteract` 排除、`skipWrathOfVengeance` 与 AO `aoAfterCounteractionAction` 触发、真正反制结束与延迟收尾；
+  - 记录 `baseGap <= 2` 不要求可见、0AP、Conceal→Engage 持久写回、2″ 硬上限、所选目标 control range、不继承旧激活移动/Heavy/Breach 限制、窗口互斥、`commit` 延迟/回填；
+  - 旧状态/旧回放哈希不变；AI 行为与 AO 基线变化（若变，记录旧值与新值）；
+  - 同步更新 §75.7 未接入清单。
+- `PROGRESS.md`：新增 Stage 69 完成记录（实施后），列官方来源、改动模块、测试矩阵、冻结回放哈希复核、AO 基线变化与初始提交哈希（提交时暂写“待回填”，docs 提交回填）。
+
+### 11.10 测试矩阵
+
+建议新增 `tests/m9DevastatingOnslaught.test.ts`（引擎/触发/Charge/交接/快照/ActionSpec/回放）、`tests/m9DevastatingOnslaughtUi.test.tsx`（jsdom UI 与 controller），并扩展 `tests/approvedOpsAi.test.ts`（仅轨迹变化后更新基线）、`tests/m9ResumeReplay.test.ts`（新窗口回放可重放、旧回放不变）。
+
+#### 11.10.1 触发与交接
+
+- `legionaryAbilities !== true` 永不打开，旧状态哈希不变。
+- Butcher 存活且已部署；目标存活、已部署、敌方、`baseGap <= 2`（含恰好 2″，不含 >2″）；不要求目标可见；expended 的 Butcher 仍可响应。
+- Butcher 未部署/失能/无合格目标时不打开；`baseGap` 用基座间距，不用中心距离；控制范围/可见性不作为目标筛选门槛。
+- 打开时 `activeTeam = 响应方`，保存 `lastActorTeam`。
+- 结束路径：`endActivation`、动作中失能/`on_guard_interrupt` 导致敌方激活结束、正常反制完成、Wrath 第二动作完成、`skipWrathOfVengeance`、延迟窗口真正交接、AO `aoAfterCounteractionAction` 均触发；`skipCounteract` 不触发；`skipUnendingBloodshed` 仅在窗口关闭后真正交接时触发。
+- 其他窗口存在时新窗口不并发；窗口期间其他动作被闸门拒绝。
+- 打开窗口不提前交给对方/结束 TP；skip 或 Charge 后恢复原交接（对方 ready / 己方 ready / 进入 counteract / 结束 TP）。
+- 非 `turning_point/firefight` 不触发。
+
+#### 11.10.2 `onslaught_charge` / skip
+
+- 0 AP，APL/`aplSpent`/`actionsUsed`/`activationState`/`counteractedThisTp` 不变；Butcher ready 或 expended 均可。
+- Conceal → 成功后 Engage 并持久；原 Engage 不变；任何失败/`aborted` 后 Conceal 仍为 Conceal，状态不变。
+- 距离恰好 2″ 合法、>2″ 拒绝；不受 Injured/Move/任务修正/charge bonus/反制 cap 影响；起点在敌方 control range 内拒绝（MOBILE 例外生效）；落点必须在所选目标 control range 内，仅在另一个敌方 control range 内拒绝；不可见且无 pad 连接时仍按 `inControlRange` 规则拒绝。
+- 棋盘外/基座越界/重叠/非法 teleport pad/不可放置拒绝。
+- 已有同激活 Reposition/Dash/Fall Back、已用 Heavy、已用减费 Breach 的 Butcher 仍可做，且这些状态不被清除/改写。
+- 成功清除 `onGuard`；失败不清理。
+- teleport：两 pad 且满足条件可执行；最终广播/落位须在所选目标 control range；失败拒绝；沿用 `teleportedThisActivation`，不引入新键。
+- QUICKSILVER：本阵营已用该 ploy 时写 `movedThisTp`；未用时不写键；objective control 成功后刷新，skip 不刷新。
+- `skip_devastating_onslaught` 只关闭窗口并按 `lastActorTeam` 交接；order/位置/moved/其他状态不变。
+- 多合法目标时只以所选 `targetId` 判定终点。
+
+#### 11.10.3 快照、回放与架构
+
+- 窗口导出→导入往返一致；旧快照导入不含新键。
+- 非法快照拒绝：未知 operative/team、干员非本队、非 BUTCHER 关键词、`legionaryAbilities` 缺失、`activeTeam` 不符、与任何其他窗口共存、非 firefight 阶段。
+- 旧快照/旧状态哈希不变；新窗口日志（skip 与 Charge）可经 `replayGame` 重放到相同哈希；`actionFromSpec` 重建两种动作。
+- 冻结 133 步旧回放哈希 `2f274979...f86f32` 不变。
+- `pnpm typecheck`、全量 `pnpm test`（预计由 98 文件 / 951 项增加）、`pnpm build` 全部通过；`m6Architecture`/`m8Architecture` 断言通过；离线执行。
+
+#### 11.10.4 UI 与 AI
+
+- UI：窗口显示 subtitle、焦点 Butcher、目标高亮与放弃按钮；点击合格目标进入 onslaught 移动模式且不出现普通 Charge 的 Conceal 误报；预览合法/超 2″/目标外/起点在 control range 的正确提示与原因；点击合法落点提交并退出；放弃提交 skip；切换目标后预览按新目标重判；交互只经 store dispatch/action。
+- AI：新窗口至少枚举 skip；有合法落点且评分合适时生成合法 onslaught 候选；所有生成动作经 `commit` 合法；无合法落点时返回 skip 不卡死；同 seed 确定性一致。
+- AO：运行 `approvedOpsAi.test.ts` 确认轨迹正常；若变化更新 `steps`/`hash` 基线并记录旧→新值；旧开放对战冻结回放不动。
+
+### 11.11 建议实施顺序与实施前待确认
+
+实施顺序：
+
+1. 引擎最小可用：types/actions/engine 触发与窗口、ActionSpec、snapshot、单测（暂不做 UI/AI）。
+2. 补数据标记（`legionaries.ts`）与规则测试（触发、Charge 语义、快照/回放、旧回放哈希）。
+3. 接入 AI candidates/driver/utility + fallback，跑 AO 测试看基线变化。
+4. 接入 engineBridge/viewModel/gameController/ActionPanel 及 UI 测试，检查 M6 架构测试。
+5. 更新 `rules-notes.md` / `PROGRESS.md`；运行完整 `pnpm typecheck` → `pnpm test` → `pnpm build`。
+6. 提交中文 feat commit（代码、测试、数据与文档一并；`PROGRESS.md` 阶段哈希暂写“待回填”），回填哈希与 header HEAD 后提交 docs commit，推送 `origin/main`。
+
+实施前待确认（仅两点，未改口则按本文件默认口径执行）：
+
+1. **免费 Charge 是否按本方案不继承自己上次激活的 Reposition/Dash/Fall Back、Heavy、减费 Breach 限制？** 推荐：是；按独立动作处理，只保留 Charge 本体限制并允许改 Engage。若希望严格按正常 Charge 的全部历史限制（包括 `actionsUsed`/`weaponsUsed`），实现前调整。
+2. **AO 模式是否启用并接受更新 `approvedOpsAi.test.ts` 基线？** 推荐：是；能力在 `legionaryAbilities: true` 的所有模式启用，确认新轨迹正常后更新基线，冻结旧开放对战回放不变。

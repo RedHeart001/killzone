@@ -270,7 +270,7 @@
 
 - **规则线（PLAN.md Stage 61–67）已全部完成**：Stage 61A/61B、62、63、64、65、66（含补齐 §72A）、67 全部接入并通过验收。
 - **Approved Ops 2026 线（原 PLAN.md §6）**：S3-0 设计探针的历史结论仍保留（§0A / rules-notes §74：真实地图 NO-GO）。用户随后明确接受二手规则文本并批准解耦路线；**S3-1/S3-2 合成内核已完成并验收**（见“最新完成”与 rules-notes §76.5），不冒充官方规则；**S3-3 真实地图仍未启动**，须先满足可复核的官方原文/勘误、地图渲染栅格标定与工具链及协调确认（待核清单 rules-notes §74.5），本轮不填真实任务坐标。
-- **其它未做**：AO 遗留见 §4（Blood Rites/六张 Tac 数据占位、规则建模缺口）；通用装备整队选择与次数池（GRENADIER 目前为固有手雷）；Legionaries DEVASTATING ONSLAUGHT 第二条（自由 Charge 窗口）与依赖任务系统的 3 项能力（见 §75）；contest 几何校准（待官方核心书 PDF）；其余队伍。
+- **其它未做**：AO 遗留见 §4（Blood Rites/六张 Tac 数据占位、规则建模缺口）；通用装备整队选择与次数池（GRENADIER 目前为固有手雷）；Legionaries DEVASTATING ONSLAUGHT 第二条（自由 Charge 窗口；待实施方案已记录于 `PLAN.md` §11，尚未实施，含两项实施前默认取舍确认）；与依赖任务系统的 3 项能力（见 §75）；contest 几何校准（待官方核心书 PDF）；其余队伍。
 - 注：因 Stage 61 拆为 §66（61A）与 §67（61B），`PLAN.md` 中 Stage 62 起的 `rules-notes` 编号相应各顺延 +1；Stage 66 补齐记为 §72A，Stage 67 记为 §73。
 
 ## 5. 常用验证命令
