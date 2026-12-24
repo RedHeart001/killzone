@@ -44,6 +44,7 @@ function markerText(ao: ApprovedOpsState, objectiveId: string, state: GameView["
   if (m.alignedBy) parts.push(`Data-Spirit：${teamLabel(m.alignedBy)}`);
   if (m.consecratedBy) parts.push(`Sacred：${teamLabel(m.consecratedBy)}`);
   if (m.activatedBy) parts.push(`Signal：${teamLabel(m.activatedBy)}`);
+  if (m.taintedBy) parts.push(`Favoured：${teamLabel(m.taintedBy)} 已污化`);
   if (m.sequenceCode !== null && m.sequenceCode !== undefined) parts.push(`Sequence ${m.sequenceCode}`);
   for (const team of state.teams) {
     if (ao.unlockTokenAt[team] === objectiveId) parts.push(`${teamLabel(team)} Unlock token`);

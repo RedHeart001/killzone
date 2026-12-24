@@ -101,7 +101,7 @@ function fightScene(over: Partial<GameState> = {}, patches: Record<string, Parti
 }
 
 describe("Stage 68：LEGIONARIES 数据卡专属能力（§75）", () => {
-  it("数据登记：11 项能力（8 项已接入、3 项显式标注未接入原因）", () => {
+  it("数据登记：12 项能力（11 项已接入、1 项显式标注未接入原因）", () => {
     expect(LEGIONARY_ABILITY_RULES).toHaveLength(12);
     expect(LEGIONARY_IMPLEMENTED_ABILITY_IDS).toEqual([
       "in_the_eyes_of_the_gods",
@@ -110,6 +110,8 @@ describe("Stage 68：LEGIONARIES 数据卡专属能力（§75）", () => {
       "unleash_daemon",
       "siphon_life",
       "devastating_onslaught",
+      "icon_bearer",
+      "favoured_of_the_dark_gods",
       "vicious_reflexes",
       "horrifying_dismemberment",
       "infernal_pact",

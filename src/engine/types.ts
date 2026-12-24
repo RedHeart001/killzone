@@ -384,11 +384,12 @@ export const CP_REASONS = [
   "firefight_ploy", // Firefight phase 用的 ploy，1CP
   "command_re_roll", // 唯一的「每 TP 可重复」firefight ploy
   "mission_action", // 任务包给的行动
+  "approved_ops_ability", // AO 合成规则：Favoured of the Dark Gods Ready step 污化目标 marker
 ] as const;
 export type CpReason = (typeof CP_REASONS)[number];
 
-/** 可由动作扣 CP 的理由（发放类的 start / strategy_phase_gain 不走动作扣费）。 */
-export type SpendCpReason = Exclude<CpReason, "start" | "strategy_phase_gain">;
+/** 可由动作扣 CP 的理由（发放类的 start / strategy_phase_gain / approved_ops_ability 不走动作扣费）。 */
+export type SpendCpReason = Exclude<CpReason, "start" | "strategy_phase_gain" | "approved_ops_ability">;
 
 export interface CpEvent {
   tp: number;

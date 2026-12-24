@@ -434,7 +434,7 @@ export const LEGIONARY_FACTION_RULES = ["marks_of_chaos", "astartes"] as const;
 export interface LegionaryAbilityRule {
   id: string;
   name: string;
-  /** [LG] 数据卡印刷原文（官方 PDF 该字段字形乱码，经 Warhammer Community / BattleScribe 转录校对，待官方卡包核对）。 */
+  /** 单卡规则原文；`source` 逐项记录核对依据（已核对的官方 PDF 原文不标为二手）。 */
   text: string;
   source: string;
   implemented: boolean;
@@ -444,12 +444,10 @@ export interface LegionaryAbilityRule {
 }
 
 /**
- * LEGIONARIES 数据卡专属能力 11 项（[LG] 数据卡 p.1–3）。
+ * LEGIONARIES 数据卡专属能力 12 项（[LG] 数据卡 p.1–3）。
  *
- * 来源说明：本地官方 PDF `data/sources/official/teams/legionaries.pdf`（gitignored）的数据卡
- * 能力文本框使用自定义字体，`data/parsed/legionaries*.txt` 抽出为乱码；能力原文经
- * Warhammer Community 官方团队规则页（eng_kt_teamrules_legionaries_jan25，含 Update 1.0）
- * 与 BattleScribe 数据（newrecruit / ktdash）交叉转录，标注为二手转录、待官方卡包核对。
+ * 来源说明：本地官方 PDF `data/sources/official/eng_28-10_kill_team_team_rules_legionaries-6yndlnh6ss-sj6tq9mwfg.pdf`
+ * 已可直接抽取文本；Stage69/70 的条目按 PDF 页面核对并标注官方来源，其余仍保留各自已有二手转录标注。
  * 引擎按数据卡关键词推导能力归属（`src/engine/abilities.ts` hasLegionaryAbility），
  * 不新增 `Operative.abilities` 状态键。
  */
@@ -513,22 +511,18 @@ export const LEGIONARY_ABILITY_RULES: readonly LegionaryAbilityRule[] = [
   {
     id: "icon_bearer",
     name: "Icon Bearer",
-    text: "Whenever determining control of a marker, treat this operative's APL stat as 1 higher. Note this is not a change to its APL stat, so any changes are cumulative with this.",
-    source: "[LG] 数据卡 p.3（转录）",
-    implemented: false,
-    unimplementedReason:
-      "objective marker / 控制判定属于任务系统（S3 线），开放对战引擎未建模 marker，无法接入",
-    effects: [],
+    text: "Whenever determining control of a marker, treat this operative’s APL stat as 1 higher. Note this isn’t a change to its APL stat, so any changes are cumulative with this.",
+    source: "[LG] p.2（本地官方 PDF 原文；p.10–11 勘误未改写）",
+    implemented: true,
+    effects: ["approved_ops_objective_marker_control_total_plus_1_not_apl_stat_change"],
   },
   {
     id: "favoured_of_the_dark_gods",
     name: "Favoured of the Dark Gods",
-    text: "In the Ready step of each Strategy phase, if this operative controls an objective marker that isn't tainted, that objective marker is tainted for the battle and you gain 1CP. Note that if any operative (including enemy operatives) has tainted an objective marker, you cannot taint that objective marker.",
-    source: "[LG] 数据卡 p.3（转录）",
-    implemented: false,
-    unimplementedReason:
-      "objective marker / taint / Ready step 得 CP 属于任务系统（S3 线），开放对战引擎未建模 marker，无法接入",
-    effects: [],
+    text: "In the Ready step of each Strategy phase, if this operative controls an objective marker that isn’t tainted, that objective marker is tainted for the battle and you gain 1CP. Note that if any operative (including enemy operatives) has tainted an objective marker, you cannot taint that objective marker.",
+    source: "[LG] p.2（本地官方 PDF 原文；p.11 先前勘误版本相同）",
+    implemented: true,
+    effects: ["approved_ops_ready_step_taint_controlled_untainted_objective_for_battle_gain_1cp"],
   },
   {
     id: "vicious_reflexes",

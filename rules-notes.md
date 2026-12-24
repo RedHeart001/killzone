@@ -3389,8 +3389,7 @@
 
 ### 75.7 显式未接入（implemented:false，含原因）
 
-> 2026-12-24 更新（Stage 69 §77）：下列 `DEVASTATING ONSLAUGHT` 第二条已按本地官方 [LG] p.2 全文核实并接入，现从显式未接入清单移出；其余未接入项不变。
-- `ICON BEARER`（判定 marker 控制时 APL 视为 +1）与 `FAVOURED OF THE DARK GODS`（Ready step taint marker +1CP）：依赖 objective marker / taint（任务系统 S3 线）。
+> 2026-12-24 更新（Stage 69 §77 / Stage 70 §78）：下列 `DEVASTATING ONSLAUGHT` 第二条已按本地官方 [LG] p.2 全文核实并接入；随后 Stage 70 按同一官方 p.2 原文接入 `ICON BEARER` 与 `FAVOURED OF THE DARK GODS`（AO marker 控制与 Ready step 已接通，见 §78）。三项均从显式未接入清单移出，现仅剩：
 - `GRISLY MARK`（2AP 放置 Grisly marker；敌方 Pick Up Marker/任务动作额外 1AP；控制判定敌方 contest APL −1）：依赖 marker 系统。
 
 ### 75.8 口径与已知近似
@@ -3499,3 +3498,36 @@
 - **UI 已知边界**：普通落点预览/点击只枚举可达的普通移动落点；合法 Teleport pad 落点可经 `onslaught_charge` 的 `teleport:true` ActionSpec 直接重建执行并有引擎/UI 控制器验收，但当前棋盘预览不给独立 teleport 选项，不声称拥有完整传送点击体验。
 - **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **100 文件 / 1004 项全部通过**（Stage 69 新增 `tests/stage69DevastatingOnslaught.test.ts` 31 项、`tests/stage69OnslaughtUi.test.tsx` 22 项，其余 951 项回归）；`pnpm build` 通过。引擎验收覆盖门控/官方数据、真实激活与反制结束、跳过反制不触发、其他交接路线、0AP/Conceal→Engage/不继承旧限制、2″ 边界/互斥/地形 mutual control range、占用 pad、传送/错误原因、`previewMove`、ActionSpec 非法字段/往返、快照与损坏窗口、回放/确定性、AI 候选及多 BUTCHER 选择等。
 - **冻结回归不变**：旧冻结回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。AO 简化 AI 同一 seed `ao-lead-ai-probe` 由 274 步变为 **276 步**（新增合法 `skipDevastatingOnslaught` 窗口动作后由候选/驱动自然推进；实际 pending 状态中 skip 种类与 charge 种类由测试验证），终局哈希仍为 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`；`tests/approvedOpsAi.test.ts` 仅更新步数期望 274→276。AO/旧流程确定性未被本窗口改写，不表示官方全规则认证。
+
+## 78. Stage 70：Legionaries ICON BEARER / FAVOURED OF THE DARK GODS（2026-12-24）
+
+### 78.1 官方来源、范围与登记
+
+- **来源补正**：本地官方 [LG] PDF（Last Updated 28/10/2026）p.2 的 ICON BEARER 与 FAVOURED OF THE DARK GODS 文本框可直接抽出，保留英文原文与印刷的弯引号；历史上 §75 的“字形乱码 / 二手转录待核”是 `data/parsed/legionaries*.txt` 的解析限制，并非官方缺文或需要猜改。`src/data/legionaries.ts` 两项改为本地官方 p.2 来源（p.10–11 勘误未改写 ICON BEARER；p.11 先前勘误的 FAVOURED 版本与现行原文相同）。
+- **范围**：只补这两项的 AO 规则落地；`implemented:true` 并删除原未接入原因，登记 12 项中已接入 11 项，唯一 `implemented:false` 为 GRISLY MARK（2AP Grisly marker、Pick Up Marker / 敌任务动作加价另属 marker/task 系统，本轮不做）。§75 的登记数量与验收数字是 Stage 68 历史快照，不回写为现在时。两项均仅在 `GameState.legionaryAbilities === true` 且有对应数据卡能力关键词时生效；显式关闭或旧状态不产生加成、污化或 CP，旧开放回放不变。
+- **效果标识**：ICON BEARER 记为 `approved_ops_objective_marker_control_total_plus_1_not_apl_stat_change`；FAVOURED 记为 `approved_ops_ready_step_taint_controlled_untainted_objective_for_battle_gain_1cp`。均不是新的动作或可花费资源。
+
+### 78.2 ICON BEARER：仅控制判定的 +1
+
+- `src/engine/approvedOps.ts` 的 `aoObjectiveTotals` 逐名已部署、存活、通过关键词过滤且在 AO marker control 范围内的己方干员累计 `aoEffectiveApl(op)`；若门控开且 `hasLegionaryAbility(op, 'icon_bearer')`，同一名再 +1。即判定控制时该 marker 的该方总值为参与者的有效 APL 之和 + 合格 Icon Bearer 人数修正。
+- 该 +1 与既有 APL 修正可累加，但**只进入控制判定总值**：不写 `operatives[].aplBase` / `aplBonusThisTp` / `aplBonusThisActivation`，不改变 `aoEffectiveApl`、实际 APL、可用 AP、动作限制，也不参与 `aoRitualControl` 的 APL 对照或其他 marker 之外的规则。禁用时不加；失能、未部署或在 marker control 范围外均不贡献。实现不新增状态字段。
+
+### 78.3 FAVOURED OF THE DARK GODS：Ready step 污化与 +1CP
+
+- `src/engine/approvedOps.ts` 的 `aoReadyStep(state, params)` 经 `tp_decide` 在策略阶段 CP 发放后、`afterApprovedOpsInitiative` 之前运行。门控为真时逐项检查 `state.objectives`：没有 AO marker、已被污化（`taintedBy !== undefined`）或当前无 controller 者跳过。
+- 合格条件：当前控制方有 `aoAliveOnBoard` 的已部署存活成员，具备 FAVOURED 关键词，并且该成员在**这个** marker 的 control 范围内（`aoWithinMarkerControl`，用当前开局的基座/半径与距离参数）。满足则写该 marker 的 `taintedBy = controller`，并给该控制方 +1CP。一个 marker 只查看是否存在合格干员，多名 FAVOURED 不重复给分；不同未污化的己方控制 marker 分别满足时每个各给一次，因此一次 Ready 可以大于 1CP。
+- 污化按 marker **整场保留**：`enterApprovedOpsTurningPoint` 不清理 `taintedBy`；任一队先前留下污化后，即使控制方变为对方也不再触发或再次给 CP，只能等待本轮未能首次触发的那枚未污化 marker 条件成立。Ready 前控制权按当前模型刷新（`applyApprovedOpsSpec` 开局更新）；"范围内但对方控制"、"控制但范围内没有 FAVOURED"、禁用、已污化均不触发。验收还覆盖 TP2 换控仍保留旧 `taintedBy`。
+
+### 78.4 状态、CP 台账、快照与界面
+
+- **CP**：`src/engine/types.ts` 的正向 `CP_REASONS` 增加 `approved_ops_ability`；`SpendCpReason` 排除它，不能作为 CP 花费。`grantApprovedOpsAbilityCp` 增加对应阵营 CP 并写 ledger `{tp: state.tp, team, delta: 1, reason: 'approved_ops_ability'}`；`src/engine/audit.ts` 的 `POSITIVE_CP_REASONS` 同步纳入，审计仍核对 CP 余额/流水。
+- **状态与快照**：`ApprovedOpsObjectiveState` 新增可选 `taintedBy?: TeamId`（位于 `sequenceCode` 后，仅由规则写入）；`src/engine/approvedOpsSnapshot.ts` 对存在值做阵营合法性校验，旧快照没有可选键仍接受，未知值（如 `charlie`、`null`）即使重算哈希也被拒。状态哈希覆盖该字段，合法污化经导出→导入保持。
+- **界面**：`src/ui/ApprovedOpsPanel.tsx` 的 marker 文案在已污化目标行追加 `Favoured：Alpha 已污化` 或 Beta 对应文案；只展示该目标自身状态，中心/其它目标不误标。
+- **顺带修复历史击杀引用（approvedOpsSnapshot.ts）**：全流程完赛导出合法状态时发现原校验用仅现存干员 id 的集合验证 `creditedKillIds` / `seekers` / `targets`，但失能后离开 `state.operatives` 的干员仍会是 `state.casualties` 与该场击杀的合法历史目标（此验收为 `ao-beta-butcher`）。新增 `referencedIds = 现存 operative id ∪ state.casualties` 仅用于这三类历史引用；归属、当前选择、key carrier 与待选等仍只允许现存 id，不在阵亡名单的 `ao-ghost` 仍被拒。该修改不涉及真实地图或规则项目范围扩张。
+
+### 78.5 测试与验收
+
+- 新增 `tests/stage70LegionaryAbilities.test.ts` **8 项**：官方两项原文/来源/`implemented`/登记与门控；ICON 仅改变控制判定总值（平局在开/关之间改变 controller，实际 APL/AP 与 Ritual 对照不变，叠加已有 APL Bonus、失能/离范围/未部署/开关/参数边界）；真实合法 `tp_decide` 的污化、CP 增加、ledger 与 `auditState` 成功；门控关、只敌方有 FAVOURED、此前已污化（任一方）均不重复触发；多未污化己方控制 marker 同回合各 +1CP；TP2 换控仍保留旧污化且不再给 CP；合法 AI 四 TP 全流程、导出导入/重放/战报、非法 `taintedBy` 与未知历史引用拒绝；阵亡但有来源 creditedKillIds 仍可导出。
+- 新增 `tests/stage70FavouredUi.test.tsx` **1 项**：从 AO 合成对局进入面板，且只能在 `ao-objective-ao-alpha` 行看到 `Favoured：Alpha 已污化`，其余目标不误标。
+- **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **102 个测试文件 / 1013 项全部通过**（Stage 70 新增 9 项，既有 1004 项回归保留）；`pnpm build` 通过（Next.js 16.5.3）；`git diff --check` 通过。
+- **固定种子与兼容基线**：新增验收军表为双方各把一名 WARRIOR 换成 ICON BEARER（其余军表、seed `ao-lead-ai-probe`、Crit `OP-CRIT-2026-01`、Alpha Tac `OP-TAC-2026-SECURITY-01`、Beta Tac `OP-TAC-2026-SEEKANDDESTROY-01` 不变），`legionaryAbilities:true` 下合法 AI **276 步**到 TP4 `game_end`，终局哈希 **`e449a2006b81da26ee79bbdf00ef623f4ee225256e96c5557280f71d8bae115c`**；自然在 TP2 由 Alpha 触发一次 FAVOURED（唯一 ledger entry）且仅己方 `ao-alpha` 污化，终局 `auditState` 无错误，导出导入往返及重放 276 步报告一致。默认无 ICON/Favoured 的合成军表仍 **276 步 / `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`**，旧开放冻结回放仍 **133 步 / `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`**，均不替换；这里的终局哈希仅证明该确定性与合法流程，不构成对真实地图的验证。

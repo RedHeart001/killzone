@@ -27,7 +27,7 @@ import {
  *   不宣称它是任务包的官方胜利规则。
  */
 
-const POSITIVE_CP_REASONS: ReadonlySet<CpReason> = new Set(["start", "strategy_phase_gain"]);
+const POSITIVE_CP_REASONS: ReadonlySet<CpReason> = new Set(["start", "strategy_phase_gain", "approved_ops_ability"]);
 const NEGATIVE_CP_REASONS: ReadonlySet<CpReason> = new Set([
   "strategic_gambit",
   "firefight_ploy",

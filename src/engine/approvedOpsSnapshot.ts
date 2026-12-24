@@ -68,6 +68,9 @@ export function validateApprovedOpsSnapshot(raw: unknown, actual: Raw, ctx: Appr
   let hasValidPrimary = false;
   const teamStates = exactTeamKeys(ao.teams, teams, "state.approvedOps.teams");
   const ids = new Set(ctx.operativeTeams.keys());
+  // Eliminated operatives leave `state.operatives` but remain valid historical references
+  // for kill credit/seekers/targets. Current-only ids must still gate ownership and choices.
+  const referencedIds = new Set([...ids, ...arr(actual.casualties, "state.casualties").map((id, i) => text(id, `state.casualties[${i}]`))]);
   const ledgerByTeam = Object.fromEntries(teams.map((t) => [t, { crit: 0, kill: 0, tac: 0, primary_bonus: 0 }])) as Record<string, Record<string, number>>;
   const scored: Record<string, Record<string, number>> = {};
   for (const t of teams) {
@@ -86,7 +89,7 @@ export function validateApprovedOpsSnapshot(raw: unknown, actual: Raw, ctx: Appr
     int(st.lootScoredThisTp, p + ".lootScoredThisTp", 0, 2);
     if (st.directSignalTp !== null) int(st.directSignalTp, p + ".directSignalTp", 1, ctx.tp);
     knownDistinctStrings(st.usedGambits, p + ".usedGambits");
-    knownDistinctStrings(st.seekers, p + ".seekers", ids); knownDistinctStrings(st.targets, p + ".targets", ids);
+    knownDistinctStrings(st.seekers, p + ".seekers", referencedIds); knownDistinctStrings(st.targets, p + ".targets", referencedIds);
     if (st.ritualSite !== null) point(st.ritualSite, p + ".ritualSite");
     const markerIds = new Set<string>(); let markerCount = 0;
     arr(st.trophyMarkers, p + ".trophyMarkers").forEach((rawMarker, i) => { const q = `${p}.trophyMarkers[${i}]`, m = rec(rawMarker, q); const id = text(m.id, q + ".id"); if (!markerIds.has(id)) { markerIds.add(id); markerCount += 1; } point(m.position, q + ".position"); });
@@ -94,13 +97,13 @@ export function validateApprovedOpsSnapshot(raw: unknown, actual: Raw, ctx: Appr
     if (markerCount > placed) fail(p + ".trophyMarkers", "数量超过已放置次数");
     int(st.trophiesClaimedTp, p + ".trophiesClaimedTp", 0, 2);
     const codes = arr(st.sequenceCodes, p + ".sequenceCodes").map((x, i) => int(x, `${p}.sequenceCodes[${i}]`, 1, 6)); if (new Set(codes).size !== codes.length) fail(p + ".sequenceCodes", "含重复编号");
-    knownDistinctStrings(st.creditedKillIds, p + ".creditedKillIds", ids);
+    knownDistinctStrings(st.creditedKillIds, p + ".creditedKillIds", referencedIds);
   }
   const objectives = rec(ao.objectives, "state.approvedOps.objectives");
   for (const id of Object.keys(objectives)) if (!ctx.objectiveIds.has(id)) fail("state.approvedOps.objectives", `含未知目标 ${id}`);
   for (const id of ctx.objectiveIds) if (!(id in objectives)) fail("state.approvedOps.objectives", `缺少目标 ${id}`);
   const usedCodes = new Set<number>();
-  for (const id of ctx.objectiveIds) { const p = `state.approvedOps.objectives.${id}`, o = rec(objectives[id], p); if (o.id !== id) fail(p + ".id", "必须与键一致"); for (const k of ["securedBy", "transmittingBy", "alignedBy", "consecratedBy", "activatedBy"] as const) nullableTeam(o[k], teams, p + "." + k); if (o.lootedTp !== null) int(o.lootedTp, p + ".lootedTp", 1, ctx.tp); if (o.sequenceCode !== null) { const n = int(o.sequenceCode, p + ".sequenceCode", 1, 6); if (usedCodes.has(n)) fail(p + ".sequenceCode", "本 TP 内编号重复"); usedCodes.add(n); } }
+  for (const id of ctx.objectiveIds) { const p = `state.approvedOps.objectives.${id}`, o = rec(objectives[id], p); if (o.id !== id) fail(p + ".id", "必须与键一致"); for (const k of ["securedBy", "transmittingBy", "alignedBy", "consecratedBy", "activatedBy"] as const) nullableTeam(o[k], teams, p + "." + k); if (o.taintedBy !== undefined) team(o.taintedBy, teams, p + ".taintedBy"); if (o.lootedTp !== null) int(o.lootedTp, p + ".lootedTp", 1, ctx.tp); if (o.sequenceCode !== null) { const n = int(o.sequenceCode, p + ".sequenceCode", 1, 6); if (usedCodes.has(n)) fail(p + ".sequenceCode", "本 TP 内编号重复"); usedCodes.add(n); } }
   const tokens = exactTeamKeys(ao.unlockTokenAt, teams, "state.approvedOps.unlockTokenAt");
   for (const t of teams) { const token = str(tokens[t], `state.approvedOps.unlockTokenAt.${t}`); if (!ctx.objectiveIds.has(token)) fail(`state.approvedOps.unlockTokenAt.${t}`, "引用未知目标"); }
   const keys = exactTeamKeys(ao.keyMarkers, teams, "state.approvedOps.keyMarkers");

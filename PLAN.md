@@ -829,3 +829,24 @@ if (
 
 1. **免费 Charge 是否按本方案不继承自己上次激活的 Reposition/Dash/Fall Back、Heavy、减费 Breach 限制？** 推荐：是；按独立动作处理，只保留 Charge 本体限制并允许改 Engage。若希望严格按正常 Charge 的全部历史限制（包括 `actionsUsed`/`weaponsUsed`），实现前调整。
 2. **AO 模式是否启用并接受更新 `approvedOpsAi.test.ts` 基线？** 推荐：是；能力在 `legionaryAbilities: true` 的所有模式启用，确认新轨迹正常后更新基线，冻结旧开放对战回放不变。
+
+## 12. Stage 70 实施与验收：Legionaries ICON BEARER / FAVOURED OF THE DARK GODS（2026-12-24）
+
+### 12.1 已实施范围与规则口径
+
+- 按已确认的 Stage 70 只补官方 [LG] p.2 的 ICON BEARER 与 FAVOURED OF THE DARK GODS。本地官方 PDF 可直接抽出两项原文，旧 §75 的乱码是解析文本问题；`src/data/legionaries.ts` 使用官方原文（含弯引号）并改两项 `implemented:true`，登记 12 项 / 接入 11 项，GRISLY MARK 仍显式未接入。仅在 `legionaryAbilities === true` 且有对应关键词时生效。
+- **ICON BEARER**：`src/engine/approvedOps.ts` `aoObjectiveTotals` 在已部署/存活/范围内按原有有效 APL 计总值后，每名合格 ICON BEARER 再 +1。仅控制判定总值改变；不改 `aoEffectiveApl`、实际 APL/AP，也不参与 `aoRitualControl`。可与其它 APL 修正叠加；门控关、失能、未部署、离范围均无加成。
+- **FAVOURED**：`aoReadyStep` 于 `tp_decide` 的策略 CP 发放之后、`afterApprovedOpsInitiative` 之前运行。对当前由己方控制、尚无 `taintedBy` 的每个 AO objective，若己方有存活已部署的 FAVOURED 在其 marker control 范围内，则将该 marker 的 `taintedBy` 写为控制方并给该方 +1CP。每个未污化 marker 各一次，不按能力数叠加；已有污化（任一方）不再触发，控制易手也不清除。
+
+### 12.2 状态、CP、界面与快照
+
+- `src/engine/types.ts`：`ApprovedOpsObjectiveState.taintedBy?: TeamId`；正向 `CP_REASONS` 加 `approved_ops_ability` 且从 `SpendCpReason` 排除，不能花费。`src/engine/audit.ts` 的正向来源同步；CP 入 ledger `{tp,team,delta:1,reason:'approved_ops_ability'}`。
+- `src/engine/approvedOpsSnapshot.ts`：可选 `taintedBy` 存在时必须是合法阵营（非法值拒绝，缺键兼容旧快照）。`src/ui/ApprovedOpsPanel.tsx`：对应目标行显示 `Favoured：Alpha/Beta 已污化`。`src/engine/abilities.ts` 注释与 `tests/m9LegionaryAbilities.test.ts` 的登记断言同步。
+- **附带修复快照历史引用**：验收完赛导出发现旧 validator 以仅现存干员检查 `creditedKillIds` / `seekers` / `targets`，拒绝合法存在于 `state.casualties` 的历史 id（本次为 `ao-beta-butcher`）。引用集合改为现存活 id 加上 casualties；归属、当前选择、key carrier 与 pendingGambit 选项仍只允许现存活 id，无来源 `ao-ghost` 仍被拒。不修改真实地图或规则范围。
+
+### 12.3 验收与基线
+
+- 新增 `tests/stage70LegionaryAbilities.test.ts` 8 项 + `tests/stage70FavouredUi.test.tsx` 1 项，覆盖官方登记/开关、ICON 控制总值与 APL/Ritual 隔离、真实 `tp_decide` 与 CP/审计、负例与已污化不重复、多 marker/TP2 持久、合法 AI 四 TP 完赛与导出导入/重放/战报/坏快照/历史引用、UI 展示。
+- 最终本地验证：`pnpm typecheck`、`pnpm test`（**102 文件 / 1013 项全部通过**，原 1004 项回归保留）、`pnpm build`（Next.js 16.5.3）、`git diff --check` 通过。
+- 新验收军表为双方各将一名 WARRIOR 换成 ICON BEARER，seed `ao-lead-ai-probe`、Crit `OP-CRIT-2026-01`、Alpha Tac `OP-TAC-2026-SECURITY-01`、Beta Tac `OP-TAC-2026-SEEKANDDESTROY-01` 不变：合法 AI **276 步**至 TP4 `game_end`，新终局哈希 `e449a2006b81da26ee79bbdf00ef623f4ee225256e96c5557280f71d8bae115c`；自然 TP2 Alpha +1CP 且只污化 `ao-alpha`，导出导入及重放战报一致。默认无该能力军表基线仍 **276 步 / `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`**，旧开放冻结 133 步哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；不替换既有基线，不宣称真实地图。
+- 提交与回填：见 [`PROGRESS.md`](./PROGRESS.md) Stage 70 记录；代码、测试、规则口径与完成记录同批提交，随后 docs 回填提交哈希并推送。

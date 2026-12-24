@@ -224,9 +224,9 @@ export function ironHaloAvailable(state: GameState, subject: AodAbilitySubject &
 // - ANOINTED → UNLEASH DAEMON
 // - BALEFIRE ACOLYTE → SIPHON LIFE（武器规则挂在 Life Siphon / Fell Dagger 上）
 // - BUTCHER → DEVASTATING ONSLAUGHT（第一条已在 assist.ts 接入；第二条 Stage 69 §77 响应窗口）
-// - ICON BEARER → ICON BEARER / FAVOURED OF THE DARK GODS（依赖 objective marker，未接入）
-// - SHRIVETALON → VICIOUS REFLEXES / HORRIFYING DISMEMBERMENT / GRISLY MARK（2AP 任务动作，
-//   依赖 objective marker，未接入）
+// - ICON BEARER → ICON BEARER / FAVOURED OF THE DARK GODS（已接入 Approved Ops marker 控制与 Ready 步骤）
+// - SHRIVETALON → VICIOUS REFLEXES / HORRIFYING DISMEMBERMENT（已接入）/ GRISLY MARK
+//   （2AP 任务动作及 marker 相关规则，尚未接入）
 // - WARRIOR → INFERNAL PACT（Stage 57 §62 已单独接入）
 
 /** LEGIONARIES 数据卡能力 id → 数据卡关键词（全部出现即拥有该能力）。 */

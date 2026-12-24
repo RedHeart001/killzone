@@ -7,6 +7,7 @@ import { dropZonePolygon, oppositeEdge } from "./dropZone";
 import { baseGap, distance, pointInPolygon } from "../geometry";
 import { preRoll, resolve } from "./rng";
 import { advanceTurn } from "./engine";
+import { hasLegionaryAbility } from "./abilities";
 
 export type ApprovedOpsCategory = "crit" | "kill" | "tac";
 export type ApprovedOpsCritOpId = string;
@@ -68,6 +69,8 @@ export interface ApprovedOpsObjectiveState {
   consecratedBy: TeamId | null;
   activatedBy: TeamId | null;
   sequenceCode: number | null;
+  /** Favoured of the Dark Gods: permanent for the battle (absent on old snapshots / untriggered games). */
+  taintedBy?: TeamId;
 }
 export interface ApprovedOpsTrophy { id: string; position: Point }
 export interface ApprovedOpsTeamState {
@@ -257,7 +260,11 @@ export function aoObjectiveTotals(state: GameState, objectiveId: string, params:
     if (!state.teams.includes(op.team) || !op.deployed || op.woundsCurrent <= 0) continue;
     if (opts.filter && !opts.filter(op)) continue;
     if (!aoWithinMarkerControl(op, center, params, opts.markerRadius)) continue;
-    totals[op.team] = (totals[op.team] ?? 0) + aoEffectiveApl(op);
+    // Icon Bearer affects only the APL total used to determine objective-marker control.
+    // It is not an APL-stat change, so AP, aoEffectiveApl and opportunity costs are unchanged.
+    const iconBearer =
+      state.legionaryAbilities === true && hasLegionaryAbility(op, "icon_bearer") ? 1 : 0;
+    totals[op.team] = (totals[op.team] ?? 0) + aoEffectiveApl(op) + iconBearer;
   }
   return totals;
 }
@@ -385,6 +392,11 @@ function grantApprovedOpsCp(state: GameState, chosenInitiative: TeamId, params: 
   else for (const t of state.teams) add(t, t === chosenInitiative ? params.laterStrategyPhaseCp.withInitiative : params.laterStrategyPhaseCp.withoutInitiative);
 }
 
+function grantApprovedOpsAbilityCp(state: GameState, team: TeamId): void {
+  state.cp = { ...state.cp, [team]: (state.cp[team] ?? 0) + 1 };
+  state.cpLedger = [...state.cpLedger, { tp: state.tp, team, delta: 1, reason: "approved_ops_ability" }];
+}
+
 function drawD6(state: GameState): number {
   const r = preRoll(state.rng, 1); state.rng = r.next; return resolve(state.rng.seed, r.roll)[0]!;
 }
@@ -419,7 +431,7 @@ export function enterApprovedOpsTurningPoint(state: GameState, tp: number): void
  * Ops flow has no such action, so it is done here. Without it TP2+ starts with every
  * operative expended and the firefight phase has no legal action at all.
  */
-function aoReadyStep(state: GameState): void {
+function aoReadyStep(state: GameState, params: RuleParams): void {
   const ao = state.approvedOps!;
   for (const op of state.operatives) {
     if (!op.deployed) continue;
@@ -447,6 +459,24 @@ function aoReadyStep(state: GameState): void {
   if (state.auspexEffect !== undefined) delete state.auspexEffect;
   if (state.eyesOfTheGodsUsed !== undefined) delete state.eyesOfTheGodsUsed;
   if (state.siphonLifeUsedThisTp !== undefined) delete state.siphonLifeUsedThisTp;
+  // Favoured of the Dark Gods is evaluated once in each Strategy phase's Ready step,
+  // including TP1. The controllers were refreshed before entering the initiative flow.
+  if (state.legionaryAbilities === true) {
+    for (const objective of state.objectives) {
+      const marker = ao.objectives[objective.id];
+      if (!marker || marker.taintedBy !== undefined || objective.controller === null) continue;
+      const team = objective.controller;
+      const center = objectiveCenterOnState(state, objective.id);
+      if (!center) continue;
+      const eligible = aoAliveOnBoard(state, team).some(
+        (op) => hasLegionaryAbility(op, "favoured_of_the_dark_gods") &&
+          aoWithinMarkerControl(op, center, params),
+      );
+      if (!eligible) continue;
+      marker.taintedBy = team;
+      grantApprovedOpsAbilityCp(state, team);
+    }
+  }
 }
 
 function beginGambits(state: GameState): void {
@@ -562,7 +592,7 @@ export function applyApprovedOpsSpec(previous: GameState, spec: ApprovedOpsActio
       grantApprovedOpsCp(state, state.initiative, params);
       // Ready step: gain CP above, then ready every operative (the legacy mission flow does this
       // inside choose_initiative; the Approved Ops flow has no choose_initiative action).
-      aoReadyStep(state);
+      aoReadyStep(state, params);
       afterApprovedOpsInitiative(state);
       break;
     }
