@@ -109,6 +109,7 @@ describe("Stage 68：LEGIONARIES 数据卡专属能力（§75）", () => {
       "soul_gorge",
       "unleash_daemon",
       "siphon_life",
+      "devastating_onslaught",
       "vicious_reflexes",
       "horrifying_dismemberment",
       "infernal_pact",

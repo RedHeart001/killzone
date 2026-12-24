@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useGameStore } from "./gameStore";
 import { canvasToWorld, computeBoardLayout, renderBoard } from "./renderBoard";
-import type { GameView } from "./viewModel";
+import { findOperativeAtPoint, type GameView } from "./viewModel";
 import type { Point } from "./engineBridge";
 
 interface DragState {
@@ -116,6 +116,18 @@ export function BoardCanvas({ view }: BoardCanvasProps) {
     }
 
     if (state.phase === "turning_point" && state.subPhase === "firefight") {
+      if (view.moveMode === "onslaught_charge" && view.highlights.focusActorId !== null) {
+        const hit = findOperativeAtPoint(view, point);
+        const onslaughtTarget =
+          hit !== null &&
+          view.highlights.targets.some(
+            (t) => t.targetId === hit.id && t.kinds.includes("onslaught_charge"),
+          );
+        if (hit && onslaughtTarget) {
+          s.boardClick(point);
+          return;
+        }
+      }
       if (view.moveMode !== null && view.highlights.focusActorId !== null) {
         dragRef.current = { mode: "move", pointerId: e.pointerId, moved: false, measureFrom: null };
         try {

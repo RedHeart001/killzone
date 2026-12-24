@@ -1,4 +1,7 @@
-import { circleFitsInZone, distance } from "../geometry";
+import {
+  circleFitsInZone,
+  distance,
+} from "../geometry";
 import { approvedOpsCandidates } from "./approvedOpsCandidates";
 import {
   breach,
@@ -18,6 +21,7 @@ import {
   hatchwayFight,
   initiateTransmission,
   onGuardInterrupt,
+  onslaughtCharge,
   operateHatch,
   opticsAction,
   passCommandReroll,
@@ -28,13 +32,22 @@ import {
   setOrder,
   shoot,
   skipCounteract,
+  skipDevastatingOnslaught,
   skipGuard,
   skipUnendingBloodshed,
   skipWrathOfVengeance,
   startDeployment,
 } from "../engine/actions";
 import { hasAodAbility, hasLegionaryAbility, opticsActiveFor } from "../engine/abilities";
-import { findOperative, isCounteractWindow, otherTeam, overlapsAt } from "../engine/engine";
+import {
+  DEVASTATING_ONSLAUGHT_RANGE_IN,
+  findOperative,
+  inControlRange,
+  isCounteractWindow,
+  isDevastatingOnslaughtTarget,
+  otherTeam,
+  overlapsAt,
+} from "../engine/engine";
 import { BOARD_EDGES, type BoardEdge } from "../engine/dropZone";
 import type { RuleParams } from "../engine/params";
 import type { Action, GameState, Operative, Point, TeamId } from "../engine/types";
@@ -466,6 +479,58 @@ function deployCandidates(state: GameState, out: Enumerator, params: RuleParams)
   }
 }
 
+function devastatingOnslaughtCandidates(
+  state: GameState,
+  out: Enumerator,
+  params: RuleParams,
+): void {
+  const window = state.pendingDevastatingOnslaught;
+  if (!window) return;
+  // 候选只交真正可执行的动作：起点在敌方 CR、传送 pad 缺失/被占用等由引擎统一判定。
+  const addLegal = (action: Action): void => {
+    if (action.canExecute(state, { params })) out.push(action);
+  };
+  out.push(
+    skipDevastatingOnslaught(
+      window.team,
+      `skipDevastatingOnslaught:${window.team}`,
+    ),
+  );
+  const butcher = findOperative(state, window.operativeId);
+  if (!butcher) return;
+  const targets = state.operatives.filter((op) => isDevastatingOnslaughtTarget(butcher, op));
+  if (targets.length === 0) return;
+  const points = chargePositions(state, butcher, DEVASTATING_ONSLAUGHT_RANGE_IN, params);
+  for (const target of targets) {
+    let i = 0;
+    for (const p of points) {
+      const moved = { ...butcher, position: p };
+      if (!inControlRange(state, moved, target, params.controlRangeIn)) continue;
+      addLegal(
+        onslaughtCharge(
+          butcher.id,
+          target.id,
+          p,
+          params,
+          `onslaught:${butcher.id}:${target.id}:${i++}`,
+        ),
+      );
+    }
+    if (state.teleportPads.length === 2) {
+      addLegal(
+        onslaughtCharge(
+          butcher.id,
+          target.id,
+          butcher.position,
+          params,
+          `onslaughtTeleport:${butcher.id}:${target.id}`,
+          { teleport: true },
+        ),
+      );
+    }
+  }
+}
+
 function firefightCandidates(
   state: GameState,
   out: Enumerator,
@@ -473,6 +538,10 @@ function firefightCandidates(
   team: TeamId | null,
 ): void {
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") return;
+  if (state.pendingDevastatingOnslaught !== undefined) {
+    devastatingOnslaughtCandidates(state, out, params);
+    return;
+  }
   if (state.pendingTiltingShields !== undefined) {
     // AI 不主动使用一次性装备响应；确定性放弃 TILTING SHIELDS 窗口，由人类经 UI/动作入口使用。
     out.push(

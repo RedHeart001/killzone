@@ -26,6 +26,7 @@ import {
   inferTeamsFromState,
   legalActionsFor,
   llmIntentWindow,
+  isDevastatingOnslaughtTarget,
   matchTeamsLabel,
   maxEquipmentSelections,
   measureLine,
@@ -1870,17 +1871,31 @@ export function setActiveTool(state: UiState, tool: BoardTool): UiState {
 
 export function selectOperative(state: UiState, id: string | null): UiState {
   if (id === null) {
-    return { ...state, selectedOperativeId: null, selectedTargetId: null, error: null };
+    return {
+      ...state,
+      selectedOperativeId: null,
+      selectedTargetId: null,
+      moveMode: state.moveMode === "onslaught_charge" ? null : state.moveMode,
+      movePreview: null,
+      error: null,
+    };
   }
   const exists = state.session.state.operatives.some((o) => o.id === id);
   if (!exists) return state;
   if (state.selectedOperativeId === id && state.selectedTargetId === null) {
-    return { ...state, selectedOperativeId: null, error: null };
+    return {
+      ...state,
+      selectedOperativeId: null,
+      moveMode: state.moveMode === "onslaught_charge" ? null : state.moveMode,
+      movePreview: null,
+      error: null,
+    };
   }
   return {
     ...state,
     selectedOperativeId: id,
     selectedTargetId: null,
+    moveMode: state.moveMode === "onslaught_charge" ? null : state.moveMode,
     movePreview: null,
     deployPreview: null,
     error: null,
@@ -1889,15 +1904,77 @@ export function selectOperative(state: UiState, id: string | null): UiState {
 
 export function selectTarget(state: UiState, id: string | null): UiState {
   const nextId = id !== null && state.selectedTargetId === id ? null : id;
+  if (state.moveMode === "onslaught_charge" && nextId === null) {
+    return {
+      ...state,
+      selectedTargetId: null,
+      moveMode: null,
+      movePreview: null,
+      error: null,
+    };
+  }
   return {
     ...state,
     selectedTargetId: nextId,
+    movePreview: null,
     error: null,
   };
 }
 
+/** 只有存在引擎认可的冲锋落点，才进入目标落点交互模式。 */
+function hasOnslaughtLanding(state: UiState, targetId: string): boolean {
+  return legalActionsFor(state.session.state, state.session.params).some((action) => {
+    const spec = actionSpecOf(action);
+    return spec?.kind === "onslaught_charge" && spec.targetId === targetId;
+  });
+}
+
 export function setMoveMode(state: UiState, kind: MovePreviewKind | null): UiState {
+  if (kind === "onslaught_charge") {
+    const game = state.session.state;
+    const window = game.pendingDevastatingOnslaught;
+    if (!window) {
+      return rejectWithLog(state, "移动模式被拒绝", "当前没有 Devastating Onslaught 响应窗口");
+    }
+    if (state.moveMode === "onslaught_charge") {
+      return {
+        ...state,
+        moveMode: null,
+        selectedTargetId: null,
+        movePreview: null,
+        error: null,
+      };
+    }
+    const butcher = game.operatives.find((o) => o.id === window.operativeId);
+    const target = state.selectedTargetId
+      ? game.operatives.find((o) => o.id === state.selectedTargetId)
+      : undefined;
+    if (!butcher || !target || !isDevastatingOnslaughtTarget(butcher, target)) {
+      return rejectWithLog(
+        state,
+        "移动模式被拒绝",
+        `请先在棋盘上点选 ${window.operativeId} 的 2″ 内合格敌方目标`,
+      );
+    }
+    if (!hasOnslaughtLanding(state, target.id)) {
+      return rejectWithLog(
+        state,
+        "移动模式被拒绝",
+        `所选目标 ${target.id} 暂时没有合法的冲锋落点`,
+      );
+    }
+    return {
+      ...state,
+      activeTool: "select",
+      moveMode: "onslaught_charge",
+      movePreview: null,
+      deployPreview: null,
+      measureResult: null,
+      error: null,
+    };
+  }
   const nextKind = kind !== null && state.moveMode === kind ? null : kind;
+  const leavingOnslaught = state.moveMode === "onslaught_charge" && nextKind === null;
   return {
     ...state,
     activeTool: nextKind === null ? state.activeTool : "select",
@@ -1905,7 +1982,7 @@ export function setMoveMode(state: UiState, kind: MovePreviewKind | null): UiSta
     movePreview: null,
     deployPreview: null,
     measureResult: nextKind === null ? state.measureResult : null,
-    selectedTargetId: nextKind === null ? state.selectedTargetId : null,
+    selectedTargetId: nextKind === null && !leavingOnslaught ? state.selectedTargetId : null,
     error: null,
   };
 }
@@ -1978,6 +2055,9 @@ export function commitDeployPreview(state: UiState): UiState {
 function resolveMoveActorId(state: UiState): string | null {
   const s = state.session.state;
   if (state.moveMode === "finish_move" && s.pendingMove !== null) return s.pendingMove.actorId;
+  if (state.moveMode === "onslaught_charge") {
+    return s.pendingDevastatingOnslaught?.operativeId ?? null;
+  }
   if (s.activeOperativeId !== null) return s.activeOperativeId;
   return state.selectedOperativeId;
 }
@@ -1995,7 +2075,14 @@ export function previewMoveAt(state: UiState, point: Point): UiState {
       error: null,
     };
   }
-  const preview = previewMove(game, actorId, kind, point, params);
+  const preview = previewMove(
+    game,
+    actorId,
+    kind,
+    point,
+    params,
+    kind === "onslaught_charge" ? state.selectedTargetId : undefined,
+  );
   return {
     ...state,
     movePreview: preview,
@@ -2093,6 +2180,41 @@ export function boardClick(state: UiState, point: Point): UiState {
 
   const view = viewOf(state);
   const focusActorId = view.highlights.focusActorId;
+  const onslaughtWindow = game.pendingDevastatingOnslaught;
+
+  if (onslaughtWindow !== undefined) {
+    const hit = findOperativeAtPoint(view, point);
+    const onslaughtTarget =
+      hit !== null &&
+      view.highlights.targets.find(
+        (t) => t.targetId === hit.id && t.kinds.includes("onslaught_charge"),
+      ) !== undefined;
+    if (hit && onslaughtTarget) {
+      if (state.moveMode === "onslaught_charge" && state.selectedTargetId === hit.id) {
+        return {
+          ...state,
+          selectedTargetId: null,
+          moveMode: null,
+          movePreview: null,
+          error: null,
+        };
+      }
+      if (!hasOnslaughtLanding(state, hit.id)) {
+        const rejected = rejectWithLog(state, "冲锋目标被拒绝", `目标 ${hit.id} 暂时没有合法的冲锋落点`);
+        return { ...rejected, selectedTargetId: hit.id, moveMode: null, movePreview: null };
+      }
+      return {
+        ...state,
+        activeTool: "select",
+        selectedTargetId: hit.id,
+        moveMode: "onslaught_charge",
+        movePreview: null,
+        deployPreview: null,
+        error: null,
+        notice: null,
+      };
+    }
+  }
 
   if (state.moveMode !== null && focusActorId !== null) {
     const previewed = previewMoveAt(state, point);

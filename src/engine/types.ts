@@ -53,6 +53,7 @@ export const ACTION_KINDS = [
   "dash",
   "fall_back",
   "charge",
+  "onslaught_charge", // BUTCHER DEVASTATING ONSLAUGHT 免费受限 Charge（[LG] p.2，Stage 69 §77）
   "shoot",
   "fight",
   "guard",
@@ -87,6 +88,7 @@ export const ACTION_KINDS = [
   "firefight_ploy", // 使用一个 firefight ploy（actorId 为阵营 id）
   "counteract", // 对方无 ready 干员时，选一名 expended 且 Engage（或有例外）的友方开始反制
   "skip_counteract", // 放弃本次 counteract 机会（或取消尚未做动作的反制）
+  "skip_devastating_onslaught", // 放弃 BUTCHER DEVASTATING ONSLAUGHT 响应窗口（[LG] p.2）
 ] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
@@ -685,6 +687,21 @@ export interface PendingWrathOfVengeanceState {
 export type PendingRollWindowState = PendingShootRollWindow | PendingFightRollWindow;
 
 /**
+ * DEVASTATING ONSLAUGHT（[LG] p.2，Stage 69 §77）第二段响应窗口：
+ * 敌方干员激活或反制结束时，友方 BUTCHER 可选一名 2″ 内敌方干员并做一次免费 Charge
+ * （可把 Conceal 改为 Engage、最多移动 2″、必须停在所选目标 control range 内），或放弃。
+ * 可选键：仅在满足触发条件时写入，关闭即删除；旧状态不含该键。
+ */
+export interface PendingDevastatingOnslaughtState {
+  /** 响应方阵营（本次响应的决定方）。 */
+  team: TeamId;
+  /** 获得本次机会的 BUTCHER 干员 id。 */
+  operativeId: string;
+  /** 刚刚结束激活或反制的敌方阵营，用于窗口关闭后继续原交接。 */
+  lastActorTeam: TeamId;
+}
+
+/**
  * TILTING SHIELDS（[AOD] p.8, p.10，Stage 66 补齐）响应窗口：
  * 友方 ANGEL OF DEATH 干员 fighting 或 retaliating 时，在对手掷出攻击骰之后、任何重掷之前，
  * 该阵营可使用装备（每 TP 一次）使对手本序列攻击骰结果 <6 不能保留为 critical success。
@@ -793,6 +810,11 @@ export interface GameState {
    * 可选键：只在失能的 LEGIONARY KHORNE 尚有未结算成功、CP 足够且本 TP 未用时写入。
    */
   pendingUnendingBloodshed?: PendingUnendingBloodshedState;
+  /**
+   * DEVASTATING ONSLAUGHT 第二段响应窗口（[LG] p.2，Stage 69 §77）。可选键：
+   * 仅在敌方激活/反制结束且响应方 BUTCHER 在场、2″ 内有合格目标时写入。
+   */
+  pendingDevastatingOnslaught?: PendingDevastatingOnslaughtState;
   /**
    * WRATH OF VENGEANCE（[AOD] p.7，Stage 65 §71）：反制首动作后的响应窗口（可选）。
    * 与 `wrathExtraAction` 互斥；只在满足条件时写入，旧状态不含该键。
@@ -1009,6 +1031,18 @@ export type ActionSpec =
       /** 仅 Reposition / Dash 可带：途中 Operate Hatch（[TW] p.3）。 */
       hatch?: { accessPointId: string; waypoint: Point };
     }
+  | {
+      /**
+       * DEVASTATING ONSLAUGHT 免费受限 Charge（[LG] p.2，Stage 69 §77）：targetId 为本次所选目标，
+       * 落点必须在其 control range 内；非传送移动硬上限 2″。
+       */
+      id: string;
+      kind: "onslaught_charge";
+      actorId: string;
+      targetId: string;
+      to: Point;
+      teleport?: true;
+    }
   | { id: string; kind: "finish_move" | "deploy"; actorId: string; to: Point }
   | {
       id: string;
@@ -1152,6 +1186,7 @@ export type ActionSpec =
         | "optics"
         | "unleash_daemon"
         | "skip_counteract"
+        | "skip_devastating_onslaught"
         | "pass_gambit"
         | "start_deployment"
         | "roll_initiative";

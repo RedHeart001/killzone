@@ -35,6 +35,7 @@ import {
 import {
   addCp,
   advanceTurn,
+  advanceTurnWithoutOnslaught,
   aodCaptainInKillzone,
   applyAplPenalty,
   astartesExtraShootAp,
@@ -44,12 +45,15 @@ import {
   auspexTriggerError,
   emptyTeamRecord,
   enemiesInControlRange,
+  DEVASTATING_ONSLAUGHT_RANGE_IN,
   enterTurningPoint,
   expireAplPenaltiesOnActivationEnd,
   expireStunOnActivationEnd,
+  finishDevastatingOnslaughtWindow,
   findOperative,
   firefightPloyCpCost,
   firefightPloyTriggerError,
+  isDevastatingOnslaughtTarget,
   malignantAuraTriggerError,
   shockAssaultTriggerError,
   inControlRange,
@@ -652,6 +656,159 @@ export function charge(
       }
       const next = cloneState(state);
       findOperative(next, actorId)!.position = to;
+      return next;
+    },
+  };
+}
+
+/**
+ * DEVASTATING ONSLAUGHT 免费 Charge（[LG] p.2，Stage 69 §77）的规则校验（不含窗口 spec 形状）。
+ * 按独立免费动作口径：只保留 Charge 本体约束（起点、落点、2″ 硬上限、所选目标 control range、
+ * 传送），不继承 BUTCHER 自己上次激活/反制的移动/Heavy/减费 Breach 限制；Conceal 可改为 Engage。
+ */
+function onslaughtChargeError(
+  state: GameState,
+  actorId: string,
+  targetId: string,
+  to: Point,
+  params: RuleParams,
+  teleport: boolean,
+): string | null {
+  if (state.legionaryAbilities !== true) return "DEVASTATING ONSLAUGHT 未启用";
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
+    return "DEVASTATING ONSLAUGHT 只在 Firefight 子阶段合法";
+  }
+  const window = state.pendingDevastatingOnslaught;
+  if (!window) return "当前没有 Devastating Onslaught 响应窗口";
+  if (window.operativeId !== actorId) {
+    return `当前 Devastating Onslaught 响应窗口属于 ${window.operativeId}（${window.team}）`;
+  }
+  const op = findOperative(state, actorId);
+  if (!op) return `找不到干员 ${actorId}`;
+  if (op.team !== window.team) return `${actorId} 不属于响应方 ${window.team}`;
+  if (!op.deployed) return `${op.id} 尚未部署`;
+  if (op.woundsCurrent <= 0) return `${op.id} 已失能`;
+  if (!op.keywords.includes("BUTCHER") || !hasLegionaryAbility(op, "devastating_onslaught")) {
+    return "DEVASTATING ONSLAUGHT 只能由 BUTCHER 干员使用";
+  }
+  const target = findOperative(state, targetId);
+  if (!isDevastatingOnslaughtTarget(op, target)) {
+    return `目标 ${targetId} 必须是 2″ 内已部署且存活的敌方干员`;
+  }
+  if (
+    enemiesInControlRange(state, op, params.controlRangeIn).length > 0 &&
+    !tacticAllowsChargeInControlRange(op)
+  ) {
+    return `${op.id} 不能在敌方 control range 内开始 Charge`;
+  }
+  if (teleport) {
+    const t = teleportResult(state, actorId, params);
+    if (!t) return `${op.id} 无法执行传送`;
+    const targetAfter = findOperative(t.finalState, targetId);
+    if (
+      !targetAfter ||
+      targetAfter.team === op.team ||
+      !targetAfter.deployed ||
+      targetAfter.woundsCurrent <= 0
+    ) {
+      return `传送后目标 ${targetId} 不再合格`;
+    }
+    if (!inControlRange(t.finalState, t.finalActor, targetAfter, params.controlRangeIn)) {
+      return `传送后必须停在所选目标 ${targetId} 的 control range 内`;
+    }
+    return null;
+  }
+  if (distance(op.position, to) > DEVASTATING_ONSLAUGHT_RANGE_IN + 1e-9) {
+    return `Devastating Onslaught 移动不能超过 ${DEVASTATING_ONSLAUGHT_RANGE_IN}″`;
+  }
+  if (!placeable(state, op, to, params)) return "落点不可放置";
+  if (!teleportPadSpaceAvailable(state, op.id, to)) return "落点所在的 teleport pad 已被占用";
+  const moved = { ...op, position: to };
+  if (
+    !inControlRange(
+      { ...state, operatives: [moved, target] },
+      moved,
+      target,
+      params.controlRangeIn,
+    )
+  ) {
+    return `必须停在所选目标 ${targetId} 的 control range 内`;
+  }
+  return null;
+}
+
+/**
+ * DEVASTATING ONSLAUGHT 免费 Charge（[LG] p.2，Stage 69 §77）：0AP、不写激活/反制台账。
+ * 成功后若原 order 为 Conceal 则持久改为 Engage，清除 onGuard，关闭窗口并继续原回合交接。
+ */
+export function onslaughtCharge(
+  actorId: string,
+  targetId: string,
+  to: Point,
+  params: RuleParams,
+  id = `onslaught_charge:${actorId}:${targetId}`,
+  opts: MoveActionOptions = {},
+): Action {
+  const teleport = opts.teleport === true;
+  const spec: ActionSpec = {
+    id,
+    kind: "onslaught_charge",
+    actorId,
+    targetId,
+    to: { ...to },
+    ...(teleport ? { teleport: true as const } : {}),
+  };
+  return {
+    id,
+    kind: "onslaught_charge",
+    actorId,
+    cost: { ap: 0 },
+    spec,
+    canExecute(state) {
+      return onslaughtChargeError(state, actorId, targetId, to, params, teleport) === null;
+    },
+    apply(state, ctx2) {
+      let next = cloneState(state);
+      const error = onslaughtChargeError(next, actorId, targetId, to, ctx2.params, teleport);
+      if (error !== null) return { aborted: true, reason: error };
+      if (teleport) {
+        const plan = planTeleport(next, actorId, ctx2.params);
+        if (!plan.ok) return { aborted: true, reason: plan.reason };
+        next = withTeleportApplied(next, actorId, plan);
+      } else {
+        findOperative(next, actorId)!.position = { ...to };
+      }
+      const actor = findOperative(next, actorId)!;
+      if (actor.order === "conceal") actor.order = "engage";
+      actor.onGuard = false;
+      finishDevastatingOnslaughtWindow(next, ctx2.params, { refreshObjectives: true });
+      return next;
+    },
+  };
+}
+
+/** 放弃 DEVASTATING ONSLAUGHT 响应窗口（0AP/0CP）：不改位置/order/移动记录，按原交接继续。 */
+export function skipDevastatingOnslaught(
+  teamId: string,
+  id = `flow:skipDevastatingOnslaught:${teamId}`,
+): Action {
+  const spec: ActionSpec = { id, kind: "skip_devastating_onslaught", actorId: teamId };
+  return {
+    id,
+    kind: "skip_devastating_onslaught",
+    actorId: teamId,
+    cost: { ap: 0 },
+    spec,
+    canExecute(state) {
+      return state.teams.includes(teamId) && state.pendingDevastatingOnslaught?.team === teamId;
+    },
+    apply(state, ctx2) {
+      const next = cloneState(state);
+      const window = next.pendingDevastatingOnslaught;
+      if (!window || window.team !== teamId) {
+        return { aborted: true, reason: "当前 Devastating Onslaught 响应窗口不属于该阵营" };
+      }
+      finishDevastatingOnslaughtWindow(next, ctx2.params, { refreshObjectives: false });
       return next;
     },
   };
@@ -1700,7 +1857,7 @@ export function skipCounteract(teamId: string, id = `skipCounteract:${teamId}`):
     canExecute: (state) => state.activeTeam === teamId,
     apply(state, ctx) {
       const next = cloneState(state);
-      advanceTurn(next, ctx.params, teamId);
+      advanceTurnWithoutOnslaught(next, ctx.params, teamId);
       return next;
     },
   };

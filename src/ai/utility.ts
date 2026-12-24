@@ -952,6 +952,7 @@ export function scoreAction(obs: Observation, action: Action, weightsOverride?: 
     case "dash":
     case "fall_back":
     case "charge":
+    case "onslaught_charge":
     case "finish_move": {
       if (!actor) break;
       scoreMovelike(obs, action, actor, score);
@@ -976,6 +977,7 @@ export function scoreAction(obs: Observation, action: Action, weightsOverride?: 
       break;
     }
     case "skip_counteract":
+    case "skip_devastating_onslaught":
     case "skip_wrath_of_vengeance":
     case "use_tilting_shields":
     case "decline_tilting_shields":
@@ -1048,6 +1050,7 @@ const KIND_PRIORITY: Record<ActionKind, number> = {
   on_guard_interrupt: 96,
   counteract: 90,
   charge: 80,
+  onslaught_charge: 80,
   finish_move: 75,
   reposition: 70,
   dash: 68,
@@ -1067,6 +1070,7 @@ const KIND_PRIORITY: Record<ActionKind, number> = {
   decline_tilting_shields: 5,
   pass_command_reroll: 5,
   skip_counteract: 5,
+  skip_devastating_onslaught: 5,
   roll_initiative: 5,
   start_deployment: 5,
   choose_drop_zone: 5,

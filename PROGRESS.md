@@ -1,11 +1,25 @@
 # KillZone Local 项目进度记录
 
-> 更新时间：2026-12-23
-> 当前里程碑：M9 / v4 打磨阶段 · Approved Ops 2026 合成规则内核已验收（S3-1/S3-2）
-> 最新代码提交：`56c70dd`（feat：Approved Ops 2026 合成内核；随后 docs 记录回填）；Stage 68 为 `6261f6b`
+> 更新时间：2026-12-24
+> 当前里程碑：M9 / v4 打磨阶段 · Stage 69 Legionaries BUTCHER「Devastating Onslaught」第二段已验收
+> 最新代码提交：`待回填`（feat：Stage 69 免费响应 Charge）；前序 AO 为 `56c70dd`，Stage 68 为 `6261f6b`
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
-## 最新完成：Approved Ops 2026 合成规则内核（S3-1/S3-2，2026-12-23）
+## 最新完成：Stage 69（Legionaries BUTCHER · DEVASTATING ONSLAUGHT，2026-12-24）
+
+> 按已确认的 `PLAN.md` §11 与官方 `[LG]` p.2 全文实施；只接通第二段响应 Charge，不改其他能力、队伍、地图或 Tac。规则口径详见 [`rules-notes.md`](./rules-notes.md) §77。
+
+- **官方来源与范围**：本地官方 Legionaries PDF（Last Updated 28/10/2026）p.2 的 BUTCHER 卡完整印有第二段：敌方干员每次激活或反制结束后，可选此干员 2″ 内一名敌方干员，执行一次免费 Charge（可将自身令改为 Engage），但不能移动超过 2″，且必须停在所选目标 control range 内。p.10–11 勘误未改写该段。旧 §75.7 的“BattleScribe/字形乱码待核”只是本地解析文本的问题，本轮移除 `implemented:false`，并保留第一段“敌方不能 assist”。仅在 `legionaryAbilities === true` 且干员带 BUTCHER 时生效，不冒称实现其他未接入能力。
+- **触发与交接**：`src/engine/engine.ts` 在真正结束敌方激活或反制时统一检查；`endActivation`、普通 counteraction、on guard 打断后结束、skipWrath 真正交接及 AO counteraction 收尾均可触发，`skipCounteract` 明确排除。仅存活/已部署且 `baseGap <= 2″` 的敌方符合目标资格，不要求可见；同队取首个真正有目标的 BUTCHER。窗口以 `pendingDevastatingOnslaught: { team, operativeId, lastActorTeam }` 暂停交接且与其他窗口互斥；成功 Charge 后刷新 objective controller，skip 只关闭窗口并继续交接，不移动/不刷新控制，不重复结束 TP。
+- **独立免费 Charge**：`onslaught_charge` 为 0AP，不写 AP/`actionsUsed`/`activationState` 台账；不继承自己的 Heavy、减费 Breach、本次激活已 Reposition/Dash/Fall Back 等历史限制，也不清除这些历史字段。仍校验起点不在敌方 control range（既有 MOBILE 等 tactic 例外保留）、终点可放置、普通移动位移上限精确 2″（`1e-9` 仅浮点容差）、最终在所选目标 control range；默认 Engage 写回持久、清除 onGuard。合法 Teleport pad 是独立分支，沿用两 pad/占用/每次一次规则，不叠加 2″ 位移上限但最终仍须在所选定目标 CR。`skip_devastating_onslaught` 仅关闭窗口。另补 QUICKSILVER SPEED 成功后记录 `movedThisTp`。
+- **ActionSpec、快照、回放与 AI**：`src/engine/actions.ts`、`types.ts`、`actionSpec.ts`、`snapshot.ts` 加两动作及可选窗口形状/互斥校验，非法 spec/窗口拒绝，窗口可存入快照并确定性重放。`src/ai/candidates.ts` 仅将 `canExecute` 合法且带合法落点/传送的 Charge 与 skip 交评分；无合法落点时仍生成合法 skip，`driver.ts`/`utility.ts` 认识响应窗口。无新依赖、无生产任务注册表或真实地图数据修改。
+- **UI 与已知边界**：`src/ui/engineBridge.ts`、`viewModel.ts`、`gameController.ts`、`BoardCanvas.tsx`、`ActionPanel.tsx` 接入选目标、落点预览、原因显示、执行/取消与放弃。普通落点预览/点击可执行合法直达 Charge；合法 Teleport pad 分支目前只有 `teleport:true` ActionSpec 重建与控制器提交验收，**不提供独立传送预览按钮**；不是完整传送点击体验，未声称实现。
+- **测试矩阵**：新增 `tests/stage69DevastatingOnslaught.test.ts` **31 项**（数据/开关 5、回放快照与独立 Charge/AI 集成回归 7、响应窗口与候选 3、免费 Charge 结算 4、反制结束与交接 4、落点/control range/pad 3、传送分支 3、previewMove 2）与 `tests/stage69OnslaughtUi.test.tsx` **22 项**（jsdom 选目标/高亮/预览原因/取消/切换/放弃、store dispatch、Teleport ActionSpec 控制器、MOBILE、ActionPanel）。扩展 `tests/m9LegionaryAbilities.test.ts` 数据断言与 `tests/approvedOpsAi.test.ts` 轨迹长度。覆盖活/未部署/Butcher 无目标/2″ 边界、0AP 与状态保持、失败回滚、on guard/Wrath/AO、独立 Charge 不继承限制、成功刷新控制、ActionSpec 往返/坏字段、快照往返及坏窗口、逐步 replay、AI 直接评分/确定性选择/无合法落点 skip 等；旧 `pnpm test` 951 项全部保留。
+- **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **100 个测试文件 / 1004 项全部通过**（Stage 69 新增 53 项 + 原 951 项）；`pnpm build` 通过（Next.js 16.5.3）；`git diff --check` 通过（仅 LF/CRLF 提示）。验收通过后才回填本节。
+- **冻结基线**：开放对战冻结回放仍 **133 步**，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。AO 简化合法 AI seed `ao-lead-ai-probe` 因新窗口自然出现 skip，由 **274 → 276 步**；终局哈希仍为 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`，`tests/approvedOpsAi.test.ts` 仅更新步骤数。未改 AO 274 步旧基线记录的含义：那是 AO 交付时、尚未启用本窗口前的历史记录。
+- **提交**：`待回填`（feat，代码/测试/规则笔记/PROGRESS 同提交；随后 docs 提交回填哈希与 header HEAD 并推送 `origin/main`）。
+
+## 前序完成：Approved Ops 2026 合成规则内核（S3-1/S3-2，2026-12-23）
 
 > 用户接受二手规则证据作为明确标注的工程基线，并批准先完成 P0→P4（合成地图/军表）、验收通过后才回填进度。真实地图/特殊地形仍不做；不是官方规则认证。口径、证据、校正与未决项以 `rules-notes.md` §76 为准，旧 NO-GO 历史保留在下方与 `PLAN.md` §10。
 
@@ -55,10 +69,10 @@
 | 检查项 | 状态 |
 |---|---|
 | `pnpm typecheck` | 通过 |
-| `pnpm test` | **98 个测试文件 / 951 项全部通过**（含 Approved Ops 2026 合成内核 62 项；原 Stage 68 为 91 / 889） |
+| `pnpm test` | **100 个测试文件 / 1004 项全部通过**（Stage 69 新增 53 项：引擎/集成 31 + UI 22；AO 62 项与其余回归保留） |
 | `pnpm build` | 通过（Next.js 生产构建） |
 | 冻结旧回放回归 | 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`（AO 后不变） |
-| AO 合成基线 | `ao-lead-ai-probe` 简化 AI 274 步；终局哈希 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`；自然候选 seed/重放见最新完成 |
+| AO 合成基线 | Stage 69 后 `ao-lead-ai-probe` 简化 AI **276 步**（交付 AO 时为 274 步）；终局哈希仍为 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`；自然候选 seed/重放见前序 AO 完成记录 |
 | 网络测试约束 | 测试不联网，http/LLM 调用均注入 `fetchImpl` / provider 打桩 |
 | 数据边界 | 官方 PDF 与 `data/sources/`、`data/parsed/` 均已 gitignore，不入库、不分发 |
 

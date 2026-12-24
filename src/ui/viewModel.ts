@@ -1,5 +1,6 @@
 import {
   BOARD_EDGES,
+  DEVASTATING_ONSLAUGHT_RANGE_IN,
   SHOCKWAVE_TOKEN,
   actionCostFor,
   approvedOpsTitle,
@@ -15,6 +16,7 @@ import {
   maxEquipmentSelections,
   inCounteractWindow,
   inferTeamsFromState,
+  isDevastatingOnslaughtTarget,
   legalActionsFor,
   llmIntentWindow,
   matchTeamsLabel,
@@ -559,6 +561,7 @@ export const MOVE_KIND_LABELS: Record<MovePreviewKind, string> = {
   fall_back: "后撤 Fall Back",
   charge: "冲锋 Charge",
   finish_move: "完成剩余移动",
+  onslaught_charge: "冲锋（Devastating Onslaught）",
 };
 
 export const MOVE_KIND_COLORS: Record<MovePreviewKind, string> = {
@@ -567,6 +570,7 @@ export const MOVE_KIND_COLORS: Record<MovePreviewKind, string> = {
   fall_back: "#fb923c",
   charge: "#f472b6",
   finish_move: "#fde047",
+  onslaught_charge: "#f472b6",
 };
 
 export const COVER_COLORS: Record<CoverGrade, string> = {
@@ -575,7 +579,14 @@ export const COVER_COLORS: Record<CoverGrade, string> = {
   heavy: "#ef4444",
 };
 
-const MOVE_KINDS: readonly ActionKind[] = ["reposition", "dash", "fall_back", "charge", "finish_move"];
+const MOVE_KINDS: readonly ActionKind[] = [
+  "reposition",
+  "dash",
+  "fall_back",
+  "charge",
+  "finish_move",
+  "onslaught_charge",
+];
 const FLOW_KINDS: readonly ActionKind[] = [
   "start_deployment",
   "choose_drop_zone",
@@ -723,6 +734,10 @@ export function describeAction(action: Action, state: GameState, params: RulePar
       return `后撤 ${actor} → ${pointText(spec.to)}${moveDistanceText(findOp(state, action.actorId), spec.to)}`;
     case "charge":
       return `冲锋 ${actor} → ${pointText(spec.to)}${moveDistanceText(findOp(state, action.actorId), spec.to)}`;
+    case "onslaught_charge":
+      return `Devastating Onslaught 冲锋：${actor} → 目标 ${targetDisplay(state, spec.targetId)} → ${pointText(spec.to)}${moveDistanceText(findOp(state, action.actorId), spec.to)}（免费 0AP · 最多 ${DEVASTATING_ONSLAUGHT_RANGE_IN}″ · 须停在所选目标 control range 内）`;
+    case "skip_devastating_onslaught":
+      return `放弃 Devastating Onslaught（${teamLabel(action.actorId)}，免费）`;
     case "finish_move":
       return `完成剩余移动 ${actor} → ${pointText(spec.to)}${moveDistanceText(findOp(state, action.actorId), spec.to)}`;
     case "deploy":
@@ -921,7 +936,10 @@ export function buildPhaseIndicator(state: GameState, params: RuleParams): Phase
       }
     } else {
       title = `第 ${state.tp} / ${params.turningPoints} TP · 火拼阶段`;
-      if (state.pendingTiltingShields !== undefined) {
+      if (state.pendingDevastatingOnslaught !== undefined) {
+        const pending = state.pendingDevastatingOnslaught;
+        subtitle = `Devastating Onslaught：${operativeLabel(pending.operativeId)} 可选择一个 ${DEVASTATING_ONSLAUGHT_RANGE_IN}″ 内敌方目标，执行免费 Charge（最多 ${DEVASTATING_ONSLAUGHT_RANGE_IN}″，必须停在所选目标 control range 内；Conceal 可改为 Engage），或放弃。`;
+      } else if (state.pendingTiltingShields !== undefined) {
         const window = state.pendingTiltingShields;
         subtitle = `TILTING SHIELDS 响应窗口：${teamLabel(window.turn)} 可在对手掷出攻击骰后、重掷前使用（每 TP 一次，0CP），使对手本序列攻击骰结果 <6 不能保留为 critical success，或放弃。`;
       } else if (state.pendingRollWindow !== undefined) {
@@ -1510,8 +1528,11 @@ export function buildActionBar(
   legalActions: Action[],
   selectedOperativeId: string | null,
   moveMode: MovePreviewKind | null,
+  selectedTargetId: string | null = null,
 ): ActionBarVM {
-  const focusActorId = state.pendingTiltingShields
+  const focusActorId = state.pendingDevastatingOnslaught
+    ? state.pendingDevastatingOnslaught.operativeId
+    : state.pendingTiltingShields
     ? state.pendingTiltingShields.actorId
     : state.pendingRollWindow
     ? state.pendingRollWindow.actorId
@@ -1558,6 +1579,10 @@ export function buildActionBar(
     }
     if (action.kind === "activate") {
       push("order", optionOf(action, index, { group: "order" }));
+      return;
+    }
+    if (action.kind === "skip_devastating_onslaught") {
+      push("onslaught", optionOf(action, index, { group: "onslaught" }));
       return;
     }
     if (
@@ -1624,6 +1649,13 @@ export function buildActionBar(
   } else if (state.phase === "turning_point" && state.subPhase === "strategy" && state.strategyStep === "decide") {
     flowHint = `TP1 双方各 +${params.firstStrategyPhaseCp}CP；之后先手 +${params.laterStrategyPhaseCp.withInitiative}CP、后手 +${params.laterStrategyPhaseCp.withoutInitiative}CP。`;
   }
+  if (state.pendingDevastatingOnslaught !== undefined) {
+    addSection(
+      "onslaught",
+      "Devastating Onslaught",
+      `免费 Charge（0AP）：先点选 ${DEVASTATING_ONSLAUGHT_RANGE_IN}″ 内的合格敌方目标，再点落点（最多 ${DEVASTATING_ONSLAUGHT_RANGE_IN}″，必须停在所选目标 control range 内；Conceal 可改为 Engage），或放弃。`,
+    );
+  }
   addSection("flow", "流程动作", flowHint);
   addSection(
     "approved_ops",
@@ -1676,9 +1708,19 @@ export function buildActionBar(
   addSection("end", "结束激活");
 
   // 移动方式（点选/拖动落点）；目的地标记在棋盘上直接可点。
-  const moveOptions = legalActions.filter(
-    (a) => (focusActorId === null || a.actorId === focusActorId) && MOVE_KINDS.includes(a.kind),
-  );
+  const moveOptions = legalActions.filter((a) => {
+    if (focusActorId !== null && a.actorId !== focusActorId) return false;
+    if (!MOVE_KINDS.includes(a.kind)) return false;
+    if (a.kind === "onslaught_charge") {
+      const spec = actionSpecOf(a);
+      return (
+        selectedTargetId !== null &&
+        spec?.kind === "onslaught_charge" &&
+        spec.targetId === selectedTargetId
+      );
+    }
+    return true;
+  });
   const moveModes: MoveModeVM[] = [];
   const op = findOp(state, focusActorId);
   if (op && moveOptions.length > 0) {
@@ -1692,6 +1734,8 @@ export function buildActionBar(
         maxIn = state.pendingMove
           ? Math.max(0, state.pendingMove.allowanceIn - state.pendingMove.movedIn)
           : 0;
+      } else if (kind === "onslaught_charge") {
+        maxIn = DEVASTATING_ONSLAUGHT_RANGE_IN;
       } else if (kind === "dash") {
         maxIn = Math.min(move, params.dashCapIn, counterCap);
       } else if (kind === "charge") {
@@ -1791,7 +1835,13 @@ export interface BoardHighlightsVM {
 
 function specTargetId(spec: ActionSpec | undefined): string | null {
   if (!spec) return null;
-  if (spec.kind === "shoot" || spec.kind === "fight" || spec.kind === "hatchway_fight" || spec.kind === "on_guard_interrupt") {
+  if (
+    spec.kind === "shoot" ||
+    spec.kind === "fight" ||
+    spec.kind === "hatchway_fight" ||
+    spec.kind === "on_guard_interrupt" ||
+    spec.kind === "onslaught_charge"
+  ) {
     return spec.targetId;
   }
   return null;
@@ -1810,7 +1860,8 @@ function specPoint(spec: ActionSpec | undefined): Point | null {
     spec.kind === "fall_back" ||
     spec.kind === "charge" ||
     spec.kind === "finish_move" ||
-    spec.kind === "deploy"
+    spec.kind === "deploy" ||
+    spec.kind === "onslaught_charge"
   ) {
     return spec.to;
   }
@@ -1886,9 +1937,12 @@ export function buildBoardHighlights(
     }
   }
 
-  // 焦点干员（guard 窗口优先选有打断动作的 guard 干员；否则当前激活干员或选中的干员）
+  // 焦点干员（Devastating Onslaught 窗口优先取 BUTCHER；guard 窗口优先选有打断动作的 guard 干员；
+  // 否则当前激活干员或选中的干员）
   let focusActorId: string | null = null;
-  if (state.guardWindow !== null) {
+  if (state.pendingDevastatingOnslaught !== undefined) {
+    focusActorId = state.pendingDevastatingOnslaught.operativeId;
+  } else if (state.guardWindow !== null) {
     const candidates = legalActions.filter((a) => a.kind === "on_guard_interrupt");
     if (selectedOperativeId && candidates.some((a) => a.actorId === selectedOperativeId)) {
       focusActorId = selectedOperativeId;
@@ -1901,6 +1955,7 @@ export function buildBoardHighlights(
     focusActorId = state.activeOperativeId ?? selectedOperativeId;
   }
   const focusOp = findOp(state, focusActorId);
+  const onslaughtWindow = state.pendingDevastatingOnslaught;
 
   const moveRings: MoveRangeRingVM[] = [];
   const moveTargets: MoveTargetVM[] = [];
@@ -1916,6 +1971,7 @@ export function buildBoardHighlights(
         dash: Math.min(move, params.dashCapIn, counterCap),
         fall_back: Math.min(move, counterCap),
         charge: Math.min(move + params.chargeBonusIn, counterCap),
+        onslaught_charge: DEVASTATING_ONSLAUGHT_RANGE_IN,
         finish_move: state.pendingMove
           ? Math.max(0, state.pendingMove.allowanceIn - state.pendingMove.movedIn)
           : 0,
@@ -1924,6 +1980,14 @@ export function buildBoardHighlights(
       for (const action of moveActions) {
         const kind = action.kind as MovePreviewKind;
         const spec = actionSpecOf(action);
+        if (
+          kind === "onslaught_charge" &&
+          selectedTargetId !== null &&
+          spec?.kind === "onslaught_charge" &&
+          spec.targetId !== selectedTargetId
+        ) {
+          continue;
+        }
         const point = specPoint(spec);
         if (!point) continue;
         const key = `${kind}:${point.x.toFixed(2)},${point.y.toFixed(2)}`;
@@ -1972,6 +2036,14 @@ export function buildBoardHighlights(
         if (!entry.weapons.includes(wname)) entry.weapons.push(wname);
       }
       grouped.set(targetId, entry);
+    }
+    if (onslaughtWindow !== undefined) {
+      for (const op of state.operatives) {
+        if (!isDevastatingOnslaughtTarget(focusOp, op)) continue;
+        const entry = grouped.get(op.id) ?? { kinds: new Set<ActionKind>(), weapons: [], count: 0 };
+        entry.kinds.add("onslaught_charge");
+        if (!grouped.has(op.id)) grouped.set(op.id, entry);
+      }
     }
     for (const [targetId, entry] of grouped) {
       const target = findOp(state, targetId);
@@ -2104,6 +2176,7 @@ export function buildGameView(input: GameViewInput): GameView {
     legalActions,
     input.selectedOperativeId,
     input.moveMode,
+    input.selectedTargetId,
   );
   const highlights = buildBoardHighlights(
     state,

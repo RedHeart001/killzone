@@ -884,13 +884,64 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
       rawPending !== null ||
       guardWindow !== null ||
       state.pendingRollWindow !== undefined ||
-      state.pendingTiltingShields !== undefined
+      state.pendingTiltingShields !== undefined ||
+      state.pendingDevastatingOnslaught !== undefined
     ) {
       throw new SnapshotError(
-        `快照字段 ${path} 存在时不能同时有 pendingMove、guardWindow、pendingRollWindow 或 pendingTiltingShields`,
+        `快照字段 ${path} 存在时不能同时有 pendingMove、guardWindow、pendingRollWindow、pendingTiltingShields 或 pendingDevastatingOnslaught`,
       );
     }
     void actorTeam;
+  }
+
+  // DEVASTATING ONSLAUGHT 响应窗口（[LG] p.2，Stage 69 §77，可选键）
+  if (state.pendingDevastatingOnslaught !== undefined) {
+    const path = "state.pendingDevastatingOnslaught";
+    const pending = recordAt(state.pendingDevastatingOnslaught, path);
+    const team = oneOfAt(pending.team, teams, `${path}.team`);
+    const lastActorTeam = oneOfAt(pending.lastActorTeam, teams, `${path}.lastActorTeam`);
+    if (team === lastActorTeam) {
+      throw new SnapshotError(`快照字段 ${path}.team 不能与 lastActorTeam 相同`);
+    }
+    const operativeId = nonEmptyStringAt(pending.operativeId, `${path}.operativeId`);
+    if (!operativeIds.has(operativeId)) {
+      throw new SnapshotError(`快照字段 ${path}.operativeId 引用了不存在的干员 ${operativeId}`);
+    }
+    const rawOp = operativesRaw.find((o) => isRecord(o) && o.id === operativeId);
+    if (!isRecord(rawOp) || rawOp.team !== team) {
+      throw new SnapshotError(`快照字段 ${path}.team 与干员 ${operativeId} 的阵营不一致`);
+    }
+    if (!Array.isArray(rawOp.keywords) || !(rawOp.keywords as unknown[]).includes("BUTCHER")) {
+      throw new SnapshotError(`快照字段 ${path} 的干员必须是 BUTCHER`);
+    }
+    if (state.legionaryAbilities !== true) {
+      throw new SnapshotError(`快照字段 ${path} 存在时必须启用 state.legionaryAbilities`);
+    }
+    if (phase !== "turning_point" || subPhase !== "firefight") {
+      throw new SnapshotError(`快照字段 ${path} 仅在 firefight 子阶段允许`);
+    }
+    if (activeTeam !== team) {
+      throw new SnapshotError(`快照字段 ${path} 存在时 state.activeTeam 必须等于响应方 ${team}`);
+    }
+    if (state.activeOperativeId !== null || state.counteracting) {
+      throw new SnapshotError(`快照字段 ${path} 存在时不能仍有激活中的干员或处于反制状态`);
+    }
+    if (rawOp.deployed !== true || numberAt(rawOp.woundsCurrent, `${path} operative.woundsCurrent`) <= 0) {
+      throw new SnapshotError(`快照字段 ${path} 的 BUTCHER 必须已部署且存活`);
+    }
+    if (
+      rawPending !== null ||
+      guardWindow !== null ||
+      state.pendingRollWindow !== undefined ||
+      state.pendingTiltingShields !== undefined ||
+      state.pendingWrathOfVengeance !== undefined ||
+      state.wrathExtraAction !== undefined ||
+      state.pendingUnendingBloodshed !== undefined
+    ) {
+      throw new SnapshotError(
+        `快照字段 ${path} 不能与其他响应窗口、pendingMove 或 guardWindow 同时存在`,
+      );
+    }
   }
 
   if (state.pendingWrathOfVengeance !== undefined || state.wrathExtraAction !== undefined) {
@@ -925,9 +976,12 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     if (
       state.pendingRollWindow !== undefined ||
       state.pendingUnendingBloodshed !== undefined ||
-      state.pendingTiltingShields !== undefined
+      state.pendingTiltingShields !== undefined ||
+      state.pendingDevastatingOnslaught !== undefined
     ) {
-      throw new SnapshotError(`快照字段 ${path} 不能与掷骰窗口、失能响应窗口或 TILTING SHIELDS 窗口同时存在`);
+      throw new SnapshotError(
+        `快照字段 ${path} 不能与掷骰窗口、失能响应窗口、TILTING SHIELDS 或 DEVASTATING ONSLAUGHT 窗口同时存在`,
+      );
     }
   }
   if (state.pendingRollWindow !== undefined) {
@@ -1044,9 +1098,14 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     if (phase !== "turning_point" || subPhase !== "firefight") {
       throw new SnapshotError(`快照字段 ${path} 仅在 firefight 子阶段允许`);
     }
-    if (rawPending !== null || guardWindow !== null || state.pendingTiltingShields !== undefined) {
+    if (
+      rawPending !== null ||
+      guardWindow !== null ||
+      state.pendingTiltingShields !== undefined ||
+      state.pendingDevastatingOnslaught !== undefined
+    ) {
       throw new SnapshotError(
-        `快照字段 ${path} 存在时不能同时有 pendingMove、guardWindow 或 pendingTiltingShields`,
+        `快照字段 ${path} 存在时不能同时有 pendingMove、guardWindow、pendingTiltingShields 或 pendingDevastatingOnslaught`,
       );
     }
   }
@@ -1258,7 +1317,8 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
       state.pendingRollWindow !== undefined ||
       state.pendingUnendingBloodshed !== undefined ||
       state.pendingWrathOfVengeance !== undefined ||
-      state.wrathExtraAction !== undefined
+      state.wrathExtraAction !== undefined ||
+      state.pendingDevastatingOnslaught !== undefined
     ) {
       throw new SnapshotError(
         `快照字段 ${path} 不能与其他响应窗口、pendingMove 或 guardWindow 同时存在`,

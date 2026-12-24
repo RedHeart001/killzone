@@ -18,6 +18,7 @@ import {
   infernalPact,
   initiateTransmission,
   onGuardInterrupt,
+  onslaughtCharge,
   operateHatch,
   passCommandReroll,
   passGambit,
@@ -26,6 +27,7 @@ import {
   setOrder,
   shoot,
   skipCounteract,
+  skipDevastatingOnslaught,
   skipGuard,
   skipUnendingBloodshed,
   skipWrathOfVengeance,
@@ -72,6 +74,7 @@ const SPEC_KINDS = [
   "dash",
   "fall_back",
   "charge",
+  "onslaught_charge",
   "finish_move",
   "deploy",
   "shoot",
@@ -102,6 +105,7 @@ const SPEC_KINDS = [
   "unleash_daemon",
   "heroic_leader_combat_doctrine",
   "skip_counteract",
+  "skip_devastating_onslaught",
   "pass_gambit",
   "start_deployment",
   "roll_initiative",
@@ -255,6 +259,33 @@ export function checkActionSpec(raw: unknown): ActionSpecCheck {
       }
       if (raw.hatch !== undefined) c.fail(`action.${kind} 不支持 hatch`);
       spec = { ...spec, to, ...(teleport === true ? { teleport: true } : {}) };
+      break;
+    }
+    case "onslaught_charge": {
+      const allowed = new Set(["id", "kind", "actorId", "targetId", "to", "teleport"]);
+      for (const key of Object.keys(raw)) {
+        if (!allowed.has(key)) c.fail(`action.onslaught_charge 含未知字段 ${key}`);
+      }
+      const targetId = c.nonEmptyString(raw.targetId, "action.targetId");
+      const to = c.point(raw.to, "action.to");
+      const teleport = raw.teleport === undefined ? undefined : raw.teleport;
+      if (teleport !== undefined && teleport !== true) {
+        c.fail("action.teleport 只能缺省或为 true");
+      }
+      spec = {
+        ...spec,
+        targetId,
+        to,
+        ...(teleport === true ? { teleport: true } : {}),
+      };
+      break;
+    }
+    case "skip_devastating_onslaught": {
+      for (const key of Object.keys(raw)) {
+        if (key !== "id" && key !== "kind" && key !== "actorId") {
+          c.fail(`action.skip_devastating_onslaught 只允许带 { id, kind, actorId }（含多余字段 ${key}）`);
+        }
+      }
       break;
     }
     case "finish_move":
@@ -547,6 +578,12 @@ export function actionFromSpec(
       return fallBack(spec.actorId, spec.to, params, spec.id, spec.teleport ? { teleport: true } : {});
     case "charge":
       return charge(spec.actorId, spec.to, params, spec.id, spec.teleport ? { teleport: true } : {});
+    case "onslaught_charge":
+      return onslaughtCharge(spec.actorId, spec.targetId, spec.to, params, spec.id, {
+        ...(spec.teleport ? { teleport: true } : {}),
+      });
+    case "skip_devastating_onslaught":
+      return skipDevastatingOnslaught(spec.actorId, spec.id);
     case "finish_move":
       return finishMove(spec.actorId, spec.to, spec.id);
     case "deploy":

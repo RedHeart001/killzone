@@ -223,7 +223,7 @@ export function ironHaloAvailable(state: GameState, subject: AodAbilitySubject &
 // - CHOSEN → DAEMONIC AURA / SOUL GORGE
 // - ANOINTED → UNLEASH DAEMON
 // - BALEFIRE ACOLYTE → SIPHON LIFE（武器规则挂在 Life Siphon / Fell Dagger 上）
-// - BUTCHER → DEVASTATING ONSLAUGHT（第一条已在 assist.ts 经 BUTCHER 关键词接入）
+// - BUTCHER → DEVASTATING ONSLAUGHT（第一条已在 assist.ts 接入；第二条 Stage 69 §77 响应窗口）
 // - ICON BEARER → ICON BEARER / FAVOURED OF THE DARK GODS（依赖 objective marker，未接入）
 // - SHRIVETALON → VICIOUS REFLEXES / HORRIFYING DISMEMBERMENT / GRISLY MARK（2AP 任务动作，
 //   依赖 objective marker，未接入）

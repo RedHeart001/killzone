@@ -3389,7 +3389,7 @@
 
 ### 75.7 显式未接入（implemented:false，含原因）
 
-- `DEVASTATING ONSLAUGHT` 第二条（BattleScribe 转录：「At the end of each enemy operative's activation or counteraction, you can select an enemy operative within 2"… free Charge action… cannot move more than 2" and must end that move within control range」）：需要「敌方激活/反制结束」响应窗口与 0AP 有限 Charge（≤2″、必须以所选敌方 control range 内结束）——新窗口机制，待后续接入；官方 PDF 字形乱码，该条款待官方卡包核对（KT21 旧版 Butcher 亦有类似条款，转录可信度较高但仍需核对）。第一条（敌方不能 assist）已由 Stage 49 §54 经 BUTCHER 关键词接入。
+> 2026-12-24 更新（Stage 69 §77）：下列 `DEVASTATING ONSLAUGHT` 第二条已按本地官方 [LG] p.2 全文核实并接入，现从显式未接入清单移出；其余未接入项不变。
 - `ICON BEARER`（判定 marker 控制时 APL 视为 +1）与 `FAVOURED OF THE DARK GODS`（Ready step taint marker +1CP）：依赖 objective marker / taint（任务系统 S3 线）。
 - `GRISLY MARK`（2AP 放置 Grisly marker；敌方 Pick Up Marker/任务动作额外 1AP；控制判定敌方 contest APL −1）：依赖 marker 系统。
 
@@ -3476,3 +3476,26 @@
 - **界面**：合成 AO 测试台可从 UI 选 Crit + 当前可用 Tac 开局，`ApprovedOpsPanel` 展示三条轨道与 6VP 上限/终局 Primary、flow、标记/limit/合法任务动作入口；赛前／揭示前不泄露对手秘密 Primary，只有终局揭示后才展示奖励；既有棋盘渲染/操作桥/撤销/快照恢复/战报/回放接 AO 状态。
 - **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **98 文件 / 951 项全部通过**（既有 889 项加 AO 62 项：数据 14、规则内核 35、引擎/UI 冒烟 1、AI 1、UI 5、快照 3、自然四 TP 验收 3）；`pnpm build` 生产构建通过。AO 覆盖含阈值/多级跃升/终局比较、九 Crit、五 Tac、initiative 全流程、重复限制/反制、非法/未实现拒绝、秘密信息隐藏、快照/回放/报告与合法候选四 TP 完赛。独立脚本候选 seed `ao-acceptance-full4` 经 188 步合法候选自然打到 TP4 终局（双轨各 3VP + Primary 各 2VP，5–5 和局；步数含全部 12 次/TP 激活等），重放/中途恢复一致；简化 AI seed `ao-lead-ai-probe` 274 步终局哈希固定为 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`。
 - **兼容回归**：冻结旧回放仍 133 步，终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变；旧 Hivestorm 任务测试全绿；旧状态不写 AO 键，旧任务/开放对战流程未切换。新 AO 哈希只证明此冻结合成基线的确定性，不证明官方规则正确性或真实地图适配。
+
+## 77. Stage 69：Legionaries BUTCHER · DEVASTATING ONSLAUGHT 第二段（2026-12-24）
+
+### 77.1 官方来源与范围
+
+- **官方原文核实**：本地 `[LG]` Legionaries 队伍规则 PDF（Last Updated 28/10/2026）**p.2** 的 BUTCHER 数据卡完整印有第二条：「At the end of each enemy operative's activation or counteraction, you can select an enemy operative within 2" of this operative. This operative can perform a free Charge action (you can change its order to Engage to do so), but it cannot move more than 2" and must end that move within control range of that selected operative.」旧 §75.7 的「字形乱码 B/C 级二手转录」是本地解析文本的口径，不是官方文件缺文；同册勘误 **p.10–11** 未改写该段。`src/data/legionaries.ts` 的 `devastating_onslaught` 因此改为官方已核 `implemented:true`，保留原 `enemy_cannot_assist_while_fighting_or_retaliating` 并新增第二段效果标识。
+- **范围**：只接通第二段；第一段敌方不能 assist 早已由 Stage 49 §54 按 BUTCHER 关键词接入。规则仅在 `legionaryAbilities === true`（开放对战默认开启、AO 沿用）并可确认该干员带 BUTCHER 关键词且具备此能力时生效；冻结旧回放的显式关闭路径不改。不扩张到其他队伍能力、地图、Tac 或 Stage 70。
+
+### 77.2 规则口径与状态机
+
+- **触发**：每名敌方干员真正完成一次激活或反制后，在回合交接前检查。响应方须有已部署、存活、带 BUTCHER 关键词及本能力的干员；目标为 2″ 内已部署存活的敌方干员，按 `baseGap <= 2` 判定，**不要求可见**。同刻多枚合格 BUTCHER 时按干员列表取首名真正有目标的响应者，一次只开一个窗口（正常军表每队一名 BUTCHER）。
+- **唯一合法动作**：`onslaught_charge`（0AP 独立免费 Charge）或 `skip_devastating_onslaught`（0AP/0CP 放弃）。窗口暂停原交接并写 `pendingDevastatingOnslaught`；成功后关闭窗口、刷新 objective control 并完成原交接；放弃只关闭并继续交接，不刷新控制/不产生移动或动作记录。窗口与 `skipCounteract` 的取消不同：**仅真正激活/反制结束触发**；`skipCounteract` 走 `advanceTurnWithoutOnslaught`，不会开门。普通结束激活/反制、`on_guard` 打断后实际结束、`skipWrathOfVengeance` 及 AO 的 `aoAfterCounteractionAction` 交接都走统一 `advanceTurn`。
+- **独立 Charge 的约束**：不能继承该 BUTCHER 自己上次激活/反制的 `movedThisActivation` / 已 Charge / Heavy / Breach 减费 / `actionsUsed` 等限制；仍按 Charge 本体检查起点不可在敌方 control range（既有允许 Charge 入内的 tactic 例外保留）、终点可放置且未占 pad、普通移动直线位移硬上限 2″（`DEVASTATING_ONSLAUGHT_RANGE_IN + 1e-9` 仅浮点容差）、最终位于**所选目标** control range；普通 `Charge` 的 2D6 距离与费用不参与。
+- **传送路径**：沿用既有 Teleport pad 计划（恰好两个 pad、起点 on pad、每次激活/反制限一次、占用交换、pad 赋予的 control range）；传送是完整落点分支，不叠加“最多 2″”的普通位移上限，但传送后仍须位于所选目标 control range。传送落点不可被占用，最终目标须仍存活、已部署且为敌方。
+- **成功写回**：只移动位置，0AP、不写激活/反制动作台账；Conceal 可改为 Engage（持久写回 `order`），清除 `onGuard`，随后在关闭窗口时刷新 objective control。窗口不继承也不改写 `.activatedThisTp` 等正常激活记录；真实响应者在交接完成后按既有回合逻辑行动。
+- **快照/回放**：`PendingDevastatingOnslaughtState` 仅含 `{ team, operativeId, lastActorTeam }`，是可选键。`commit` 在延迟清理前保留窗口、窗口刚关闭时避免重复清理；`ActionSpec` 增加 `onslaught_charge`（id/kind/actorId/targetId/to/可选 teleport）与 `skip_devastating_onslaught`（id/kind/actorId），未知字段拒绝并可从 spec 重建动作。快照校验窗口与 `wrathExtraAction`、`pendingWrathOfVengeance` 等互斥形状，并作为可回放确定性状态哈希的一部分。
+
+### 77.3 实现、界面与验收
+
+- **实现落点**：`src/engine/types.ts`、`actions.ts`（两动作与免费 Charge 校验/写回）、`engine.ts`（触发、暂停/恢复交接及互斥过滤）、`actionSpec.ts`、`snapshot.ts`、`src/data/legionaries.ts`；AI 的 `candidates.ts` / `driver.ts` / `utility.ts` 认识窗口的合法 Charge/放弃；候选枚举以 `canExecute` 排除起点受敌方 control range 限制或传送 pad 不合法的选项，不把不可执行动作交给评分；UI 的 `viewModel.ts`、`engineBridge.ts`、`gameController.ts`、`BoardCanvas.tsx`、`ActionPanel.tsx` 提供选目标、落点预览、执行入口与放弃按钮。无新依赖、无生产数据/任务注册表修改。
+- **UI 已知边界**：普通落点预览/点击只枚举可达的普通移动落点；合法 Teleport pad 落点可经 `onslaught_charge` 的 `teleport:true` ActionSpec 直接重建执行并有引擎/UI 控制器验收，但当前棋盘预览不给独立 teleport 选项，不声称拥有完整传送点击体验。
+- **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **100 文件 / 1004 项全部通过**（Stage 69 新增 `tests/stage69DevastatingOnslaught.test.ts` 31 项、`tests/stage69OnslaughtUi.test.tsx` 22 项，其余 951 项回归）；`pnpm build` 通过。引擎验收覆盖门控/官方数据、真实激活与反制结束、跳过反制不触发、其他交接路线、0AP/Conceal→Engage/不继承旧限制、2″ 边界/互斥/地形 mutual control range、占用 pad、传送/错误原因、`previewMove`、ActionSpec 非法字段/往返、快照与损坏窗口、回放/确定性、AI 候选及多 BUTCHER 选择等。
+- **冻结回归不变**：旧冻结回放仍 133 步、终局哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 不变。AO 简化 AI 同一 seed `ao-lead-ai-probe` 由 274 步变为 **276 步**（新增合法 `skipDevastatingOnslaught` 窗口动作后由候选/驱动自然推进；实际 pending 状态中 skip 种类与 charge 种类由测试验证），终局哈希仍为 `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`；`tests/approvedOpsAi.test.ts` 仅更新步数期望 274→276。AO/旧流程确定性未被本窗口改写，不表示官方全规则认证。

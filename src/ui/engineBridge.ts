@@ -48,8 +48,10 @@ import {
   firefightPloy,
   heroicLeaderCombatDoctrine,
   infernalPact,
+  onslaughtCharge,
   reposition,
   shoot,
+  skipDevastatingOnslaught,
   strategicGambit,
   useTiltingShields,
 } from "../engine/actions";
@@ -63,11 +65,13 @@ import {
   aplRemaining,
   blockingWalls,
   commit,
+  DEVASTATING_ONSLAUGHT_RANGE_IN,
   effectiveApl,
   findOperative,
   inControlRange,
   inCover,
   isCounteractWindow,
+  isDevastatingOnslaughtTarget,
   isVisible,
   legalActions,
   OBJECTIVE_MARKER_RADIUS_IN,
@@ -75,7 +79,7 @@ import {
   SHOCKWAVE_TOKEN,
 } from "../engine/engine";
 import { MARK_OF_CHAOS_KEYWORDS, markOfChaos } from "../engine/marks";
-import { CHAPTER_TACTIC_IDS } from "../engine/chapterTactics";
+import { CHAPTER_TACTIC_IDS, tacticAllowsChargeInControlRange } from "../engine/chapterTactics";
 import { KT3_PARAMS, type RuleParams } from "../engine/params";
 import { appendStep, createReplay, createReplaySession, recordWeights, replayGame } from "../engine/replay";
 import { buildReport, type BattleReport } from "../engine/report";
@@ -153,11 +157,15 @@ export type { Roster };
 export {
   BOARD_EDGES,
   DEFAULT_GAME_SEED,
+  DEVASTATING_ONSLAUGHT_RANGE_IN,
   KT3_PARAMS,
   OBJECTIVE_MARKER_RADIUS_IN,
   SHOCKWAVE_TOKEN,
   defaultOperativeLabel,
+  isDevastatingOnslaughtTarget,
+  onslaughtCharge,
   pointOnBoard,
+  skipDevastatingOnslaught,
 };
 
 /** 默认队伍 id（无任务开放对战不选队伍时的双方）。 */
@@ -1042,7 +1050,13 @@ export function previewDeploy(
   return { point, legal: false, action: null, reason: "该落点不满足部署条件" };
 }
 
-export type MovePreviewKind = "reposition" | "dash" | "fall_back" | "charge" | "finish_move";
+export type MovePreviewKind =
+  | "reposition"
+  | "dash"
+  | "fall_back"
+  | "charge"
+  | "finish_move"
+  | "onslaught_charge";
 
 export interface MovePreview extends ActionPreview {
   kind: MovePreviewKind;
@@ -1054,6 +1068,7 @@ const MOVE_LABELS: Record<MovePreviewKind, string> = {
   fall_back: "后撤",
   charge: "冲锋",
   finish_move: "完成移动",
+  onslaught_charge: "Devastating Onslaught 冲锋",
 };
 
 function enemyControlRangeAt(
@@ -1077,6 +1092,7 @@ function buildMoveAction(
   kind: MovePreviewKind,
   point: Point,
   params: RuleParams,
+  targetId?: string | null,
 ): Action {
   const suffix = `${opId}:${point.x.toFixed(2)},${point.y.toFixed(2)}`;
   switch (kind) {
@@ -1090,6 +1106,14 @@ function buildMoveAction(
       return charge(opId, point, params, `ui:charge:${suffix}`);
     case "finish_move":
       return finishMove(opId, point, `ui:finishMove:${suffix}`);
+    case "onslaught_charge":
+      return onslaughtCharge(
+        opId,
+        targetId ?? "",
+        point,
+        params,
+        `ui:onslaughtCharge:${suffix}:${targetId ?? ""}`,
+      );
   }
 }
 
@@ -1099,6 +1123,7 @@ function moveCapFor(
   kind: MovePreviewKind,
   params: RuleParams,
 ): number {
+  if (kind === "onslaught_charge") return DEVASTATING_ONSLAUGHT_RANGE_IN;
   const move = effectiveMoveIn(op, params, state);
   let base: number;
   switch (kind) {
@@ -1134,6 +1159,7 @@ export function previewMove(
   kind: MovePreviewKind,
   to: Point,
   params: RuleParams,
+  targetId?: string | null,
 ): MovePreview {
   const point = { x: round2(to.x), y: round2(to.y) };
   const op = findOperative(state, actorId);
@@ -1146,7 +1172,17 @@ export function previewMove(
   });
   if (!op) return illegal(`找不到干员 ${actorId}`);
   if (!Number.isFinite(to.x) || !Number.isFinite(to.y)) return illegal("落点坐标非法");
-  const action = buildMoveAction(actorId, kind, point, params);
+  if (kind === "onslaught_charge") {
+    if (state.pendingDevastatingOnslaught === undefined) {
+      return illegal("当前没有 Devastating Onslaught 响应窗口");
+    }
+    if (!targetId) return illegal("请先选择一个 2″ 内的敌方目标");
+    const target = findOperative(state, targetId);
+    if (!isDevastatingOnslaughtTarget(op, target)) {
+      return illegal("所选目标必须是 Devastating Onslaught 的 2″ 内已部署且存活的敌方干员");
+    }
+  }
+  const action = buildMoveAction(actorId, kind, point, params, targetId);
   const ctx: Context = { params };
   const gate = activationGate(state, action, params);
   if (gate !== null) return illegal(gate);
@@ -1154,6 +1190,34 @@ export function previewMove(
   if (!circleFitsOnBoard(point, op.baseRadius, params)) return illegal("基座超出棋盘边界");
   if (action.canExecute(state, ctx)) {
     return { kind, point, legal: true, action, reason: null };
+  }
+
+  if (kind === "onslaught_charge") {
+    if (overlapsAt(state, op.id, point, op.baseRadius)) return illegal("与其他干员基座重叠");
+    const cap = DEVASTATING_ONSLAUGHT_RANGE_IN;
+    if (distance(op.position, point) > cap + 1e-9) {
+      return illegal(`超过 Devastating Onslaught 的 ${cap.toFixed(0)}″ 上限`);
+    }
+    if (
+      enemyControlRangeAt(state, op, op.position, params).length > 0 &&
+      !tacticAllowsChargeInControlRange(op)
+    ) {
+      return illegal("不能从敌方 control range 内开始");
+    }
+    const moved: Operative = { ...op, position: point };
+    const target = targetId ? findOperative(state, targetId) : undefined;
+    if (
+      !target ||
+      !inControlRange(
+        { ...state, operatives: [moved, target] },
+        moved,
+        target,
+        params.controlRangeIn,
+      )
+    ) {
+      return illegal("必须停在所选目标的 control range 内");
+    }
+    return illegal("不满足 Devastating Onslaught 条件（可能受地形、落点或 teleport pad 限制）");
   }
 
   const label = MOVE_LABELS[kind];
@@ -1742,6 +1806,7 @@ export function pendingTeam(state: GameState): TeamId | null {
     return state.activeTeam ?? state.initiative;
   }
   // 响应窗口优先：窗口可能属于非当前激活方（如防守方使用 Command Re-roll / 己方 KHORNE 失能前响应）。
+  if (state.pendingDevastatingOnslaught !== undefined) return state.pendingDevastatingOnslaught.team;
   if (state.pendingTiltingShields !== undefined) return state.pendingTiltingShields.turn;
   if (state.pendingRollWindow !== undefined) return state.pendingRollWindow.turn;
   if (state.pendingWrathOfVengeance !== undefined) return state.pendingWrathOfVengeance.team;

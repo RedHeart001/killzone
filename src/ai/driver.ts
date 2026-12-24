@@ -11,6 +11,7 @@ import {
   rollInitiative,
   setOrder,
   skipCounteract,
+  skipDevastatingOnslaught,
   skipGuard,
   skipUnendingBloodshed,
   skipWrathOfVengeance,
@@ -358,6 +359,10 @@ function fallbackAction(state: GameState, params: RuleParams): Action {
     const team = state.activeTeam ?? state.initiative;
     if (!team) throw new Error("gambit 轮次缺少行动方");
     return passGambit(team, `fallback:passGambit:${team}`);
+  }
+  if (state.pendingDevastatingOnslaught) {
+    const team = state.pendingDevastatingOnslaught.team;
+    return skipDevastatingOnslaught(team, `fallback:skipDevastatingOnslaught:${team}`);
   }
   if (state.pendingTiltingShields) {
     const team = state.pendingTiltingShields.turn;

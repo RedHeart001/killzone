@@ -503,11 +503,12 @@ export const LEGIONARY_ABILITY_RULES: readonly LegionaryAbilityRule[] = [
     id: "devastating_onslaught",
     name: "Devastating Onslaught",
     text: "Whenever this operative is fighting or retaliating, enemy operatives cannot assist. At the end of each enemy operative's activation or counteraction, you can select an enemy operative within 2\" of this operative. This operative can perform a free Charge action (you can change its order to Engage to do so), but it cannot move more than 2\" and must end that move within control range of that selected operative.",
-    source: "[LG] 数据卡 p.2（BattleScribe 数据转录；官方 PDF 字形乱码，待官方卡包核对）",
-    implemented: false,
-    unimplementedReason:
-      "第一条（敌方不能 assist）已由 Stage 49 §54 经 BUTCHER 关键词接入；第二条需要「敌方激活/反制结束」响应窗口与 0AP 自由 Charge（≤2″、必须以所选敌方 control range 内结束）——属于新窗口机制，登记待后续接入",
-    effects: ["enemy_cannot_assist_while_fighting_or_retaliating"],
+    source: "[LG] p.2（官方 PDF 核实）",
+    implemented: true,
+    effects: [
+      "enemy_cannot_assist_while_fighting_or_retaliating",
+      "free_onslaught_charge_after_enemy_activation_or_counteraction",
+    ],
   },
   {
     id: "icon_bearer",

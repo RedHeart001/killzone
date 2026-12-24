@@ -28,7 +28,7 @@ describe("Approved Ops 2026 simple legal AI flow", () => {
     const b = play("ao-lead-ai-probe");
     expect(a.phase).toBe("game_end");
     expect(a.vp).toBeGreaterThan(0);
-    expect(a.steps).toHaveLength(274);
+    expect(a.steps).toHaveLength(276);
     expect(a.hash).toBe("9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2");
     expect(a.hash).toBe(b.hash);
     expect(b.steps).toEqual(a.steps);

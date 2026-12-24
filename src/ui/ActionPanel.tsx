@@ -1,13 +1,15 @@
 "use client";
 
 import { useGameStore } from "./gameStore";
-import { actionTargetId, type GameView } from "./viewModel";
+import { actionTargetId, MOVE_KIND_LABELS, type GameView } from "./viewModel";
 
 export function ActionPanel({ view }: { view: GameView }) {
   const dispatch = useGameStore((s) => s.dispatch);
   const setMoveMode = useGameStore((s) => s.setMoveMode);
   const selectTarget = useGameStore((s) => s.selectTarget);
   const state = view.session.state;
+  const onslaughtActive =
+    state.pendingDevastatingOnslaught !== undefined || view.moveMode === "onslaught_charge";
   const actionBar = view.actionBar;
   const selectedTargetId = view.selectedTargetId;
   const targetLabel =
@@ -31,7 +33,13 @@ export function ActionPanel({ view }: { view: GameView }) {
       }
       return section;
     })
-    .filter((section) => section.options.length > 0);
+    .filter((section) => {
+      if (section.options.length === 0) return false;
+      if (onslaughtActive && (section.id === "attack" || section.id === "guard_window" || section.id === "ploy")) {
+        return false;
+      }
+      return true;
+    });
 
   const focusOp =
     actionBar.focusActorId !== null
@@ -75,7 +83,7 @@ export function ActionPanel({ view }: { view: GameView }) {
         </div>
       )}
 
-      {actionBar.moveModes.length > 0 && (
+      {(actionBar.moveModes.length > 0 || view.moveMode !== null) && (
         <div className="move-modes" data-testid="move-modes">
           <div className="move-modes-head">
             <strong>移动方式</strong>
@@ -104,10 +112,15 @@ export function ActionPanel({ view }: { view: GameView }) {
           {view.moveMode !== null && (
             <div className="move-mode-active">
               <span>
-                当前：{actionBar.moveModes.find((m) => m.kind === view.moveMode)?.label ?? view.moveMode}
+                当前：{actionBar.moveModes.find((m) => m.kind === view.moveMode)?.label ?? MOVE_KIND_LABELS[view.moveMode]}
                 ；在棋盘上拖动/点击落点（再点一次按钮或点取消退出）。
               </span>
-              <button type="button" className="btn btn-small" onClick={() => setMoveMode(null)}>
+              <button
+                type="button"
+                className="btn btn-small"
+                data-testid="move-mode-cancel"
+                onClick={() => setMoveMode(null)}
+              >
                 取消移动模式
               </button>
             </div>
@@ -127,9 +140,9 @@ export function ActionPanel({ view }: { view: GameView }) {
 
       {targetLabel !== null && (
         <div className="target-filter" data-testid="target-filter">
-          <span>目标筛选：{targetLabel}</span>
+          <span>{onslaughtActive ? "已选 Devastating Onslaught 目标" : "目标筛选"}：{targetLabel}</span>
           <button type="button" className="btn btn-small" onClick={() => selectTarget(null)}>
-            显示全部目标
+            {onslaughtActive ? "取消目标" : "显示全部目标"}
           </button>
         </div>
       )}

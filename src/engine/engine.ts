@@ -202,6 +202,27 @@ export function enemiesInControlRange(state: GameState, op: Operative, controlRa
   return state.operatives.filter((o) => o.team !== op.team && inControlRange(state, op, o, controlRangeIn));
 }
 
+/** DEVASTATING ONSLAUGHT（[LG] p.2，Stage 69 §77）：可选目标的 2″ 基座间距上限。 */
+export const DEVASTATING_ONSLAUGHT_RANGE_IN = 2;
+
+/**
+ * DEVASTATING ONSLAUGHT 可选目标资格（[LG] p.2）：
+ * 敌方、已部署且存活，且与本 BUTCHER 的基座间距 ≤ 2″（不要求可见）。
+ */
+export function isDevastatingOnslaughtTarget(
+  butcher: Operative,
+  target: Operative | undefined,
+): target is Operative {
+  return (
+    target !== undefined &&
+    target.id !== butcher.id &&
+    target.team !== butcher.team &&
+    target.deployed &&
+    target.woundsCurrent > 0 &&
+    baseGap(butcher, target) <= DEVASTATING_ONSLAUGHT_RANGE_IN
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Objective marker 控制（Stage 32；[W-CR] 二手转录口径，待官方核心书页码核对）
 // ---------------------------------------------------------------------------
@@ -545,19 +566,58 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
  * - 对方无 ready、己方还有 ready：对方有可反制干员则进入 counteract 窗口，否则己方继续激活；
  * - 双方都无 ready → 所有干员 expended，TP 结束（[LR] p.1）。
  */
-export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam: TeamId): void {
+/** 清掉本次激活/反制已结束的临时状态，仅在真正交接时调用。 */
+function clearEndedActivationState(state: GameState): void {
   state.counteracting = false;
   state.activeOperativeId = null;
   state.pendingMove = null;
   state.guardWindow = null;
   state.guardInterruptUsed = false;
   if (state.pendingUnendingBloodshed !== undefined) delete state.pendingUnendingBloodshed;
+  if (state.pendingDevastatingOnslaught !== undefined) delete state.pendingDevastatingOnslaught;
   if (state.pendingWrathOfVengeance !== undefined) delete state.pendingWrathOfVengeance;
   if (state.wrathExtraAction !== undefined) delete state.wrathExtraAction;
   if (state.pendingTiltingShields !== undefined) delete state.pendingTiltingShields;
   if (state.auspexEffect !== undefined) delete state.auspexEffect;
   // cannotRetaliate 只持续到被打断敌方激活结束（[TW] p.7）；反制结束时不存在进行中的敌方激活
   for (const op of state.operatives) op.cannotRetaliate = false;
+}
+
+/**
+ * 敌方激活/反制结束时的 DEVASTATING ONSLAUGHT 响应检查（[LG] p.2，Stage 69 §77）。
+ * 只读当前 state；满足条件时打开窗口并改 activeTeam 为响应方，交接暂停到窗口关闭。
+ */
+function tryOpenDevastatingOnslaughtWindow(
+  state: GameState,
+  _params: RuleParams,
+  lastActorTeam: TeamId,
+): boolean {
+  if (state.legionaryAbilities !== true) return false;
+  if (state.phase !== "turning_point" || state.subPhase !== "firefight") return false;
+  const responder = otherTeam(state, lastActorTeam);
+  if (responder === null) return false;
+  const butchers = state.operatives.filter(
+    (op) =>
+      op.team === responder &&
+      op.deployed &&
+      op.woundsCurrent > 0 &&
+      op.keywords.includes("BUTCHER") &&
+      hasLegionaryAbility(op, "devastating_onslaught"),
+  );
+  // 正常军表每队只有一个 BUTCHER；导入状态即使含重复关键词，也让其中真正有目标者响应。
+  const butcher = butchers.find((candidate) =>
+    state.operatives.some(
+      (op) => op.team === lastActorTeam && isDevastatingOnslaughtTarget(candidate, op),
+    ),
+  );
+  if (!butcher) return false;
+  state.pendingDevastatingOnslaught = { team: responder, operativeId: butcher.id, lastActorTeam };
+  state.activeTeam = responder;
+  return true;
+}
+
+/** 真正交接：对方 ready / 己方 ready（含 counteract）/ 双方都无 ready 则 TP 结束。 */
+function handOffTurn(state: GameState, params: RuleParams, lastActorTeam: TeamId): void {
   const other = otherTeam(state, lastActorTeam);
   if (other !== null && hasReadyOperative(state, other)) {
     state.activeTeam = other;
@@ -568,6 +628,45 @@ export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam:
     return;
   }
   endTurningPoint(state, params);
+}
+
+/**
+ * 一次激活或反制结束后的回合交接（含 DEVASTATING ONSLAUGHT 响应触发）。
+ * 触发检查在清理之后、真正交接之前；窗口打开时暂停交接，由 finishDevastatingOnslaughtWindow 补做。
+ */
+export function advanceTurn(state: GameState, params: RuleParams, lastActorTeam: TeamId): void {
+  clearEndedActivationState(state);
+  if (tryOpenDevastatingOnslaughtWindow(state, params, lastActorTeam)) return;
+  handOffTurn(state, params, lastActorTeam);
+}
+
+/**
+ * skipCounteract 专用：取消尚未行动的反制或放弃机会，不算真正反制结束，
+ * 因此不触发 DEVASTATING ONSLAUGHT 窗口。
+ */
+export function advanceTurnWithoutOnslaught(
+  state: GameState,
+  params: RuleParams,
+  lastActorTeam: TeamId,
+): void {
+  clearEndedActivationState(state);
+  handOffTurn(state, params, lastActorTeam);
+}
+
+/**
+ * 关闭 DEVASTATING ONSLAUGHT 窗口并按保存的 lastActorTeam 继续原交接；
+ * 不重复清理、不再次触发本窗口。Charge 关闭时刷新 objective control，放弃时不刷新。
+ */
+export function finishDevastatingOnslaughtWindow(
+  state: GameState,
+  params: RuleParams,
+  options: { refreshObjectives: boolean },
+): void {
+  const window = state.pendingDevastatingOnslaught;
+  if (!window) return;
+  delete state.pendingDevastatingOnslaught;
+  if (options.refreshObjectives) refreshObjectiveControl(state, params);
+  handOffTurn(state, params, window.lastActorTeam);
 }
 
 /** 同一动作一次激活只能做一次，除非规则给了例外。[LR] p.1；例外如 [LG] p.6 的 Astartes */
@@ -1236,6 +1335,73 @@ export function shockAssaultTriggerError(state: GameState, attackerId: string): 
  * 每次激活必须先选 order，且同一时刻只有一枚干员处于激活中。
  */
 export function activationGate(state: GameState, action: Action, params: RuleParams): string | null {
+  // ---- DEVASTATING ONSLAUGHT 响应窗口：只能由 BUTCHER 免费 Charge 或响应方放弃 ----
+  if (state.pendingDevastatingOnslaught !== undefined) {
+    const window = state.pendingDevastatingOnslaught;
+    if (action.kind === "onslaught_charge") {
+      if (action.actorId !== window.operativeId) {
+        return `当前 Devastating Onslaught 响应窗口只能由 ${window.operativeId}（${window.team}）执行免费 Charge`;
+      }
+      const op = findOperative(state, action.actorId);
+      if (!op || op.team !== window.team) {
+        return `Devastating Onslaught 行动者必须属于响应方 ${window.team}`;
+      }
+      const spec = action.spec;
+      if (!spec || spec.kind !== "onslaught_charge") {
+        return "Devastating Onslaught Charge 缺少动作参数";
+      }
+      const raw = spec as unknown as Record<string, unknown>;
+      const allowed = new Set(["id", "kind", "actorId", "targetId", "to", "teleport"]);
+      if (Object.keys(raw).some((key) => !allowed.has(key))) {
+        return "Devastating Onslaught Charge 含多余字段";
+      }
+      if (
+        spec.id !== action.id ||
+        spec.actorId !== action.actorId ||
+        typeof spec.targetId !== "string" ||
+        spec.targetId.trim() === ""
+      ) {
+        return "Devastating Onslaught Charge 缺少合法目标参数";
+      }
+      if (
+        !spec.to ||
+        typeof spec.to !== "object" ||
+        typeof spec.to.x !== "number" ||
+        typeof spec.to.y !== "number" ||
+        !Number.isFinite(spec.to.x) ||
+        !Number.isFinite(spec.to.y)
+      ) {
+        return "Devastating Onslaught Charge 缺少合法落点参数";
+      }
+      if (raw.teleport !== undefined && raw.teleport !== true) {
+        return "Devastating Onslaught Charge 的 teleport 只能缺省或为 true";
+      }
+      return null;
+    }
+    if (action.kind === "skip_devastating_onslaught") {
+      if (action.actorId !== window.team) {
+        return `当前 Devastating Onslaught 响应窗口属于 ${window.team}`;
+      }
+      const spec = action.spec;
+      if (!spec || spec.kind !== "skip_devastating_onslaught") {
+        return "skip_devastating_onslaught 缺少动作参数";
+      }
+      const raw = spec as unknown as Record<string, unknown>;
+      if (
+        Object.keys(raw).some((key) => key !== "id" && key !== "kind" && key !== "actorId") ||
+        spec.id !== action.id ||
+        spec.actorId !== action.actorId
+      ) {
+        return "skip_devastating_onslaught 只允许带 { id, kind, actorId }";
+      }
+      return null;
+    }
+    return `等待 ${window.team} 处理 Devastating Onslaught 响应窗口（免费 Charge 或放弃）`;
+  }
+  if (action.kind === "onslaught_charge" || action.kind === "skip_devastating_onslaught") {
+    return "当前没有 Devastating Onslaught 响应窗口";
+  }
+
   // ---- TILTING SHIELDS 响应窗口（对手掷初始攻击骰后、重掷前）：只能由轮到的阵营使用或放弃 ----
   if (state.pendingTiltingShields !== undefined) {
     const window = state.pendingTiltingShields;
@@ -1794,6 +1960,7 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
   const before = stateHash(state);
   const actorBefore = findOperative(state, action.actorId);
   const responseBefore = state.pendingUnendingBloodshed;
+  const onslaughtBefore = state.pendingDevastatingOnslaught;
   const rollBefore = state.pendingRollWindow;
   const tiltingBefore = state.pendingTiltingShields;
 
@@ -1820,18 +1987,22 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
     (action.kind === "reposition" ||
       action.kind === "dash" ||
       action.kind === "fall_back" ||
-      action.kind === "charge")
+      action.kind === "charge" ||
+      action.kind === "onslaught_charge")
   ) {
     markMovedThisTp(next, actorBefore);
   }
   // 响应窗口尚在（含刚打开/切换），或本步刚关闭响应窗口：动作收尾（目标控制权、激活结束/交接、
-  // Guard 窗口）必须等掷骰窗口与失能者响应全部结束后才执行。
+  // Guard 窗口）必须等掷骰窗口、失能者响应与 DEVASTATING ONSLAUGHT 响应全部结束后才执行。
   if (
+    next.pendingDevastatingOnslaught !== undefined ||
     next.pendingRollWindow !== undefined ||
     next.pendingUnendingBloodshed !== undefined ||
     next.pendingTiltingShields !== undefined
   ) {
     // 延后收尾：等窗口关闭步骤补做。
+  } else if (onslaughtBefore !== undefined) {
+    // 本步关闭了 DEVASTATING ONSLAUGHT 响应窗口（apply 已完成交接与按需控制权刷新）。
   } else if (rollBefore !== undefined) {
     // 本步关闭了最后一道掷骰窗口（且未随即打开失能窗口）：补做原动作收尾。
     finishRollWindowAction(next, rollBefore, ctx.params);
