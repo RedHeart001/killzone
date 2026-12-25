@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-26
 > 当前里程碑：Stage 71 · 默认入口改为 3D 全灭决斗（首版）；旧 Stage 70 是规则与任务实验台的历史基线
-> 最新代码提交：Stage 71 feat 提交哈希在 docs 回填时记录；Stage 71 从 `554e360` 之后 `feat/3d-elimination` 分支开发。前序规则主线截至 Stage 70 `2b5148a`
+> 最新代码提交：`685741a`（feat：实现 3D 全灭决斗与本地规则 AI，Stage 71，`feat/3d-elimination` 分支）；前序规则主线截至 Stage 70 `2b5148a`
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 最新完成：Stage 71（3D 全灭决斗，2026-12-26）
@@ -20,7 +20,7 @@
 - **验收**：`pnpm typecheck` 通过；`pnpm test -- --reporter=dot` **106 个测试文件 / 1062 项全部通过**；`pnpm build` 通过（Next.js 16.5.3）；冻结旧开放回放不变。固定种子 AI 对局由 `tests/eliminationGame.test.ts` 与 `tests/eliminationCore.test.ts` 覆盖，前者实际跨过标准 4 TP 后以全灭结束，测试环境断网式 fetch spy 零调用。
 - **真实浏览器验收（手工驱动，不计入自动化数量）**：本机 Chrome + WebGL2（SwiftShader）打开 `http://127.0.0.1:3100`，默认 3D 棋盘无 fallback/页面异常；表单开局 `arena-probe-1` Legionaries 对 Legionaries，实际点选部署、激活、移动模式与地面落点，一次 Reposition 提交后 APL 3→2；在 Strategy→Firefight 各阶段按可用动作推进，AI 回合由「AI 自动推演」接管。最终真正进入全灭终局：第 37 行动轮 Beta 胜、Alpha 0 / Beta 6；展开战报刷新回放为 **1203 步**、存活来源 replay、Beta 对 Alpha 伤害合计 85、CP 曲线到 TP37、无任务/VP 胜负显示；浏览器未捕获 AI API 请求，未使用付费模型。截图/日志仅存 gitignored `.workbuddy/checks`（如 `duel-landing.png`、`duel-started.png`、`duel-deployed.png`、`duel-first-move.png`、`duel-final.png`、`duel-final-report.png`），不提交为产品资产。该局是验证用的真实输局（玩家侧多数激活直接结束，Beta 规则 AI 合法完成击杀），不是虚构的玩家胜利演示。
 - **明确边界**：首版不含原创剧情/营地/成长、新队、自由军表、完整官方地形层级/特殊规则、独立 3D 资源商城或联网对战；旧的通用装备整队选择/AO 任务等历史债务仍留在实验台/后续工作，不算本轮全灭主线完成。
-- **提交**：Stage 71 本轮 feat 提交包含实现、测试、`rules-notes.md` §79 与本记录；docs 提交仅回填哈希和本 header。
+- **提交**：feat `685741a` 包含实现、测试、`rules-notes.md` §79 与本记录；随后 docs 提交仅回填哈希和本 header。尚未合入 `main`，本轮交付分支为 `feat/3d-elimination`。
 
 ## 最新完成：Stage 70（Legionaries ICON BEARER / FAVOURED OF THE DARK GODS，2026-12-24）
 
