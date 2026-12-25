@@ -1,5 +1,8 @@
 import { KT3_PARAMS, assertComplete, type RuleParams } from "../engine/params";
-import type { GameState } from "../engine/types";
+import { ELIMINATION_RULE_VERSION } from "../engine/elimination";
+import type { EliminationArenaState, GameState } from "../engine/types";
+import { createNeutralDuelArena } from "./duelArena";
+import { cloneEliminationArena, validateEliminationArena } from "../engine/eliminationArena";
 import { normalizeEquipmentForTeam } from "./equipment";
 import { assertValidRoster, rosterToOperatives, type Roster } from "./roster";
 import type { TeamRegistry } from "./team";
@@ -42,6 +45,13 @@ export interface OpenPlaySetup<R extends string = string> {
    * 重建哈希不一致时按既有口径退化，见 rules-notes §75）。
    */
   legionaryAbilities?: boolean;
+  /**
+   * 可选全灭决斗规则版本。仅在显式传入时写键；省略仍为旧无任务开放对战。
+   * 规则不改队伍数据/动作数值，只规定唯一胜负条件且没有 TP 数上限。
+   */
+  eliminationRules?: { version: number };
+  /** 可选内嵌决斗场；eliminationRules 存在而本项省略时使用内置中立场。旧开放对战不可带。 */
+  eliminationArena?: EliminationArenaState;
 }
 
 export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySetup<R>): GameState {
@@ -49,6 +59,26 @@ export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySet
   assertComplete(params);
   if (typeof setup.seed !== "string" || setup.seed.trim() === "") {
     throw new Error("开放对战需要非空随机种子（N2：同种子可复现）");
+  }
+  if (
+    setup.eliminationRules !== undefined &&
+    setup.eliminationRules.version !== ELIMINATION_RULE_VERSION
+  ) {
+    throw new Error(
+      `不支持的全灭规则版本：${String(setup.eliminationRules.version)}（当前仅支持 ${ELIMINATION_RULE_VERSION}）`,
+    );
+  }
+  let eliminationArena: EliminationArenaState | undefined;
+  if (setup.eliminationRules !== undefined) {
+    const candidate = setup.eliminationArena ?? createNeutralDuelArena();
+    const arenaError = validateEliminationArena(candidate);
+    if (arenaError) throw new Error(`全灭决斗场无效：${arenaError}`);
+    if (candidate.widthIn !== params.board.widthIn || candidate.depthIn !== params.board.depthIn) {
+      throw new Error("全灭决斗场尺寸必须与对局棋盘尺寸一致");
+    }
+    eliminationArena = cloneEliminationArena(candidate);
+  } else if (setup.eliminationArena !== undefined) {
+    throw new Error("旧开放对战不能附加全灭决斗场；请同时指定 eliminationRules.version = 1");
   }
   const registry = setup.teams ?? TEAM_REGISTRY;
   assertValidRoster(setup.alpha, registry);
@@ -78,6 +108,10 @@ export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySet
   return {
     edition: params.edition,
     mode: "open_play",
+    ...(setup.eliminationRules === undefined
+      ? {}
+      : { eliminationRules: { version: ELIMINATION_RULE_VERSION } }),
+    ...(eliminationArena === undefined ? {} : { eliminationArena }),
     teams: ["alpha", "beta"],
     phase: "setup",
     tp: 0,

@@ -1,4 +1,9 @@
 import { baseGap, distancePointToSegment, pointInPolygon, visibilityRatio } from "../geometry";
+import {
+  eliminationCoverProfile,
+  eliminationIsObscured,
+  eliminationIsVisible,
+} from "./eliminationArena";
 import type { Obstacle } from "../geometry";
 import { accessPointWalls } from "./access";
 import {
@@ -16,6 +21,11 @@ import {
   opticsActiveFor,
 } from "./abilities";
 import { stateHash } from "./canonical";
+import {
+  computeEliminationResult,
+  eliminationResolutionPending,
+  eliminationVerdict,
+} from "./elimination";
 import { tacticIgnoresAplChanges } from "./chapterTactics";
 import { AUSPEX_RANGE_IN, equipmentUsedThisTp, teamHasEquipment, wrathOfVengeanceCpCost } from "./equipment";
 import { MARK_OF_CHAOS_KEYWORDS, markOfChaos } from "./marks";
@@ -182,6 +192,9 @@ export function blockingWalls(state: GameState): Obstacle[] {
 
 /** Visible：从干员头部能画一条无遮挡直线到目标的任一部分，基座本身排除在外。[LR] p.2 */
 export function isVisible(state: GameState, from: Operative, to: Operative): boolean {
+  if (state.eliminationRules?.version === 1 && state.eliminationArena) {
+    return eliminationIsVisible(state.eliminationArena, from, to);
+  }
   return visibilityRatio(from.position, { position: to.position, baseRadius: to.baseRadius }, blockingWalls(state)) > 0;
 }
 
@@ -481,6 +494,8 @@ export function settleTurningPointVp(state: GameState): void {
  * 开放对战 VP 恒为 0–0 ⇒ 平局。它不是对任务包官方胜负规则的宣称（§14）。
  */
 export function computeBattleResult(state: GameState): BattleResult {
+  // 全灭规则是显式可选的版本化规则；旧对局不写键，继续走下面的 VP 旧口径。
+  if (state.eliminationRules !== undefined) return computeEliminationResult(state);
   const vp: Record<TeamId, number> = {};
   let best = -Infinity;
   let leader: TeamId | null = null;
@@ -506,6 +521,52 @@ export function computeBattleResult(state: GameState): BattleResult {
   };
 }
 
+
+/**
+ * 全灭终局封存。只在一次成功提交的完整收尾之后调用；尚有响应窗口或未完成动作时
+ * 保持原阶段，绝不以步数上限或超时判胜。胜利后沿用旧终局的清理约定。
+ */
+export function settleElimination(state: GameState): boolean {
+  if (
+    state.eliminationRules === undefined ||
+    state.phase !== "turning_point" ||
+    eliminationResolutionPending(state)
+  ) return false;
+  if (eliminationVerdict(state) === null) return false;
+  delete state.pendingUnendingBloodshed;
+  delete state.pendingDevastatingOnslaught;
+  delete state.pendingWrathOfVengeance;
+  delete state.wrathExtraAction;
+  delete state.pendingTiltingShields;
+  delete state.auspexEffect;
+  delete state.opticsEffects;
+  delete state.heroicLeaderUsedThisTp;
+  delete state.eyesOfTheGodsUsed;
+  delete state.siphonLifeUsedThisTp;
+  state.phase = "game_end";
+  state.subPhase = null;
+  state.strategyStep = null;
+  state.activeTeam = null;
+  state.activeOperativeId = null;
+  state.counteracting = false;
+  state.pendingMove = null;
+  state.guardWindow = null;
+  state.guardInterruptUsed = false;
+  state.initiativeDecider = null;
+  for (const op of state.operatives) {
+    op.onGuard = false;
+    op.cannotCounteractThisTp = false;
+    op.cannotRetaliate = false;
+    op.teleportedThisActivation = false;
+    if (op.aplBonusThisActivation !== undefined) delete op.aplBonusThisActivation;
+    if (op.aplBonusThisTp !== undefined) delete op.aplBonusThisTp;
+    if (op.repeatLockedThisActivation !== undefined) delete op.repeatLockedThisActivation;
+    if (op.marksLockedThisTp !== undefined) delete op.marksLockedThisTp;
+  }
+  state.result = computeBattleResult(state);
+  return true;
+}
+
 /**
  * TP 结束：第 4 TP 结束进入 game_end，否则进入下一 TP 的 Strategy phase。
  * VP 结算走 settleTurningPointVp 钩子；开放对战恒为 0–0。
@@ -526,7 +587,8 @@ export function endTurningPoint(state: GameState, params: RuleParams): void {
     }
   }
   settleTurningPointVp(state);
-  if (state.tp >= params.turningPoints) {
+  // 全灭决斗没有 TP 数上限：标准 TP 正常结束、重置并进入下一 TP，直到唯一胜负条件成立。
+  if (state.tp >= params.turningPoints && state.eliminationRules === undefined) {
     state.phase = "game_end";
     state.subPhase = null;
     state.strategyStep = null;
@@ -771,6 +833,9 @@ export function coverProfile(
   target: Operative,
   params: RuleParams,
 ): CoverProfile {
+  if (state.eliminationRules?.version === 1 && state.eliminationArena) {
+    return eliminationCoverProfile(state.eliminationArena, from, target, params);
+  }
   if (baseGap(from, target) <= params.coverExemptIn) {
     return { inCover: false, light: false, heavy: false };
   }
@@ -871,6 +936,9 @@ export function isObscured(
     ) {
       return false;
     }
+  }
+  if (state.eliminationRules?.version === 1 && state.eliminationArena) {
+    return eliminationIsObscured(state.eliminationArena, attacker, target, params);
   }
   const pieces = heavyTerrainPieces(state);
   if (pieces.length === 0) return false;
@@ -2036,6 +2104,8 @@ export function commit(state: GameState, action: Action, ctx: Context): Committe
       }
     }
   }
+  // 所有响应窗口、后续动作与回合收尾完成之后才检查全灭。
+  if (next.eliminationRules !== undefined) settleElimination(next);
   const rngDraws = next.rng.drawn - state.rng.drawn;
 
   const step: ReplayStep = {

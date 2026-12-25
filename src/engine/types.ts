@@ -425,7 +425,28 @@ export interface BattleResult {
   /** 终局 VP 快照，供逐条核对。 */
   vp: Record<TeamId, number>;
   tp: number;
-  basis: "vp_comparison";
+  basis: "vp_comparison" | "elimination";
+  /** 仅 basis === "elimination" 时写入的全灭规则版本；旧结果不含此键。 */
+  eliminationRuleVersion?: 1;
+}
+
+/** 单层决斗场的实心障碍。仅 heavy/blocking 进入首版规则；高度只供 3D 显示，不参与 2D 可见性。 */
+export interface EliminationArenaObstacle {
+  id: string;
+  kind: "heavy" | "blocking";
+  /** 英寸坐标（左下原点、y 向棋盘上方），闭合多边形，不会自交。 */
+  outline: Point[];
+  /** 仅视觉高度（英寸）；规则上按全高实心轮廓处理。 */
+  heightIn: number;
+}
+
+/** 内嵌于新对局状态的中立决斗场。旧状态没有此键，不受代码/地图数据后续变化影响。 */
+export interface EliminationArenaState {
+  id: string;
+  version: 1;
+  widthIn: number;
+  depthIn: number;
+  obstacles: EliminationArenaObstacle[];
 }
 
 export interface RngState {
@@ -770,6 +791,10 @@ export interface GameState {
   missionRules?: MissionRuntimeRules;
   /** Approved Ops 2026 secondary-source runtime; absent from legacy states/hashes. */
   approvedOps?: ApprovedOpsState;
+  /** 可选全灭决斗规则（open_play 上的版本化规则）；缺省不写键，旧状态和哈希不变。 */
+  eliminationRules?: { version: 1 };
+  /** 显式全灭决斗场。只有 eliminationRules 对局可带；省略仍是旧开放对战。 */
+  eliminationArena?: EliminationArenaState;
   /**
    * Facing the Firing 随机确定的中立 killzone edge（仅 setup 规则启用时写入；旧状态不写键）。
    */

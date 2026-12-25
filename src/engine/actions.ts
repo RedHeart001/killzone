@@ -1,5 +1,6 @@
 import { circleFitsInZone, distance } from "../geometry";
 import { circleFitsOnBoard } from "./board";
+import { eliminationPathClear, eliminationPlacementValid } from "./eliminationArena";
 import { tacticAllowsChargeInControlRange, tacticReducesFallBackAp } from "./chapterTactics";
 import {
   baseTouchesAccessPoint,
@@ -192,7 +193,19 @@ function activeOp(state: GameState, actorId: string): Operative | null {
 /** 落点合法：基座完全位于棋盘内，且不与任何基座重叠（§18.6 引擎与界面统一口径）。 */
 function placeable(state: GameState, op: Operative, to: Point, params: RuleParams): boolean {
   if (!circleFitsOnBoard(to, op.baseRadius, params)) return false;
+  const arena = state.eliminationRules?.version === 1 ? state.eliminationArena : undefined;
+  if (arena && !eliminationPlacementValid(arena, to, op.baseRadius)) return false;
   return !overlapsAt(state, op.id, to, op.baseRadius);
+}
+
+/** 全灭决斗的整段基座扫掠；旧 open_play/任务模式直接放行，保持既有规则和哈希。 */
+function eliminationMovePathClear(state: GameState, op: Operative, to: Point): boolean {
+  const arena = state.eliminationRules?.version === 1 ? state.eliminationArena : undefined;
+  return !arena || eliminationPathClear(arena, op.position, to, op.baseRadius);
+}
+
+function usesEliminationArena(state: GameState): boolean {
+  return state.eliminationRules?.version === 1 && state.eliminationArena !== undefined;
 }
 
 /** 反制时移动/重摆距离最多 2"（[LR] p.1；[UL] p.3）。 */
@@ -341,6 +354,7 @@ export function reposition(
       // 不能从敌方 control range 内开始，也不能停进去
       const here = enemiesInControlRange(state, op, params.controlRangeIn);
       if (here.length > 0) return false;
+      if (usesEliminationArena(state) && (hatch || opts.teleport)) return false;
       if (hatch) {
         if (opts.teleport) return false;
         if (state.counteracting) return false; // 2AP 复合动作不满足反制 1AP 上限
@@ -354,6 +368,7 @@ export function reposition(
       }
       if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params, state))) return false;
       if (!placeable(state, op, to, params)) return false;
+      if (!eliminationMovePathClear(state, op, to)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
@@ -418,6 +433,7 @@ export function dash(
       if (!op) return false;
       if (heavyBlocksMove(op, "dash")) return false;
       if (!state.counteracting && op.actionsUsed.has("charge")) return false;
+      if (usesEliminationArena(state) && (hatch || opts.teleport)) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length > 0) return false;
       if (hatch) {
         if (opts.teleport) return false;
@@ -431,6 +447,7 @@ export function dash(
         return false;
       }
       if (!placeable(state, op, to, params)) return false;
+      if (!eliminationMovePathClear(state, op, to)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
@@ -531,6 +548,7 @@ export function fallBack(
       if (heavyBlocksMove(op, "fall_back")) return false;
       if (!state.counteracting && (op.actionsUsed.has("reposition") || op.actionsUsed.has("charge"))) return false;
       if (enemiesInControlRange(state, op, params.controlRangeIn).length === 0) return false;
+      if (usesEliminationArena(state) && opts.teleport) return false;
       if (opts.teleport) {
         const t = teleportResult(state, actorId, params);
         if (!t) return false;
@@ -539,6 +557,7 @@ export function fallBack(
       }
       if (distance(op.position, to) > moveCap(state, params, effectiveMoveIn(op, params, state))) return false;
       if (!placeable(state, op, to, params)) return false;
+      if (!eliminationMovePathClear(state, op, to)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       return state.operatives
@@ -611,6 +630,7 @@ export function charge(
     canExecute(state) {
       const op = activeOp(state, actorId);
       if (!op || op.order === "conceal") return false;
+      if (usesEliminationArena(state) && opts.teleport) return false;
       if (op.breachAtReducedCost) return false; // 减费 Breach 后不能 Charge（[TW] p.4「or vice versa」）
       if (heavyBlocksMove(op, "charge")) return false;
       if (
@@ -640,6 +660,7 @@ export function charge(
         return false;
       }
       if (!placeable(state, op, to, params)) return false;
+      if (!eliminationMovePathClear(state, op, to)) return false;
       if (!teleportPadSpaceAvailable(state, op.id, to)) return false;
       const moved = { ...op, position: to };
       // 必须停进至少一枚敌方的 control range 内
@@ -675,6 +696,7 @@ function onslaughtChargeError(
   teleport: boolean,
 ): string | null {
   if (state.legionaryAbilities !== true) return "DEVASTATING ONSLAUGHT 未启用";
+  if (usesEliminationArena(state) && teleport) return "全灭决斗首版不支持传送";
   if (state.phase !== "turning_point" || state.subPhase !== "firefight") {
     return "DEVASTATING ONSLAUGHT 只在 Firefight 子阶段合法";
   }
@@ -722,6 +744,7 @@ function onslaughtChargeError(
     return `Devastating Onslaught 移动不能超过 ${DEVASTATING_ONSLAUGHT_RANGE_IN}″`;
   }
   if (!placeable(state, op, to, params)) return "落点不可放置";
+  if (!eliminationMovePathClear(state, op, to)) return "移动路线被实心障碍阻挡";
   if (!teleportPadSpaceAvailable(state, op.id, to)) return "落点所在的 teleport pad 已被占用";
   const moved = { ...op, position: to };
   if (
@@ -1267,6 +1290,7 @@ export function finishMove(actorId: string, to: Point, id = `finishMove:${actorI
       if (state.counteracting) return false;
       const remaining = Math.max(0, pending.allowanceIn - pending.movedIn);
       if (distance(op.position, to) > remaining + 1e-9) return false;
+      if (!eliminationMovePathClear(state, op, to)) return false;
       return canStopAt(state, op, to, ctx.params);
     },
     apply(state, ctx) {

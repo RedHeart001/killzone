@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import Page from "../src/app/page";
+import { GameShell as Page } from "../src/ui/GameShell";
 import { defaultAlphaRoster } from "../src/data/defaultRosters";
 import { exportRos } from "../src/data/ros";
 import { rosterToOperatives, type Roster } from "../src/data/roster";

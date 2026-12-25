@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import Page from "../src/app/page";
+import { GameShell as Page } from "../src/ui/GameShell";
 import { createInitialUiState } from "../src/ui/gameController";
 import { useGameStore } from "../src/ui/gameStore";
 

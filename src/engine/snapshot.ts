@@ -2,6 +2,7 @@ import { checkActionSpec, specMatchesStepMeta } from "./actionSpec";
 import { auditState } from "./audit";
 import { validateApprovedOpsSnapshot } from "./approvedOpsSnapshot";
 import { canonicalize, hashJson, stateHash } from "./canonical";
+import { validateEliminationArena } from "./eliminationArena";
 import { CHAPTER_TACTIC_IDS, isChapterTacticId } from "./chapterTactics";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import {
@@ -97,7 +98,7 @@ const ACCESS_POINT_KINDS = ["hatchway", "breach"] as const;
 const ACCESS_POINT_STATUSES = ["closed", "open"] as const;
 const PENDING_MOVE_KINDS = ["dash", "reposition"] as const;
 const BATTLE_OUTCOMES = ["win", "draw"] as const;
-const BATTLE_BASES = ["vp_comparison"] as const;
+const BATTLE_BASES = ["vp_comparison", "elimination"] as const;
 const MISSION_VP_CONDITIONS = [
   "controls_any_transmitting",
   "controls_more_transmitting_than_enemy",
@@ -595,7 +596,16 @@ function validateBattleResultShape(raw: unknown, path: string, teams: readonly s
   const vp = teamKeysRecordAt(result.vp, teams, `${path}.vp`);
   for (const team of teams) integerAt(vp[team], `${path}.vp.${team}`, 0);
   integerAt(result.tp, `${path}.tp`, 1);
-  oneOfAt(result.basis, BATTLE_BASES, `${path}.basis`);
+  const basis = oneOfAt(result.basis, BATTLE_BASES, `${path}.basis`);
+  if (basis === "elimination") {
+    if (result.eliminationRuleVersion !== 1) {
+      throw new SnapshotError(
+        `快照字段 ${path}.eliminationRuleVersion 不受支持：${String(result.eliminationRuleVersion)}（当前仅支持 1）`,
+      );
+    }
+  } else if ("eliminationRuleVersion" in result && result.eliminationRuleVersion !== undefined) {
+    throw new SnapshotError(`快照字段 ${path}.eliminationRuleVersion 仅可用于全灭决斗结果`);
+  }
 }
 
 function validateState(raw: unknown, expectedEdition: string): GameState {
@@ -612,6 +622,26 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
       throw new SnapshotError("快照字段 state.missionRules 只允许出现在 mission 模式对局");
     }
     validateMissionRuntimeRules(state.missionRules);
+  }
+  if ("eliminationRules" in state && state.eliminationRules !== undefined) {
+    if (mode !== "open_play") {
+      throw new SnapshotError("快照字段 state.eliminationRules 只允许出现在 open_play 对局");
+    }
+    const rules = recordAt(state.eliminationRules, "state.eliminationRules");
+    if (rules.version !== 1) {
+      throw new SnapshotError(
+        `不支持的全灭规则版本：${String(rules.version)}（当前仅支持 1），拒绝恢复`,
+      );
+    }
+    if (Object.keys(rules).some((key) => key !== "version")) {
+      throw new SnapshotError("快照字段 state.eliminationRules 含未知字段，拒绝恢复");
+    }
+    const arenaError = validateEliminationArena(state.eliminationArena);
+    if (arenaError) {
+      throw new SnapshotError("全灭决斗快照的决斗场无效：" + arenaError);
+    }
+  } else if ("eliminationArena" in state && state.eliminationArena !== undefined) {
+    throw new SnapshotError("快照字段 state.eliminationArena 仅可用于有 eliminationRules 的全灭决斗");
   }
   if ("massifBallistusEdge" in state && state.massifBallistusEdge !== undefined) {
     if (mode !== "mission") {

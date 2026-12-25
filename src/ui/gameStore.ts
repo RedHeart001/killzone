@@ -30,7 +30,9 @@ import {
   rejectRosterFileRead,
   replayStepBy,
   resetGame,
+  startEliminationDuelGame,
   startApprovedOpsGame,
+  type StartEliminationDuelGameOptions,
   resumeFromReplay,
   seekReplay,
   selectOperative,
@@ -157,6 +159,8 @@ export interface GameActions {
   reset: (seed?: string) => void;
   /** 新开 Approved Ops 2026 合成试验场（不替换旧开放对战 reset 行为）。 */
   startApprovedOps: (options?: CreateApprovedOpsUiGameOptions) => void;
+  /** 新开 3D 全灭决斗：玩家 Alpha，Beta 仅由本地同步规则 AI 操作，不调用 LLM。 */
+  startEliminationDuel: (options?: StartEliminationDuelGameOptions) => void;
   updateSeedDraft: (value: string) => void;
   setTool: (tool: BoardTool) => void;
   selectOperative: (id: string | null) => void;
@@ -199,7 +203,7 @@ export interface GameActions {
   /** AI 推演一步（只选动作，提交仍走 dispatchAction 单入口；接管开启时只推进受控阵营）。 */
   aiStep: () => void;
   /** AI 自动推演到终局（关闭接管）或到人类回合/终局（开启接管），或步数上限。 */
-  aiAutoPlay: () => void;
+  aiAutoPlay: (maxSteps?: number) => void;
   /** 切换 LLM 战术意图接管（关闭时不发网络请求，行为与 Stage 34 完全一致）。 */
   setAiLlmEnabled: (enabled: boolean) => void;
   /** 为当前 TP 开场请求一次服务端 LLM 意图（仅显式点击；失败/无配置按 N1 退回默认权重）。 */
@@ -228,6 +232,11 @@ export const useGameStore = create<GameStore>()((set) => ({
     cancelLlmRequest();
     llmRunEpoch += 1;
     set((s) => startApprovedOpsGame(s, options));
+  },
+  startEliminationDuel: (options) => {
+    cancelLlmRequest();
+    llmRunEpoch += 1;
+    set((s) => startEliminationDuelGame(s, options));
   },
   updateSeedDraft: (value) => set((s) => setSeedDraft(s, value)),
   setTool: (tool) => set((s) => setActiveTool(s, tool)),
@@ -278,7 +287,7 @@ export const useGameStore = create<GameStore>()((set) => ({
     return result.file;
   },
   aiStep: () => set((s) => aiStep(s)),
-  aiAutoPlay: () => set((s) => aiAutoPlay(s)),
+  aiAutoPlay: (maxSteps) => set((s) => aiAutoPlay(s, maxSteps)),
   // 重置/导入会替换会话：取消等待中的 LLM 请求并丢弃其迟到结果（Stage 37）。
   importSnapshotText: (raw) => {
     cancelLlmRequest();

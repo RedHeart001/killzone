@@ -50,7 +50,8 @@ import {
 } from "../engine/engine";
 import { BOARD_EDGES, type BoardEdge } from "../engine/dropZone";
 import type { RuleParams } from "../engine/params";
-import type { Action, GameState, Operative, Point, TeamId } from "../engine/types";
+import { eliminationPathClear, eliminationPlacementValid } from "../engine/eliminationArena";
+import type { Action, EliminationArenaState, GameState, Operative, Point, TeamId } from "../engine/types";
 
 /**
  * 候选动作枚举器（M4，v4 §4.5「引擎枚举，AI 只能从这里选」）。
@@ -83,6 +84,11 @@ function insideBoard(p: Point, radius: number, params: RuleParams): boolean {
     p.y >= radius &&
     p.y <= params.board.depthIn - radius
   );
+}
+
+/** 只有显式启用 v1 全灭决斗才走实心障碍几何；旧对局完全沿用原采样。 */
+function arenaOf(state: GameState): EliminationArenaState | undefined {
+  return state.eliminationRules?.version === 1 ? state.eliminationArena : undefined;
 }
 
 function dedupePoints(points: Point[]): Point[] {
@@ -136,7 +142,9 @@ export function deploymentPositions(state: GameState, op: Operative, params: Rul
       out.push(p);
     }
   }
-  return dedupePoints(out);
+  const points = dedupePoints(out);
+  const arena = arenaOf(state);
+  return arena ? points.filter((p) => eliminationPlacementValid(arena, p, r)) : points;
 }
 
 /** 移动落点采样：围绕当前位置的环 + 朝/离最近敌人的方向 + 粗网格。 */
@@ -173,7 +181,9 @@ export function movementPositions(state: GameState, op: Operative, maxIn: number
       add({ x: op.position.x + dx, y: op.position.y + dy });
     }
   }
-  return dedupePoints(raw);
+  const points = dedupePoints(raw);
+  const arena = arenaOf(state);
+  return arena ? points.filter((p) => eliminationPathClear(arena, op.position, p, op.baseRadius)) : points;
 }
 
 /** Charge 落点：普通移动采样 + 每名敌方 control range 边缘的落点。 */
@@ -192,7 +202,9 @@ export function chargePositions(
       if (insideBoard(p, op.baseRadius, params)) raw.push(p);
     }
   }
-  return dedupePoints(raw).filter((p) => distance(op.position, p) <= maxIn + 1e-9);
+  const points = dedupePoints(raw).filter((p) => distance(op.position, p) <= maxIn + 1e-9);
+  const arena = arenaOf(state);
+  return arena ? points.filter((p) => eliminationPathClear(arena, op.position, p, op.baseRadius)) : points;
 }
 
 /** 嵌入 Operate Hatch 后剩余移动的落点（含原地放弃剩余距离）。 */
@@ -204,7 +216,9 @@ export function finishMovePositions(
 ): Point[] {
   const raw: Point[] = [{ ...op.position }];
   for (const p of movementPositions(state, op, remainingIn, params)) raw.push(p);
-  return dedupePoints(raw);
+  const points = dedupePoints(raw);
+  const arena = arenaOf(state);
+  return arena ? points.filter((p) => eliminationPathClear(arena, op.position, p, op.baseRadius)) : points;
 }
 
 function addOperativeActions(
@@ -260,6 +274,7 @@ function addOperativeActions(
   }
 
   const move = effectiveMoveIn(op, params, state);
+  const arena = arenaOf(state);
   const moveCapIn = counteracting ? Math.min(move, params.counteract.moveCapIn) : move;
   const dashIn = counteracting
     ? Math.min(Math.min(move, params.dashCapIn), params.counteract.moveCapIn)
@@ -285,7 +300,7 @@ function addOperativeActions(
     out.push(charge(op.id, p, params, id(`charge:${op.id}:${i++}`)));
   }
 
-  if (state.teleportPads.length === 2) {
+  if (!arena && state.teleportPads.length === 2) {
     out.push(reposition(op.id, op.position, params, id(`repositionTeleport:${op.id}`), { teleport: true }));
     out.push(dash(op.id, op.position, params, id(`dashTeleport:${op.id}`), { teleport: true }));
     out.push(fallBack(op.id, op.position, params, id(`fallBackTeleport:${op.id}`), { teleport: true }));
@@ -321,7 +336,7 @@ function addOperativeActions(
             rule.effect === "objective_transmitting_until_next_tp",
         )
       : undefined;
-  if (transmissionRule) {
+  if (!arena && transmissionRule) {
     for (const objective of state.objectives) {
       if (objective.controller === op.team && objective.transmitting !== true) {
         out.push(
@@ -516,7 +531,7 @@ function devastatingOnslaughtCandidates(
         ),
       );
     }
-    if (state.teleportPads.length === 2) {
+    if (!arenaOf(state) && state.teleportPads.length === 2) {
       addLegal(
         onslaughtCharge(
           butcher.id,

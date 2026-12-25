@@ -1,4 +1,5 @@
 import { hashJson } from "../engine/canonical";
+import { cloneEliminationArena } from "../engine/eliminationArena";
 import { ignoresInjuredStats } from "../engine/ploys";
 import type { RuleParams } from "../engine/params";
 import type {
@@ -8,6 +9,7 @@ import type {
   ActivationState,
   AplPenalty,
   CpEvent,
+  EliminationArenaState,
   GameMode,
   GameState,
   ObjectiveState,
@@ -154,6 +156,9 @@ export interface Observation {
   terrain: TerrainFeature[];
   accessPoints: AccessPointFeature[];
   teleportPads: TeleportPadFeature[];
+  /** 全灭决斗专用地形；旧模式省略，保持旧观测形状。 */
+  eliminationRules?: { version: 1 };
+  eliminationArena?: EliminationArenaState;
   params: RuleParams;
   legalActions: Action[];
   /** 对随机种子的不可逆承诺；不是种子本身，无法反推骰点。 */
@@ -443,6 +448,8 @@ export function observe(
     terrain: cloneTerrain(state.terrain),
     accessPoints: cloneAccessPoints(state.accessPoints),
     teleportPads: cloneTeleportPads(state.teleportPads),
+    ...(state.eliminationRules?.version === 1 ? { eliminationRules: { version: 1 as const } } : {}),
+    ...(state.eliminationArena ? { eliminationArena: cloneEliminationArena(state.eliminationArena) } : {}),
     params,
     legalActions: [...legalActions],
     rngCommitment: hashJson({ rngSeed: state.rng.seed }),

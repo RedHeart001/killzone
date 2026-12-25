@@ -1,5 +1,5 @@
-import { GameShell } from "../ui/GameShell";
+import { EliminationShell } from "../ui/EliminationShell";
 
 export default function Page() {
-  return <GameShell />;
+  return <EliminationShell />;
 }

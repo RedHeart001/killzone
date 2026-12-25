@@ -114,7 +114,7 @@ export interface AiGameOptions {
    * 不改变合法动作集与确定性；缺省按 perspectiveTeam(state) 推断。
    */
   perspective?: TeamId;
-  /** 步数上限，默认 5000；超过即抛错以暴露死循环。 */
+  /** 步数上限；旧模式默认 5000，全灭实心战场默认 16000（仍是防死循环的硬上限）。超过即抛错。 */
   maxSteps?: number;
   onStep?: (record: AiStepRecord, state: GameState) => void;
 }
@@ -178,7 +178,7 @@ export function chooseAiAction(
   const decision = decide(state, ctx, options, turn.tpWeights, turn.history);
   const best = decision.ranked[0];
   if (best) return { action: best.action, source: decision.source, totalScore: best.score.total };
-  return { action: fallbackAction(state, params), source: "fallback", totalScore: 0 };
+  return { action: legalFallbackAction(state, { params }), source: "fallback", totalScore: 0 };
 }
 
 /** 把刚提交的 AI 动作记进公开历史（与整局驱动的运行时历史同口径）。 */
@@ -415,6 +415,19 @@ function fallbackAction(state: GameState, params: RuleParams): Action {
   return skipCounteract(team, `fallback:skipCounteract:${team}`);
 }
 
+/**
+ * 兜底也必须过引擎唯一合法性闸门：先验兜底动作，失败时仅从正式候选的合法集合取一个。
+ * 特别防止障碍场里按中心部署或原地 finishMove 绕过部署/路径校验。
+ */
+function legalFallbackAction(state: GameState, ctx: Context): Action {
+  const action = fallbackAction(state, ctx.params);
+  if (legalActions([action], state, ctx).length > 0) return action;
+  const alternatives = legalActions(enumerateCandidates(state, ctx.params), state, ctx);
+  const alternative = alternatives[0];
+  if (alternative) return alternative;
+  throw new Error(`AI 找不到合法动作（兜底动作 ${action.id} 未通过引擎校验）`);
+}
+
 function createRuntime(setup: OpenPlaySetup, params: RuleParams): GameRuntime {
   const start = createOpenPlayGame(setup);
   return {
@@ -461,7 +474,7 @@ function takeStep(
 
   let source: DecisionSource = decision.source;
   if (!committed) {
-    const action = fallbackAction(state, params);
+    const action = legalFallbackAction(state, ctx);
     const result = commit(state, action, ctx);
     if (!result.ok) {
       throw new Error(
@@ -584,6 +597,12 @@ function assertNotOverStepLimit(runtime: GameRuntime, maxSteps: number): void {
   }
 }
 
+function defaultMaxSteps(setup: OpenPlaySetup): number {
+  // 全灭模式有大量无战场目标价值的防守/反击窗口，且实心障碍需要多步绕行；
+  // 保留旧模式 5000 的行为与哈希，只提高全灭自动推演的安全上限。
+  return setup.eliminationRules?.version === 1 ? 16000 : 5000;
+}
+
 function buildResult(runtime: GameRuntime): AiGameResult {
   return {
     start: runtime.start,
@@ -612,7 +631,7 @@ export function runAiGame(setup: OpenPlaySetup, options: AiGameOptions = {}): Ai
   const params = setup.params ?? KT3_PARAMS;
   const runtime = createRuntime(setup, params);
   const ctx: Context = { params };
-  const maxSteps = options.maxSteps ?? 5000;
+  const maxSteps = options.maxSteps ?? defaultMaxSteps(setup);
 
   while (runtime.state.phase !== "game_end") {
     assertNotOverStepLimit(runtime, maxSteps);
@@ -632,7 +651,7 @@ export async function runAiGameAsync(
   const params = setup.params ?? KT3_PARAMS;
   const runtime = createRuntime(setup, params);
   const ctx: Context = { params };
-  const maxSteps = options.maxSteps ?? 5000;
+  const maxSteps = options.maxSteps ?? defaultMaxSteps(setup);
 
   while (runtime.state.phase !== "game_end") {
     assertNotOverStepLimit(runtime, maxSteps);

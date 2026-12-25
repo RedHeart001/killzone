@@ -1,3 +1,4 @@
+import { eliminationVerdict } from "./elimination";
 import { computeBattleResult } from "./engine";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import {
@@ -42,6 +43,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function cpSignOk(reason: CpReason, delta: number): boolean {
   if (POSITIVE_CP_REASONS.has(reason)) return delta > 0;
   return NEGATIVE_CP_REASONS.has(reason) && delta < 0;
+}
+
+/** 台账按 TP 校验/统计的上限：全灭决斗没有固定 TP 数，只覆盖到当前 TP；旧模式仍按规则上限。 */
+function effectiveTpLimit(state: GameState, params: RuleParams): number {
+  return state.eliminationRules !== undefined ? state.tp : params.turningPoints;
+}
+
+function tpRangeError(state: GameState, params: RuleParams, maxTp: number, value: unknown): string {
+  const limitNote =
+    state.eliminationRules !== undefined
+      ? "全灭决斗无 TP 上限"
+      : `一局 ${params.turningPoints} 个 TP`;
+  return `tp=${String(value)} 超出合法范围 1..${maxTp}（当前 state.tp=${state.tp}，${limitNote}）`;
 }
 
 export interface CpFlow {
@@ -102,6 +116,7 @@ export interface CpAudit {
  */
 export function auditCpLedger(state: GameState, params: RuleParams = KT3_PARAMS): CpAudit {
   const teams = state.teams;
+  const tpLimit = effectiveTpLimit(state, params);
   const opening: Record<TeamId, number> = {};
   const running: Record<TeamId, number> = {};
   for (const team of teams) {
@@ -122,7 +137,7 @@ export function auditCpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
   const flowEvents: FlowEvent[] = [];
   const gainGroups = new Map<number, CpEvent[]>();
 
-  const maxTp = Math.min(state.tp, params.turningPoints);
+  const maxTp = Math.min(state.tp, tpLimit);
   let prevTp = 0;
 
   rawLedger.forEach((raw, index) => {
@@ -146,9 +161,7 @@ export function auditCpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
       typeof tpValue === "number" && Number.isInteger(tpValue) && tpValue >= 1 && tpValue <= maxTp;
     if (!tpOk) {
       if (maxTp >= 1) {
-        errs.push(
-          `tp=${String(tpValue)} 超出合法范围 1..${maxTp}（当前 state.tp=${state.tp}，一局 ${params.turningPoints} 个 TP）`,
-        );
+        errs.push(tpRangeError(state, params, maxTp, tpValue));
       } else {
         errs.push(`tp=${String(tpValue)} 非法：当前尚未进入 Turning Point（此时不应有 CP 流水）`);
       }
@@ -188,7 +201,7 @@ export function auditCpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
 
     if (team !== null && deltaOk) {
       const tpNumber = tpValue as number;
-      if (typeof tpNumber === "number" && Number.isInteger(tpNumber) && tpNumber >= 1 && tpNumber <= params.turningPoints) {
+      if (typeof tpNumber === "number" && Number.isInteger(tpNumber) && tpNumber >= 1 && tpNumber <= tpLimit) {
         flowEvents.push({ tp: tpNumber, team, delta: deltaValue as number });
       }
       if (
@@ -211,7 +224,7 @@ export function auditCpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
 
   // ---- 每个 TP 的 strategy_phase_gain 发放模式（[LR] p.1） ----
   const requiredThrough = state.phase === "game_end" ? state.tp : state.tp - 1;
-  for (let tp = 1; tp <= params.turningPoints; tp++) {
+  for (let tp = 1; tp <= tpLimit; tp++) {
     const gains = gainGroups.get(tp) ?? [];
     if (gains.length === 0) {
       if (tp <= requiredThrough) {
@@ -284,7 +297,7 @@ export function auditCpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
 
   const byTp: CpTpAudit[] = [];
   const curveBalances: Record<TeamId, number> = { ...opening };
-  for (let tp = 1; tp <= params.turningPoints; tp++) {
+  for (let tp = 1; tp <= tpLimit; tp++) {
     const flows: Record<TeamId, CpFlow> = {};
     for (const team of teams) flows[team] = { gained: 0, spent: 0, net: 0 };
     for (const ev of flowEvents) {
@@ -350,6 +363,7 @@ export interface VpAudit {
  */
 export function auditVpLedger(state: GameState, params: RuleParams = KT3_PARAMS): VpAudit {
   const teams = state.teams;
+  const tpLimit = effectiveTpLimit(state, params);
   const opening: Record<TeamId, number> = {};
   const running: Record<TeamId, number> = {};
   for (const team of teams) {
@@ -368,7 +382,7 @@ export function auditVpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
     delta: number;
   }
   const flowEvents: FlowEvent[] = [];
-  const maxTp = Math.min(state.tp, params.turningPoints);
+  const maxTp = Math.min(state.tp, tpLimit);
   let prevTp = 0;
 
   rawLedger.forEach((raw, index) => {
@@ -391,9 +405,7 @@ export function auditVpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
       typeof tpValue === "number" && Number.isInteger(tpValue) && tpValue >= 1 && tpValue <= maxTp;
     if (!tpOk) {
       if (maxTp >= 1) {
-        errs.push(
-          `tp=${String(tpValue)} 超出合法范围 1..${maxTp}（当前 state.tp=${state.tp}，一局 ${params.turningPoints} 个 TP）`,
-        );
+        errs.push(tpRangeError(state, params, maxTp, tpValue));
       } else {
         errs.push(`tp=${String(tpValue)} 非法：当前尚未进入 Turning Point（此时不应有 VP 流水）`);
       }
@@ -427,7 +439,7 @@ export function auditVpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
       const nextTotal = (running[team] ?? 0) + deltaForTotals;
       running[team] = nextTotal;
       totals[team] = nextTotal;
-      if (typeof tpValue === "number" && Number.isInteger(tpValue) && tpValue >= 1 && tpValue <= params.turningPoints) {
+      if (typeof tpValue === "number" && Number.isInteger(tpValue) && tpValue >= 1 && tpValue <= tpLimit) {
         flowEvents.push({ tp: tpValue, team, delta: deltaForTotals });
       }
     }
@@ -464,7 +476,7 @@ export function auditVpLedger(state: GameState, params: RuleParams = KT3_PARAMS)
 
   const byTp: VpTpAudit[] = [];
   const cumulative: Record<TeamId, number> = { ...opening };
-  for (let tp = 1; tp <= params.turningPoints; tp++) {
+  for (let tp = 1; tp <= tpLimit; tp++) {
     const delta: Record<TeamId, number> = {};
     for (const team of teams) delta[team] = 0;
     for (const ev of flowEvents) {
@@ -508,11 +520,16 @@ export function auditBattleResult(state: GameState): ResultAudit {
     return { ok: errors.length === 0, errors, result: state.result ?? null, expected: null };
   }
 
-  const expected = computeBattleResult(state);
+  const terminal = state.eliminationRules === undefined || eliminationVerdict(state) !== null;
+  const expected = terminal ? computeBattleResult(state) : null;
   const result = state.result;
   if (!isRecord(result)) {
     errors.push('phase === "game_end" 但 result 缺失或不是对象');
     return { ok: false, errors, result: null, expected };
+  }
+  if (expected === null) {
+    errors.push("全灭决斗已进入 game_end，但双方仍有可行动干员");
+    return { ok: false, errors, result: result as unknown as BattleResult, expected: null };
   }
 
   if (result.outcome !== expected.outcome) {
@@ -526,6 +543,11 @@ export function auditBattleResult(state: GameState): ResultAudit {
   }
   if (result.basis !== expected.basis) {
     errors.push(`result.basis=${String(result.basis)} 应为 ${expected.basis}`);
+  }
+  if (result.eliminationRuleVersion !== expected.eliminationRuleVersion) {
+    errors.push(
+      `result.eliminationRuleVersion=${String(result.eliminationRuleVersion)} 应为 ${String(expected.eliminationRuleVersion)}`,
+    );
   }
   const resultVp = isRecord(result.vp) ? result.vp : {};
   for (const team of state.teams) {

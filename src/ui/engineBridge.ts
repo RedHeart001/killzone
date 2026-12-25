@@ -58,6 +58,8 @@ import {
 import { circleFitsOnBoard, pointOnBoard } from "../engine/board";
 import { equipmentUsedThisTp, teamHasEquipment } from "../engine/equipment";
 import { BOARD_EDGES, dropZonePolygon, type BoardEdge } from "../engine/dropZone";
+import { eliminationCoverProfile, eliminationVisibilityRatio } from "../engine/eliminationArena";
+export { eliminationRosterSurvivors, eliminationSurvivors } from "../engine/elimination";
 import {
   actionCost,
   activationGate,
@@ -90,6 +92,7 @@ import type {
   ActionKind,
   ActionSpec,
   Context,
+  EliminationArenaState,
   GameState,
   KillzoneEdge,
   MissionActionRuntime,
@@ -518,6 +521,10 @@ export interface CreateUiGameOptions {
   alphaRoster?: Roster<string>;
   /** Beta 侧自定义军表（Stage 50：`.ros/.rosz` 导入；缺省 = 对应队伍默认军表）。 */
   betaRoster?: Roster<string>;
+  /** 可选、显式开启的全灭决斗规则版本；省略时保持旧开放对战原样（含默认 4 TP）。 */
+  eliminationRules?: { version: 1 };
+  /** ★仅全灭决斗：内嵌决斗场；省略由 createOpenPlayGame 使用中立决斗场。旧模式不能带。 */
+  eliminationArena?: EliminationArenaState;
 }
 
 /** 建立一局无任务开放对战（默认双方 Legionaries 军表）与空回放日志。 */
@@ -570,6 +577,8 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
           },
         }
       : {}),
+    ...(options.eliminationRules !== undefined ? { eliminationRules: options.eliminationRules } : {}),
+    ...(options.eliminationArena !== undefined ? { eliminationArena: options.eliminationArena } : {}),
   });
   const replay = createReplay(seed, params.edition);
   return { state, replay, params, seed, initial: state, rosters: { alpha: alphaRoster, beta: betaRoster } };
@@ -1328,12 +1337,21 @@ export function coverInfo(
   if (!attacker || !target) return null;
   const visible = isVisible(state, attacker, target);
   const covered = inCover(state, attacker, target, params);
-  const ratio = visibilityRatio(
-    attacker.position,
-    { position: target.position, baseRadius: target.baseRadius },
-    coverObstacles(state),
-  );
-  const grade = coverageGrade(covered, ratio, params);
+  // 全灭决斗的竞技场几何只有全高实心掩体；不要用旧 Terrain 的空白轮廓重算成轻掩体。
+  const grade =
+    state.eliminationRules !== undefined
+      ? covered
+        ? "heavy"
+        : "none"
+      : coverageGrade(
+          covered,
+          visibilityRatio(
+            attacker.position,
+            { position: target.position, baseRadius: target.baseRadius },
+            coverObstacles(state),
+          ),
+          params,
+        );
   return { visible, inCover: covered, grade, label: COVER_LABELS[grade] };
 }
 
@@ -1461,6 +1479,29 @@ export function measureLine(
       losOk = isVisible(state, attacker, nearTo);
       const info = coverInfo(state, attacker.id, nearTo.id, params);
       cover = info?.grade ?? null;
+    } else if (state.eliminationRules !== undefined) {
+      // 视线/掩体都看同一块内嵌实心轮廓，不使用为空的旧 TerrainFeature。
+      const arena = state.eliminationArena;
+      if (arena) {
+        const targetBase = { position: rawTo, baseRadius: 0.01 };
+        losOk =
+          eliminationVisibilityRatio(
+            arena,
+            { position: attacker.position, baseRadius: 0 },
+            targetBase,
+          ) > 0;
+        cover = eliminationCoverProfile(
+          arena,
+          { position: attacker.position, baseRadius: attacker.baseRadius },
+          targetBase,
+          params,
+        ).inCover
+          ? "heavy"
+          : "none";
+      } else {
+        losOk = false;
+        cover = null;
+      }
     } else {
       // 视线只看 Blocking 地形/access point 墙线（与引擎 isVisible 一致）；掩体等级看 Blocking+Heavy。
       const losRatio = visibilityRatio(
@@ -1595,6 +1636,20 @@ export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PAR
   const seed = restored.state.rng.seed;
   const { alphaTeam, betaTeam } = inferTeamsFromState(restored.state);
   const { alphaChapterTactics, betaChapterTactics } = inferChapterTacticsFromState(restored.state);
+  const veteran = { alpha: "", beta: "" };
+  for (const team of restored.state.teams) {
+    const aod = restored.state.operatives.filter(
+      (o) => o.team === team && o.keywords.includes("ANGEL OF DEATH"),
+    );
+    const veteranOp = aod.find((o) => (o.chapterTactics?.length ?? 0) >= 3);
+    if (!veteranOp?.chapterTactics) continue;
+    const shared = (aod[0]!.chapterTactics ?? []).filter((t) => aod.every((o) => o.chapterTactics?.includes(t)));
+    const extra = veteranOp.chapterTactics.find((t) => !shared.includes(t));
+    if (extra && team === "alpha") veteran.alpha = extra;
+    else if (extra && team === "beta") veteran.beta = extra;
+  }
+  const elimination = restored.state.eliminationRules !== undefined;
+  const equipment = restored.state.equipment;
   let initial: GameState | undefined;
   try {
     let candidate: GameState;
@@ -1611,6 +1666,19 @@ export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PAR
         betaTeam,
         alphaChapterTactics,
         betaChapterTactics,
+        ...(equipment !== undefined
+          ? { alphaEquipment: equipment.alpha ?? [], betaEquipment: equipment.beta ?? [] }
+          : {}),
+        ...(veteran.alpha !== "" ? { alphaVeteranTactic: veteran.alpha } : {}),
+        ...(veteran.beta !== "" ? { betaVeteranTactic: veteran.beta } : {}),
+        ...(elimination
+          ? {
+              eliminationRules: { version: 1 as const },
+              ...(restored.state.eliminationArena !== undefined
+                ? { eliminationArena: restored.state.eliminationArena }
+                : {}),
+            }
+          : {}),
       }).state;
     }
     const replayed = replayGame(candidate, restored.replay, params);

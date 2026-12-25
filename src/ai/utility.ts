@@ -2,6 +2,12 @@ import { baseGap, pointInPolygon, visibilityRatio, type Obstacle } from "../geom
 import { accessPointWalls } from "../engine/access";
 import { countAssistingOperatives } from "../engine/assist";
 import {
+  eliminationCoverProfile,
+  eliminationIsVisible,
+  eliminationPathClear,
+  eliminationPlacementValid,
+} from "../engine/eliminationArena";
+import {
   camoCloakDoublesStealthyCoverSave,
   camoCloakIgnoresSaturate,
 } from "../engine/abilities";
@@ -16,7 +22,7 @@ import {
   tacticReducesFallBackAp,
   tacticStealthyCoverSave,
 } from "../engine/chapterTactics";
-import type { Action, ActionKind, Point, TeamId, Weapon, Weights } from "../engine/types";
+import type { Action, ActionKind, EliminationArenaState, Point, TeamId, Weapon, Weights } from "../engine/types";
 import {
   accurateRetainCount,
   effectiveLethalThreshold,
@@ -411,6 +417,8 @@ function wallsOf(obs: Observation): Obstacle[] {
 }
 
 function visibleBetween(obs: Observation, from: Point, target: { position: Point; baseRadius: number }): boolean {
+  const arena = obs.eliminationRules?.version === 1 ? obs.eliminationArena : undefined;
+  if (arena) return eliminationIsVisible(arena, { position: from }, target);
   return visibilityRatio(from, target, wallsOf(obs)) > 0;
 }
 
@@ -421,6 +429,10 @@ export function inCoverAt(
   fromRadius = 0,
 ): boolean {
   if (baseGap({ position: from, baseRadius: fromRadius }, target) <= obs.params.coverExemptIn) return false;
+  const arena = obs.eliminationRules?.version === 1 ? obs.eliminationArena : undefined;
+  if (arena) {
+    return eliminationCoverProfile(arena, { position: from, baseRadius: fromRadius }, target, obs.params).inCover;
+  }
   const { heavy, light } = coverWallsOf(obs);
   if (heavy.length > 0 && visibilityRatio(from, target, heavy) < 1) return true;
   return light.length > 0 && visibilityRatio(from, target, light) < 1;
@@ -432,6 +444,10 @@ export function inControlRangeAt(
   b: { position: Point; baseRadius: number },
 ): boolean {
   if (baseGap(a, b) > obs.params.controlRangeIn) return false;
+  const arena = obs.eliminationRules?.version === 1 ? obs.eliminationArena : undefined;
+  if (arena) {
+    return eliminationIsVisible(arena, a, b) || eliminationIsVisible(arena, b, a);
+  }
   return (
     visibilityRatio(a.position, b, wallsOf(obs)) > 0 ||
     visibilityRatio(b.position, a, wallsOf(obs)) > 0
@@ -861,6 +877,146 @@ function addAplEfficiency(score: ScoreBreakdown, action: Action, op: OperativeVi
   if (ap > 0) score.apl += Math.min(1, ap / apl);
 }
 
+interface ArenaNavField {
+  step: number;
+  nx: number;
+  ny: number;
+  /** 每个合法网格点到最近可攻击点（能看见且在射程/交战范围内）的合法路径长度，单位英寸。 */
+  dist: Float64Array;
+}
+
+const arenaNavCache = new WeakMap<Observation, Map<string, ArenaNavField | null>>();
+
+/**
+ * 仅全灭实心场使用：在合法站位网格上从「可攻击点」反向做 Dijkstra（边权为实际步长）。
+ * 效用评分据此奖励缩短合法绕障路径的移动，避免障碍后的即时评分都退化为 0 而原地 Guard。
+ * 网格连接逐边调用 eliminationPathClear，目标点逐点调用 readinessAt；不读状态、不用随机数。
+ */
+function arenaNavFieldOf(obs: Observation, arena: EliminationArenaState, actor: OperativeView): ArenaNavField | null {
+  let perObs = arenaNavCache.get(obs);
+  if (!perObs) {
+    perObs = new Map();
+    arenaNavCache.set(obs, perObs);
+  }
+  const cached = perObs.get(actor.id);
+  if (cached !== undefined) return cached;
+  let field: ArenaNavField | null = null;
+  const step = 0.5;
+  const nx = Math.floor(arena.widthIn / step) + 1;
+  const ny = Math.floor(arena.depthIn / step) + 1;
+  const total = nx * ny;
+  const valid = new Uint8Array(total);
+  const dist = new Float64Array(total).fill(Infinity);
+  const points: Point[] = new Array(total);
+  for (let iy = 0; iy < ny; iy++) {
+    for (let ix = 0; ix < nx; ix++) {
+      const idx = iy * nx + ix;
+      const p = { x: ix * step, y: iy * step };
+      points[idx] = p;
+      valid[idx] = eliminationPlacementValid(arena, p, actor.baseRadius) ? 1 : 0;
+    }
+  }
+  // 小根堆（网格规模很小，避免依赖库；比较值严格，平局保持确定性）。
+  const heapNodes: number[] = [];
+  const push = (node: number, d: number): void => {
+    let i = heapNodes.length;
+    heapNodes.push(node);
+    dist[node] = d;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (dist[heapNodes[parent]!]! <= d) break;
+      heapNodes[i] = heapNodes[parent]!;
+      i = parent;
+    }
+    heapNodes[i] = node;
+  };
+  const pop = (): number | undefined => {
+    if (heapNodes.length === 0) return undefined;
+    const top = heapNodes[0]!;
+    const last = heapNodes.pop()!;
+    if (heapNodes.length > 0) {
+      let i = 0;
+      while (true) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        if (l >= heapNodes.length) break;
+        let c = l;
+        if (r < heapNodes.length && dist[heapNodes[r]!]! < dist[heapNodes[l]!]!) c = r;
+        if (dist[heapNodes[c]!]! >= dist[last]) break;
+        heapNodes[i] = heapNodes[c]!;
+        i = c;
+      }
+      heapNodes[i] = last;
+    }
+    return top;
+  };
+  for (let idx = 0; idx < total; idx++) {
+    if (!valid[idx]) continue;
+    if (readinessAt(obs, actor, points[idx]!) <= 0) continue;
+    dist[idx] = 0;
+    push(idx, 0);
+  }
+  if (heapNodes.length > 0) {
+    const offsets: Array<[number, number, number]> = [
+      [1, 0, step], [-1, 0, step], [0, 1, step], [0, -1, step],
+      [1, 1, step * Math.SQRT2], [1, -1, step * Math.SQRT2], [-1, 1, step * Math.SQRT2], [-1, -1, step * Math.SQRT2],
+    ];
+    while (heapNodes.length > 0) {
+      const idx = pop()!;
+      const d = dist[idx]!;
+      const ix = idx % nx;
+      const iy = (idx - ix) / nx;
+      for (const [dx, dy, length] of offsets) {
+        const jx = ix + dx;
+        const jy = iy + dy;
+        if (jx < 0 || jx >= nx || jy < 0 || jy >= ny) continue;
+        const j = jy * nx + jx;
+        if (!valid[j]) continue;
+        const nd = d + length;
+        if (nd >= dist[j]!) continue;
+        if (!eliminationPathClear(arena, points[idx]!, points[j]!, actor.baseRadius)) continue;
+        push(j, nd);
+      }
+    }
+    field = { step, nx, ny, dist };
+  }
+  perObs.set(actor.id, field);
+  return field;
+}
+
+/** 到最近可攻击网格点的路径估计（含候选点到该网格点的欧氏接入距离）；不可达为 Infinity。 */
+function arenaNavDistance(field: ArenaNavField, p: Point): number {
+  const ix = Math.round(p.x / field.step);
+  const iy = Math.round(p.y / field.step);
+  let best = Infinity;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = ix + dx;
+      const y = iy + dy;
+      if (x < 0 || x >= field.nx || y < 0 || y >= field.ny) continue;
+      const d = field.dist[y * field.nx + x]!;
+      if (!Number.isFinite(d)) continue;
+      best = Math.min(best, d + Math.hypot(p.x - x * field.step, p.y - y * field.step));
+    }
+  }
+  return best;
+}
+
+/** arena-only 导航潜力：只奖励「当前与目的地都还不能攻击，且合法路径确实缩短」的移动。 */
+function arenaNavigationAdvance(obs: Observation, actor: OperativeView, to: Point, beforeReady: number, afterReady: number): number {
+  const arena = obs.eliminationRules?.version === 1 ? obs.eliminationArena : undefined;
+  if (!arena || beforeReady > 0 || afterReady > 0) return 0;
+  const field = arenaNavFieldOf(obs, arena, actor);
+  if (!field) return 0;
+  const before = arenaNavDistance(field, actor.position);
+  const after = arenaNavDistance(field, to);
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return 0;
+  const advance = before - after;
+  // 每次合法移动最多奖励 1.5 个 position 单位（DEFAULT_WEIGHTS.position=0.5 → 0.75），
+  // 足够越过 Guard 的 0.10 与失去掩体的惩罚，但不会盖过真实攻击/击杀收益。
+  return advance > 0.05 ? Math.min(1.5, advance * 0.75) : 0;
+}
+
 function scoreMovelike(
   obs: Observation,
   action: Action,
@@ -886,6 +1042,16 @@ function scoreMovelike(
   score.position += afterPos - beforePos;
   score.exposure += -(afterThreat - beforeThreat);
   if (score.objective <= 1e-9 && score.position <= 1e-9) score.waste -= 1;
+  // arena 有实心障碍：只有当上述即时评分没有正收益时，才用合法路径潜力打破局部僵局。
+  if (score.objective <= 1e-9 && score.position <= 1e-9 && obs.eliminationRules?.version === 1) {
+    const readinessBefore = readinessAt(obs, actor, actor.position);
+    const readinessAfter = readinessAt(obs, actor, to);
+    const advance = arenaNavigationAdvance(obs, actor, to, readinessBefore, readinessAfter);
+    if (advance > 0) {
+      score.position += advance;
+      score.waste += 1; // 撤销“无位置收益”的 waste 惩罚；路径前进本身就是有效益的移动。
+    }
+  }
   addAplEfficiency(score, action, actor);
 }
 

@@ -243,6 +243,8 @@ export interface InitialUiOptions {
   alphaRoster?: Roster<string>;
   /** Beta 侧自定义军表（Stage 50；缺省 = 默认军表）。 */
   betaRoster?: Roster<string>;
+  /** 可选、显式开启的 3D 全灭决斗；普通 UI 初始状态与旧测试不传，保持旧模式。 */
+  eliminationRules?: { version: 1 };
 }
 
 /** 校验并规范化 Chapter Veteran 额外战规（无效 / 队伍不支持 / 与主副重复 ⇒ ""）。 */
@@ -302,6 +304,7 @@ export function createInitialUiState(
     ...(betaVeteranTactic !== "" ? { betaVeteranTactic } : {}),
     ...(alphaCustomRoster ? { alphaRoster: alphaCustomRoster } : {}),
     ...(betaCustomRoster ? { betaRoster: betaCustomRoster } : {}),
+    ...(teams?.eliminationRules !== undefined ? { eliminationRules: teams.eliminationRules } : {}),
   });
   return uiStateForSession(
     session,
@@ -332,6 +335,7 @@ function uiStateForSession(
   betaVeteranTactic = "",
 ): UiState {
   const matchText = matchTeamsLabel(teams.alphaTeam, teams.betaTeam);
+  const elimination = session.state.eliminationRules !== undefined;
   return {
     session,
     selectedOperativeId: null,
@@ -348,13 +352,15 @@ function uiStateForSession(
       {
         id: 1,
         kind: "info",
-        text: `新局开始：种子 ${seedDraft.trim()} · 无任务开放对战（${matchText}）`,
+        text: elimination
+          ? `新局开始：种子 ${seedDraft.trim()} · 3D 全灭决斗（${matchText}）`
+          : `新局开始：种子 ${seedDraft.trim()} · 无任务开放对战（${matchText}）`,
       },
     ],
     nextLogId: 2,
     report: initialReportPanel(),
     ai: newAiTurn(session),
-    aiControl: "off",
+    aiControl: elimination ? "beta" : "off",
     aiLlmEnabled: false,
     aiLlmPendingTp: null,
     aiLlmLast: null,
@@ -388,6 +394,11 @@ function transitionNote(prev: GameState, next: GameState, params: RuleParams): s
   if (next.phase === "game_end" && prev.phase !== "game_end") {
     const result = next.result;
     if (!result) return "对局结束";
+    if (next.eliminationRules !== undefined) {
+      return result.outcome === "win"
+        ? `全灭决胜：${teamLabel(result.winner)} 获胜`
+        : "终局：同时全灭，平局";
+    }
     if (result.outcome === "win") return `终局：${teamLabel(result.winner)} 获胜`;
     return `终局：平局（VP ${next.teams.map((t) => `${teamLabel(t)} ${next.vp[t] ?? 0}`).join(" / ")}）`;
   }
@@ -395,7 +406,9 @@ function transitionNote(prev: GameState, next: GameState, params: RuleParams): s
     next.phase === "turning_point" &&
     (prev.phase !== "turning_point" || next.tp !== prev.tp)
   ) {
-    return `进入第 ${next.tp} / ${params.turningPoints} TP · Strategy 阶段`;
+    return next.eliminationRules !== undefined
+      ? `进入第 ${next.tp} TP · Strategy 阶段（全灭前持续）`
+      : `进入第 ${next.tp} / ${params.turningPoints} TP · Strategy 阶段`;
   }
   if (prev.phase === "setup" && next.phase === "deploy") {
     return `部署先手：${teamLabel(next.initiative)}`;
@@ -813,6 +826,13 @@ function llmFallbackReasonLabel(reason: string | null): string {
  * 走 `observe → buildTacticalSummary → assertTacticalSummarySafe`，不含隐藏信息。
  */
 export function prepareLlmIntentRequest(state: UiState): AiLlmPrepareResult {
+  if (state.session.state.eliminationRules !== undefined) {
+    return {
+      ok: false,
+      code: "disabled",
+      detail: "3D 全灭决斗只使用本地规则 AI，不发起任何 LLM 请求",
+    };
+  }
   if (!state.aiLlmEnabled) {
     return {
       ok: false,
@@ -1073,6 +1093,16 @@ export function finishLlmIntent(
 
 /** 切换 LLM 意图接管开关（不触碰对局状态；关闭时立即取消等待中的展示标记）。 */
 export function setAiLlmEnabled(state: UiState, enabled: boolean): UiState {
+  if (state.session.state.eliminationRules !== undefined) {
+    if (!enabled && !state.aiLlmEnabled) return state;
+    return {
+      ...state,
+      aiLlmEnabled: false,
+      aiLlmPendingTp: null,
+      error: enabled ? "3D 全灭决斗禁止 LLM 接管；只使用本地规则 AI" : null,
+      notice: "3D 全灭决斗：本地规则 AI，零 token",
+    };
+  }
   if (state.aiLlmEnabled === enabled) return state;
   const detail = enabled
     ? "LLM 战术意图接管已开启：在每个 TP 开场按已保存配置请求一次意图与权重；无配置或失败时按 N1 退回默认权重"
@@ -1100,6 +1130,7 @@ export async function aiLlmStep(
   shouldContinue?: () => boolean,
   signal?: AbortSignal,
 ): Promise<UiState> {
+  if (state.session.state.eliminationRules !== undefined) return aiStep(state);
   if (!state.aiLlmEnabled) return aiStep(state);
   let current = state;
   const prepared = prepareLlmIntentRequest(current);
@@ -1133,6 +1164,7 @@ export async function aiLlmAutoPlay(
   shouldContinue?: () => boolean,
   signal?: AbortSignal,
 ): Promise<UiState> {
+  if (state.session.state.eliminationRules !== undefined) return aiAutoPlay(state, maxSteps);
   if (!state.aiLlmEnabled) return aiAutoPlay(state, maxSteps);
   if (state.aiLlmPendingTp !== null) {
     return rejectLlmIntentRequest(
@@ -1373,8 +1405,10 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       "导入会话快照",
       `种子 ${session.seed} · 已重放 ${session.replay.steps.length} 步`,
     );
-    const aiControl =
-      state.aiControl === "off" || session.state.teams.includes(state.aiControl)
+    const elimination = session.state.eliminationRules !== undefined;
+    const aiControl = elimination
+      ? "beta"
+      : state.aiControl === "off" || session.state.teams.includes(state.aiControl)
         ? state.aiControl
         : "off";
     const { alphaTeam, betaTeam } = inferTeamsFromState(session.state);
@@ -1387,6 +1421,7 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
       ...patch,
       session,
       aiControl,
+      ...(elimination ? { aiLlmEnabled: false } : {}),
       alphaTeam,
       betaTeam,
       alphaChapterTactics: tacticSelectionFromList(alphaChapterTactics),
@@ -1454,6 +1489,56 @@ function inferVeteranTacticsFromState(state: GameState): { alpha: string; beta: 
   return out;
 }
 
+/** 3D 全灭决斗开局表单可覆盖的选项；不改动已保存的旧开放对战。 */
+export interface StartEliminationDuelGameOptions {
+  seed?: string;
+  alphaTeam?: string;
+  betaTeam?: string;
+  alphaChapterTactics?: readonly string[];
+  betaChapterTactics?: readonly string[];
+  alphaEquipment?: readonly string[];
+  betaEquipment?: readonly string[];
+  alphaVeteranTactic?: string;
+  betaVeteranTactic?: string;
+}
+
+/**
+ * 新开一局 3D 全灭决斗：Alpha 由玩家指挥、Beta 归本地确定性 AI。
+ * 这是显式 opt-in 的新模式；只复用官方队伍/合法预设名册/已接入选项，不带任务、军表自由编辑或 LLM。
+ */
+export function startEliminationDuelGame(
+  state: UiState,
+  options: StartEliminationDuelGameOptions = {},
+): UiState {
+  const raw = options.seed ?? state.seedDraft;
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ...state, seedDraft: raw, error: "随机种子不能为空（N2：同种子可复现）", notice: null };
+  }
+  try {
+    const next = createInitialUiState(trimmed, {
+      alphaTeam: options.alphaTeam ?? state.alphaTeam,
+      betaTeam: options.betaTeam ?? state.betaTeam,
+      alphaChapterTactics: options.alphaChapterTactics ?? tacticListFromSelection(state.alphaChapterTactics),
+      betaChapterTactics: options.betaChapterTactics ?? tacticListFromSelection(state.betaChapterTactics),
+      alphaEquipment: options.alphaEquipment ?? state.alphaEquipment,
+      betaEquipment: options.betaEquipment ?? state.betaEquipment,
+      alphaVeteranTactic: options.alphaVeteranTactic ?? state.alphaVeteranTactic,
+      betaVeteranTactic: options.betaVeteranTactic ?? state.betaVeteranTactic,
+      eliminationRules: { version: 1 },
+    });
+    return {
+      ...next,
+      aiLlmEnabled: false,
+      aiLlmPendingTp: null,
+      aiLlmLast: null,
+      notice: "3D 全灭决斗 · 唯一胜负：全灭 · 本地离线规则 AI（零 token）",
+    };
+  } catch (error) {
+    return { ...state, error: error instanceof Error ? error.message : String(error), notice: null };
+  }
+}
+
 /** 新开 Approved Ops 2026 合成试验场；旧开放对战仍由 resetGame 创建，互不改写。 */
 export function startApprovedOpsGame(
   state: UiState,
@@ -1500,6 +1585,9 @@ export function resetGame(state: UiState, seed?: string): UiState {
       ...(state.betaVeteranTactic !== "" ? { betaVeteranTactic: state.betaVeteranTactic } : {}),
       ...(state.alphaCustomRoster ? { alphaRoster: state.alphaCustomRoster } : {}),
       ...(state.betaCustomRoster ? { betaRoster: state.betaCustomRoster } : {}),
+      ...(state.session.state.eliminationRules !== undefined
+        ? { eliminationRules: { version: 1 as const } }
+        : {}),
     });
   } catch (error) {
     return {

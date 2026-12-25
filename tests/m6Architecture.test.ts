@@ -86,7 +86,7 @@ describe("M6 架构：UI 与引擎之间只有 Action 一个入口（v4 §4.6）
         const external = specifiers.filter((s) => !s.startsWith("./") && !s.startsWith("../ui/"));
         for (const spec of external) {
           expect(
-            ["react", "zustand", "next"].some((allowed) => spec === allowed || spec.startsWith(`${allowed}/`)),
+            ["react", "zustand", "next", "three"].some((allowed) => spec === allowed || spec.startsWith(`${allowed}/`)),
             `${rel(file)} 出现了意外的外部依赖 ${spec}`,
           ).toBe(true);
         }
@@ -111,6 +111,7 @@ describe("M6 架构：UI 与引擎之间只有 Action 一个入口（v4 §4.6）
         const allowed =
           spec.startsWith("./") ||
           spec.startsWith("../ui/") ||
+          (localTarget !== null && localTarget.startsWith("src/ui/") && spec.startsWith("../../ui/")) ||
           m8ServerImport ||
           spec === "next" ||
           spec.startsWith("next/") ||
@@ -128,7 +129,9 @@ describe("M6 架构：UI 与引擎之间只有 Action 一个入口（v4 §4.6）
       }
     }
     const page = readFileSync(join(APP_DIR, "page.tsx"), "utf8");
-    expect(page).toMatch(/from\s+["']\.\.\/ui\/GameShell["']/);
+    expect(page).toMatch(/from\s+["']\.\.\/ui\/EliminationShell["']/);
+    const legacy = readFileSync(join(APP_DIR, "legacy", "page.tsx"), "utf8");
+    expect(legacy).toMatch(/from\s+["']\.\.\/\.\.\/ui\/GameShell["']/);
   });
 
   it("引擎 commit 只在 engineBridge.applyAction 中出现一次，且 UI 不直接调用 Action.apply", () => {
@@ -199,10 +202,11 @@ describe("M6 架构：UI 与引擎之间只有 Action 一个入口（v4 §4.6）
           spec === "./gameStore" ||
           spec === "./gameController" ||
           spec === "./renderBoard" ||
-          /^\.\/(ActionPanel|AiPanel|ApprovedOpsPanel|BoardCanvas|EventLog|GameShell|MeasurePanel|MissionPanel|OperativePanel|ReportPanel|StatusBars)$/.test(
+          /^\.\/(ActionPanel|AiPanel|ApprovedOpsPanel|BoardCanvas|EliminationBoard3D|EliminationShell|EventLog|GameShell|MeasurePanel|MissionPanel|OperativePanel|ReportPanel|StatusBars|eliminationBoard3DMath)$/.test(
             spec,
           );
-        expect(fromBridgeOrView || localUi || spec === "react", `${name} 不得 import ${spec}`).toBe(true);
+        const threeRendererOnly = spec === "three" && name === "src/ui/EliminationBoard3D.tsx";
+        expect(fromBridgeOrView || localUi || spec === "react" || threeRendererOnly, `${name} 不得 import ${spec}`).toBe(true);
       }
     }
   });

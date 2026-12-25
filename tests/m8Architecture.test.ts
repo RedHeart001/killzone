@@ -366,13 +366,15 @@ describe("M8 架构：快照只增不改 / 采纳策略 / 数据表字段", () =
     }
   });
 
-  it("首页与校验台互通入口；首页仍只转出 GameShell，不触碰知识库", () => {
+  it("首页与校验台互通入口；默认首页为全灭壳，旧 GameShell 保留在实验入口", () => {
     const shell = read("src/ui/GameShell.tsx");
     expect(shell).toMatch(/href="\/knowledge"/);
     const consoleSource = read("src/app/knowledge/KnowledgeConsole.tsx");
     expect(consoleSource).toMatch(/href="\/"/);
     const page = read("src/app/page.tsx");
-    expect(importSpecifiers(page)).toEqual(["../ui/GameShell"]);
+    expect(importSpecifiers(page)).toEqual(["../ui/EliminationShell"]);
+    const legacy = read("src/app/legacy/page.tsx");
+    expect(importSpecifiers(legacy)).toEqual(["../../ui/GameShell"]);
     const layout = read("src/app/layout.tsx");
     expect(importSpecifiers(layout).sort()).toEqual(["./globals.css", "next", "react"]);
   });

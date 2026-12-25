@@ -3531,3 +3531,37 @@
 - 新增 `tests/stage70FavouredUi.test.tsx` **1 项**：从 AO 合成对局进入面板，且只能在 `ao-objective-ao-alpha` 行看到 `Favoured：Alpha 已污化`，其余目标不误标。
 - **验收（最终本地执行）**：`pnpm typecheck` 通过；`pnpm test` **102 个测试文件 / 1013 项全部通过**（Stage 70 新增 9 项，既有 1004 项回归保留）；`pnpm build` 通过（Next.js 16.5.3）；`git diff --check` 通过。
 - **固定种子与兼容基线**：新增验收军表为双方各把一名 WARRIOR 换成 ICON BEARER（其余军表、seed `ao-lead-ai-probe`、Crit `OP-CRIT-2026-01`、Alpha Tac `OP-TAC-2026-SECURITY-01`、Beta Tac `OP-TAC-2026-SEEKANDDESTROY-01` 不变），`legionaryAbilities:true` 下合法 AI **276 步**到 TP4 `game_end`，终局哈希 **`e449a2006b81da26ee79bbdf00ef623f4ee225256e96c5557280f71d8bae115c`**；自然在 TP2 由 Alpha 触发一次 FAVOURED（唯一 ledger entry）且仅己方 `ao-alpha` 污化，终局 `auditState` 无错误，导出导入往返及重放 276 步报告一致。默认无 ICON/Favoured 的合成军表仍 **276 步 / `9d698ad8c0ecd34769b229c4ac0f248cba2ecb8358c7ef7a7e38d4fd3e717df2`**，旧开放冻结回放仍 **133 步 / `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`**，均不替换；这里的终局哈希仅证明该确定性与合法流程，不构成对真实地图的验证。
+
+## 79. Stage 71：3D 全灭决斗（2026-12-26）
+
+### 79.1 范围、版本和兼容
+
+- **本轮产品范围**：默认入口为玩家整队对本地规则 AI 的单局 3D 决斗，仅 Warhammer 40,000 同人展示与 Kill Team 第 3 版基础战斗；两支已有队伍 Angels of Death、Legionaries 沿用已登记数据。唯一胜负是全灭；不创建任务卡、目标、VP 计分、剧情、营地或成长。旧开放/任务/AO 与旧 LLM 浏览器入口留在 `/legacy`，不是新默认流程的一部分。
+- **显式 opt-in 规则**：`OpenPlaySetup.eliminationRules?: { version: number }` 只在显式传入 `version:1` 时开启并由 `createOpenPlayGame` 写 `GameState.eliminationRules:{version:1}`；与可选 `eliminationArena` 同时嵌入。旧调用省略字段时连键都不写，模式/数值/终局口径/哈希保持。旧模式带 arena、非 `open_play` 带 eliminationRules、未知版本或非法 arena 都拒绝；`snapshot.ts` 不因重算哈希而跳过这些检查。
+- **两个新可选状态键**：`eliminationRules` 与 `eliminationArena` 均仅属于新模式；arena 的 `id/version/widthIn/depthIn/obstacles` 都参与状态哈希与导出恢复。结果用 `basis:"elimination"` 和 `eliminationRuleVersion:1`，不把 VP 作为胜负依据；兼容报告中的旧数值字段保留语义为空转。旧开放冻结回放仍 133 步、哈希 `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32`。
+
+### 79.2 全灭判定和完成时机
+
+- **存活口径**：`eliminationSurvivors` 统计 `deployed && woundsCurrent > 0`；expended/无 ready 不意味着失能。`eliminationRosterSurvivors`（名册中 `woundsCurrent>0`，含未部署）只给状态条显示，不参与判定。双方均至少一名存活则 `null` 不封存；两名存活方变为一方时该方胜；双方都为零则 `draw/winner:null`，不把同时归零误判给先结算的一方。仅双队且恰一队有存活时封存 win。
+- **无回合数上限**：`endTurningPoint` 对 elimination 状态不在 TP4 进入 game_end；标准 TP 重置、先手与新回合继续。`audit.ts` 的 `effectiveTpLimit` 在 elimination 取 `state.tp`，审计 TP5+ 的 CP/VP 流水范围、按 TP 发放与报告曲线，不删除旧模式的 1..4 限制。
+- **完整动作后统一结算**：`commit` 成功并在原有延迟清理、交接完成之后调用 `settleElimination`；若 `pendingDevastatingOnslaught`、`pendingRollWindow`、`pendingUnendingBloodshed`、`pendingTiltingShields`、`pendingWrathOfVengeance`、`wrathExtraAction`、`pendingMove` 或 `guardWindow` 尚存则不封存。`settleElimination` 不处理 setup/deploy 的零部署假象；已有其他模式终局/Hash 不进入该分支。测试含真实 `skip_guard` 等窗口关闭后才终局的回归。
+- **AI 与保护**：AI 仍只经同合法 `ActionSpec`/`canExecute` 候选和 `commit` 提交。导航效用、部署/移动/Charge 过滤共享 arena 几何；步数保护超过后只报错交还，不用作胜负。`runAiGame` 新规则默认 16000 步上限，旧模式旧上限与行为不动。
+
+### 79.3 首版中性实心竞技场
+
+- **数据**：`src/data/duelArena.ts` 的 `echo-foundry-neutral-v1` 为 30×22″ 原创 neutral arena，5 个 heavy、2 个 blocking，180° 旋转对称；完全原创几何，不复用 Hivesprawl/G0 视野图或旧任务数据。`src/engine/eliminationArena.ts` 检查有限坐标、在场内、顶点数、边长度、简单多边形/面积、唯一 id、kind/height 范围；克隆后入状态，几何只在同一处维护。
+- **移动几何**：新规则下 `placeable` 先校验整个基座在场内且不进多边形；Reposition/Dash/Fall Back/Charge/response Charge/finish_move 的 `canExecute`、`apply`、预览与 AI 候选共用 `eliminationPathClear`（整段基座扫线与障碍边距离，防隧穿），不只看终点。新竞技场禁用 hatch/teleport 特例，避免越过单层实心边界；旧模式仍走原本规则。
+- **视线、掩体、遮蔽**：`isVisible` 改读 arena 的 32 点目标基座轮廓可见性；掩体在近端掩体豁免外按 Heavy/Blocking 遮挡与近旁控制范围给 heavy-only；遮蔽按视线被隔且障碍不紧贴攻击/目标的口径。它们是新模式共享的程序化几何口径，用于保持引擎/预览/AI/测距一致，**不是对完整核心书边界/全部示例的官方认证**。首版不含 Light 地形、门窗、Vantage、上下层、攀爬、特殊地形效果或掩体几何微调。
+- **测距与 AI**：`coverInfo`/`measureLine` 对 elimination 用 arena 轮廓，不依赖空 `state.terrain`；AI observation/utility 在模式分支使用同一几何、不推断敌方隐藏信息；导航绕障仅在 arena/elimination 分支启用。不能把这一分支表述成旧模式也改用统一物理几何。
+
+### 79.4 3D 界面、本地零 token 和报告
+
+- **默认入口**：`src/app/page.tsx` 挂 `EliminationShell`；`src/app/legacy/page.tsx` 保留旧 `GameShell` 实验台。表单使用已有队伍/合法预设名册与已接入主副/老兵战术、装备选项；`startEliminationDuelGame` 才创建新规则会话，旧初始 UI/旧测试不动。新局 `aiControl:"beta"`、`aiLlmEnabled:false`；LLM 控件不渲染，`prepareLlmIntentRequest`/`setAiLlmEnabled`/`aiLlmStep`/`aiLlmAutoPlay` 对 elimination 明确禁用或回落本地 aiStep/aiAutoPlay，旧保存配置不被调用。`gameStore.startEliminationDuel` 先取消 pending LLM 并增 epoch。
+- **Three.js 展示**：唯一新增运行依赖 `three@0.188.0`，仅 `EliminationBoard3D` 及其数学/测试模块使用。3D 直接读取 `state.eliminationArena` 的轮廓与高度和 `GameView` 的现有合法高亮/候选/预览；为显示层，不写几何规则也不以贴图/画面点击绕过引擎。镜头旋转/平移/缩放/全桌/聚焦/重置只存本地视图态，不入状态哈希。选中、激活、射程、骰值、失能、可达/不可达与测距提示可呈现；jsdom 无 WebGL 时显示可控 fallback。
+- **战报与快照**：ReportPanel 在 elimination 下用『全灭决胜』与 `elimination v1` 摘要，隐藏任务/目标字段和 VP 胜负文案但保留 CP、伤害、失能、CP 曲线；新的结果/状态由既有快照与 replay 重建。`restoreSessionSnapshot` 为 elimination 重建 initial 时复制 arena、已选装备/老兵战术，再校验初态重放哈希，避免把新模式重放错当旧 4 TP 无装备局。首版开局表单仍只收预设名册，不提供自由军表编辑。
+
+### 79.5 验收、实测和边界
+
+- **自动检查**：`pnpm typecheck`、`pnpm build` 通过；`pnpm test -- --reporter=dot` 为 106 文件 / 1062 项全部通过（Stage70 基线 102/1013，新增 4 文件 49 项：eliminationCore 18、elimination3dMath 27、eliminationGame 1、eliminationShellUi 3）。固定种子 `arena-probe-1` 的规则 AI 对局实际越过标准 TP4 到 `game_end`，winner beta、`basis:"elimination"`，回放末哈希与导出一致、fetch spy 零调用；历史开放冻结回放 hash 保持。
+- **真实浏览器实测**：Chrome SwiftShader WebGL2 打开默认页看到 3D 棋盘与七障碍、无 fallback/JS exception；表单开局、真实点选部署/激活、3D 地面坐标悬停/移动 Reposition 提交后 APL 减一；Alpha 实际操作与 Beta 本地 AI 步骤均走 UI。最终第 37 行动轮 Alpha 0 / Beta 6，`elimination-result` 显示本地 AI 获胜，战报刷新回放到 1203 步且显示 Beta 总伤害 85，无 VP 或 `/4 TP` 胜负文案。属手工证据而非新增自动浏览器 suite，测试局/截图/日志只保存在 gitignored `.workbuddy`，不进入仓库。
+- **首版边界**：无剧情/营地/成长，无新队/自由军表/完整任务包/官方地形生态，无新增 LLM/联网对战；旧实验台中的 AO、任务与通用装备历史债务不借此宣称完成。几何采样和遮蔽/掩体口径已诚实标为近似，未完成完整官方规则认证；任何未接入规则不用于暗中计分或判胜。

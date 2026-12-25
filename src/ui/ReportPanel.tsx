@@ -25,7 +25,7 @@ function perTeam(record: Record<string, number>, teams: string[]): string {
   return teams.map((t) => `${teamLabel(t)} ${record[t] ?? 0}`).join(" · ");
 }
 
-function ReportBody({ report }: { report: BattleReport }) {
+function ReportBody({ report, elimination = false }: { report: BattleReport; elimination?: boolean }) {
   const teams = report.teams;
   const mission = report.mission;
   const massifText = mission
@@ -44,17 +44,21 @@ function ReportBody({ report }: { report: BattleReport }) {
         <span className="report-key">终局</span>
         <span>
           {report.result
-            ? report.result.outcome === "win"
-              ? `${teamLabel(report.result.winner)} 获胜（${report.result.basis}）`
-              : `平局（${report.result.basis}）`
+            ? elimination
+              ? report.result.outcome === "win"
+                ? `全灭决胜：${teamLabel(report.result.winner)} 获胜（${report.result.basis} v${report.result.eliminationRuleVersion ?? 1}）`
+                : `同时全灭 · 平局（${report.result.basis} v${report.result.eliminationRuleVersion ?? 1}）`
+              : report.result.outcome === "win"
+                ? `${teamLabel(report.result.winner)} 获胜（${report.result.basis}）`
+                : `平局（${report.result.basis}）`
             : `未终局（${report.phase}${report.tp > 0 ? ` · TP${report.tp}` : ""}）`}
           {" · "}回放步数 {report.steps ?? "—"} · 存活来源 {report.survivalSource}
         </span>
       </div>
       <div className="report-row" data-testid="report-vp-cp">
-        <span className="report-key">VP / CP</span>
+        <span className="report-key">{elimination ? "CP（VP 不参与胜负）" : "VP / CP"}</span>
         <span>
-          VP {perTeam(report.vp, teams)} ｜ CP 结余 {perTeam(report.cpTotals.closing, teams)}
+          {elimination ? "" : `VP ${perTeam(report.vp, teams)} ｜ `}CP 结余 {perTeam(report.cpTotals.closing, teams)}
           {" ｜ "}累计获得 {perTeam(report.cpTotals.gained, teams)} · 累计花费{" "}
           {perTeam(report.cpTotals.spent, teams)}
         </span>
@@ -67,7 +71,7 @@ function ReportBody({ report }: { report: BattleReport }) {
             : "不可用（无回放日志，不臆造）"}
         </span>
       </div>
-      {mission && (
+      {mission && !elimination && (
         <div className="report-row" data-testid="report-mission">
           <span className="report-key">任务</span>
           <span>
@@ -94,7 +98,7 @@ function ReportBody({ report }: { report: BattleReport }) {
           </span>
         </div>
       )}
-      <div className="report-row" data-testid="report-objectives">
+      {!elimination && <div className="report-row" data-testid="report-objectives">
         <span className="report-key">Objective</span>
         <span>
           {report.objectives.length === 0
@@ -112,7 +116,7 @@ function ReportBody({ report }: { report: BattleReport }) {
                 .join(" ｜ ")}
           {" · "}合计 {perTeam(report.objectiveControlTotals, teams)}
         </span>
-      </div>
+      </div>}
       <div className="report-row" data-testid="report-operatives">
         <span className="report-key">干员</span>
         <span>
@@ -162,6 +166,7 @@ export function ReportPanel() {
   const [snapshotDraft, setSnapshotDraft] = useState("");
 
   const total = replayLength(session);
+  const elimination = session.state.eliminationRules !== undefined;
   const currentIndex = reportPanel.replayFrame?.index ?? reportPanel.replayIndex ?? 0;
   const frame = reportPanel.replayFrame;
   const stepLabels = useMemo(() => {
@@ -210,7 +215,7 @@ export function ReportPanel() {
                   {reportPanel.report.error}
                 </div>
               )}
-              <ReportBody report={reportPanel.report.report} />
+              <ReportBody report={reportPanel.report.report} elimination={elimination} />
             </>
           ) : (
             <p className="empty-hint" data-testid="report-empty">

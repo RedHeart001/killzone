@@ -1,9 +1,26 @@
 # KillZone Local 项目进度记录
 
-> 更新时间：2026-12-24
-> 当前里程碑：M9 / v4 打磨阶段 · Stage 70 Legionaries ICON BEARER / FAVOURED OF THE DARK GODS 已验收
-> 最新代码提交：`2b5148a`（feat：Stage 70 Legionaries ICON BEARER / FAVOURED OF THE DARK GODS）；前序 Stage 69 为 `6a3674b`，AO 为 `56c70dd`，Stage 68 为 `6261f6b`
+> 更新时间：2026-12-26
+> 当前里程碑：Stage 71 · 默认入口改为 3D 全灭决斗（首版）；旧 Stage 70 是规则与任务实验台的历史基线
+> 最新代码提交：Stage 71 feat 提交哈希在 docs 回填时记录；Stage 71 从 `554e360` 之后 `feat/3d-elimination` 分支开发。前序规则主线截至 Stage 70 `2b5148a`
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
+
+## 最新完成：Stage 71（3D 全灭决斗，2026-12-26）
+
+> 本轮按新的产品决定交付：Warhammer 40,000 同人、Kill Team 第 3 版基础战斗、玩家整队对本地规则 AI；**唯一胜负是全灭，不做任务/任务行动/VP，不引入剧情、营地或成长**。旧开放对战、任务/Approved Ops 与旧 LLM 实验台留作规则实验能力，不再占据默认入口。
+
+- **全灭规则内核**：`src/engine/elimination.ts` 只支持显式版本 `eliminationRules.version === 1`，只允许附在 `open_play`。新局不写任何旧模式字段，旧局不带新键。存活按已部署且 `woundsCurrent > 0` 计算；expended 仍算存活，不因没有 ready 干员判负。双方均有人未终局；恰一方无人则该方对手胜；同时归零才平局，非双人队不冒判胜。`BattleResult` 写 `basis: "elimination"` 与 `eliminationRuleVersion: 1`，`vp` 仅作旧报告结构兼容而不参与胜负。
+- **持续到真正全灭**：`src/engine/engine.ts` 的新规则不在 TP4 封存，标准回合仍正常重置并进入下一 TP；`commit` 只有在动作及其响应/反击/额外动作等收尾全部完成且无未决窗口时统一 `settleElimination`。待定守卫、移动、响应与额外动作都不跨过终局。AI 步数保护只暂停/报错，不代替玩家、不判胜。`src/engine/audit.ts` 只为新规则解除 4 TP 审计上限，TP5+、CP 曲线、完整导出/重放可核对；旧模式行为保持不变。
+- **可选中性决斗场及快照**：`src/data/duelArena.ts` 原创 `echo-foundry-neutral-v1`，30×22″，5 个 heavy、2 个 blocking 的全高实心障碍（180° 对称，保留部署空间，不使用 Hivesprawl/旧 G0 数据）。`GameState.eliminationArena` 随状态入哈希；`src/engine/eliminationArena.ts` 严格校验版式，不合法或未知规则版本在创建、导入与重放时显式拒绝。旧快照没有新键仍恢复，旧开放冻结回放 133 步 / `2f274979442ca96b2ec99e0ce92f2979234ca2f95fd418ed9370c14c91f86f32` 保留。
+- **共享战场几何**：新规则下，部署、Reposition/Dash/Fall Back/Charge 及响应 Charge 的提交、预览候选与 AI 候选共享整基座落点、障碍碰撞和整段位移路径检查；不允许穿障/停进障碍或压人。新竞技场中不提供 hatch/teleport 特例。LOS、掩体、遮蔽、双向 control range 与近战/射击调用由同一批 arena 轮廓驱动，不再误读空旧 `terrain`。首版只有单层封闭实心 Heavy/Blocking，无门、窗、上下层、攀爬、Vantage 或 Electrified/Obscuring 等特殊效果。
+- **3D 默认主流程**：新增本地依赖 Three.js `0.188.0`、`src/ui/EliminationBoard3D.tsx` 与 `src/ui/EliminationShell.tsx`；`src/app/page.tsx` 默认进入 3D 决斗表单/对局，`/legacy` 保留旧 GameShell。开局可选现有两支队伍（Angels of Death / Legionaries）、种子、已接入战术与装备的合法预设名册，玩家指挥 Alpha、Beta 为本地确定性 AI；不改队伍数值或官方规则。3D 显示原始竞技场、基座、障碍、选中/激活、可部署/可移动/目标/射程、预览与骰值反馈；可旋转、平移、缩放、全桌/聚焦/重置，镜头状态不入哈希。棋盘左键选择/预览/确认，拖动部署/移动，点击动作与战报仍接入原动作单入口。
+- **本地零 token 与界面口径**：默认入口及新局不调用/不显示 LLM 控件，旧实验台保留。`src/ui/gameController.ts` 为全灭规则加硬门：LLM 意图准备/开关/推演入口拒绝或回落本地 `aiStep`/`aiAutoPlay`，不读取旧保存配置；新局和导入后强制 `aiLlmEnabled:false` 且 `aiControl:"beta"`。`src/data/openPlay.ts`、`src/ui/engineBridge.ts`、`gameStore.ts` 的新开局路径仅走该规则；新状态条/动作提示/报告不再显示 `/4 TP`、VP 胜负或任务目标，只显示行动轮、存活/失能、全灭结果；战报保留 CP、伤害、失能名单、CP 曲线、回放、快照。
+- **几何定位（避免过度声称）**：全灭场使用与旧模式分开的程序化 LOS/掩体/遮蔽口径，32 点视线采样、近端掩体/遮蔽豁免等仍是近似实现，没有声称通过完整核心书边界认证。首版范围是可运行的单层实心障碍 3D 全灭基础战斗，不是完整官方地形/任务包模拟器；规则未核清处没有被静默评分。
+- **新增验证**：`tests/eliminationCore.test.ts` 18 项（创建/非法版本拒绝、旧口径与冻结哈希、胜/负/同时平局/expended、待决窗口门控、真实 commit、TP5+、审计/重放/快照与篡改）；`tests/elimination3dMath.test.ts` 27 项（英寸↔Three 坐标、相机边界/取景/手势数学、真实七障碍版式）；`tests/eliminationGame.test.ts` 1 项（`arena-probe-1` 本地规则 AI 打完整局，跨过 TP4，`elimination` 封存、完整重放末哈希一致、fetch 零调用）；`tests/eliminationShellUi.test.tsx` 3 项（默认表单、选队/战规/装备后开局且只启用 Beta 本地 AI、旧 LLM 禁用、快照导出导入）。共新增 4 文件 49 项。旧 UI 测试改为直接挂载 `GameShell` 以保留旧页面覆盖，架构测试同步区分 `/legacy` 与默认 `page.tsx` 边界。
+- **验收**：`pnpm typecheck` 通过；`pnpm test -- --reporter=dot` **106 个测试文件 / 1062 项全部通过**；`pnpm build` 通过（Next.js 16.5.3）；冻结旧开放回放不变。固定种子 AI 对局由 `tests/eliminationGame.test.ts` 与 `tests/eliminationCore.test.ts` 覆盖，前者实际跨过标准 4 TP 后以全灭结束，测试环境断网式 fetch spy 零调用。
+- **真实浏览器验收（手工驱动，不计入自动化数量）**：本机 Chrome + WebGL2（SwiftShader）打开 `http://127.0.0.1:3100`，默认 3D 棋盘无 fallback/页面异常；表单开局 `arena-probe-1` Legionaries 对 Legionaries，实际点选部署、激活、移动模式与地面落点，一次 Reposition 提交后 APL 3→2；在 Strategy→Firefight 各阶段按可用动作推进，AI 回合由「AI 自动推演」接管。最终真正进入全灭终局：第 37 行动轮 Beta 胜、Alpha 0 / Beta 6；展开战报刷新回放为 **1203 步**、存活来源 replay、Beta 对 Alpha 伤害合计 85、CP 曲线到 TP37、无任务/VP 胜负显示；浏览器未捕获 AI API 请求，未使用付费模型。截图/日志仅存 gitignored `.workbuddy/checks`（如 `duel-landing.png`、`duel-started.png`、`duel-deployed.png`、`duel-first-move.png`、`duel-final.png`、`duel-final-report.png`），不提交为产品资产。该局是验证用的真实输局（玩家侧多数激活直接结束，Beta 规则 AI 合法完成击杀），不是虚构的玩家胜利演示。
+- **明确边界**：首版不含原创剧情/营地/成长、新队、自由军表、完整官方地形层级/特殊规则、独立 3D 资源商城或联网对战；旧的通用装备整队选择/AO 任务等历史债务仍留在实验台/后续工作，不算本轮全灭主线完成。
+- **提交**：Stage 71 本轮 feat 提交包含实现、测试、`rules-notes.md` §79 与本记录；docs 提交仅回填哈希和本 header。
 
 ## 最新完成：Stage 70（Legionaries ICON BEARER / FAVOURED OF THE DARK GODS，2026-12-24）
 

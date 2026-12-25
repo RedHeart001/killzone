@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import Page from "../src/app/page";
+import { GameShell as Page } from "../src/ui/GameShell";
 import type { TacticalSummary } from "../src/ai/intent";
 import type { Action } from "../src/engine/types";
 import {
