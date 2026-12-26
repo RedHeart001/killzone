@@ -8,6 +8,7 @@ import { EliminationBoard3D } from "./EliminationBoard3D";
 import { MeasurePanel } from "./MeasurePanel";
 import { OperativePanel } from "./OperativePanel";
 import { ReportPanel } from "./ReportPanel";
+import { localizeGameView, zhText } from "./zhTerms";
 import { eliminationRosterSurvivors, eliminationSurvivors, pendingTeam } from "./engineBridge";
 import { useGameStore } from "./gameStore";
 import {
@@ -68,7 +69,13 @@ const phaseNames: Record<string, string> = {
   game_end: "全灭·终局",
 };
 
-export function EliminationShell() {
+export interface EliminationShellProps {
+  /** 远征战斗：由远征父界面管理存档，禁止用普通决斗的“按设置重开”。 */
+  expeditionMode?: boolean;
+  onOpenExpedition?: () => void;
+}
+
+export function EliminationShell({ expeditionMode = false, onOpenExpedition }: EliminationShellProps = {}) {
   const ui = useGameStore();
   const game = ui.session.state;
   const isDuel = game.eliminationRules?.version === 1;
@@ -102,7 +109,7 @@ export function EliminationShell() {
     [ui.session, ui.selectedOperativeId, ui.selectedTargetId, ui.activeTool, ui.moveMode],
   );
   const view: GameView = useMemo(
-    () => ({
+    () => localizeGameView({
       ...baseView,
       measure: ui.measureResult,
       deployPreview: ui.deployPreview,
@@ -125,12 +132,15 @@ export function EliminationShell() {
     <div className="app-shell elimination-shell" data-testid="elimination-shell">
       <header className="app-header">
         <div className="brand">
-          <h1>KillZone Local · 3D 全灭决斗</h1>
+          <h1>{expeditionMode ? "KillZone Local · 静默舱段 · 战斗" : "KillZone Local · 3D 全灭决斗"}</h1>
           <p>WARHAMMER 40,000 同人 · Kill Team 第 3 版基础战斗 · 玩家整队 vs 本地规则 AI</p>
         </div>
         <div className="header-actions">
           <a className="btn btn-small" href="/legacy" data-testid="legacy-link">旧规则实验台</a>
-          {isDuel && (
+          {onOpenExpedition && (
+            <button type="button" className="btn btn-small" data-testid="open-expedition" onClick={onOpenExpedition}>远征 · 静默舱段</button>
+          )}
+          {isDuel && !expeditionMode && (
             <button type="button" className="btn btn-small" data-testid="elimination-restart" onClick={() => ui.startEliminationDuel()}>
               按当前设置重开
             </button>
@@ -155,11 +165,11 @@ export function EliminationShell() {
             <div className="new-game-row team-picker-row">
               <label htmlFor="elimination-alpha-team">玩家（Alpha）</label>
               <select id="elimination-alpha-team" data-testid="elimination-alpha-team" value={teamPicker.alphaTeam} onChange={(e) => ui.setGameTeams(e.target.value, teamPicker.betaTeam)}>
-                {teamPicker.teams.map((team) => <option key={team.id} value={team.id}>{team.label}</option>)}
+                {teamPicker.teams.map((team) => <option key={team.id} value={team.id}>{zhText(team.label)}</option>)}
               </select>
               <label htmlFor="elimination-beta-team">本地 AI（Beta）</label>
               <select id="elimination-beta-team" data-testid="elimination-beta-team" value={teamPicker.betaTeam} onChange={(e) => ui.setGameTeams(teamPicker.alphaTeam, e.target.value)}>
-                {teamPicker.teams.map((team) => <option key={team.id} value={team.id}>{team.label}</option>)}
+                {teamPicker.teams.map((team) => <option key={team.id} value={team.id}>{zhText(team.label)}</option>)}
               </select>
             </div>
             {(teamPicker.chapterTactics.alpha.enabled || teamPicker.chapterTactics.beta.enabled) && (
@@ -173,20 +183,20 @@ export function EliminationShell() {
                       <label>{label} 主战规
                         <select data-testid={`elimination-${side}-primary-tactic`} value={vm.primary} onChange={(e) => ui.setChapterTactic(side, "primary", e.target.value)}>
                           <option value="">（未选）</option>
-                          {teamPicker.chapterTactics.options.map((tactic) => <option key={tactic.id} value={tactic.id}>{tactic.label}</option>)}
+                          {teamPicker.chapterTactics.options.map((tactic) => <option key={tactic.id} value={tactic.id}>{zhText(tactic.label)}</option>)}
                         </select>
                       </label>
                       <label>{label} 副战规
                         <select data-testid={`elimination-${side}-secondary-tactic`} value={vm.secondary} onChange={(e) => ui.setChapterTactic(side, "secondary", e.target.value)}>
                           <option value="">（未选）</option>
-                          {teamPicker.chapterTactics.options.map((tactic) => <option key={tactic.id} value={tactic.id}>{tactic.label}</option>)}
+                          {teamPicker.chapterTactics.options.map((tactic) => <option key={tactic.id} value={tactic.id}>{zhText(tactic.label)}</option>)}
                         </select>
                       </label>
                       {vm.veteranEnabled && (
                         <label>老兵额外战规
                           <select data-testid={`elimination-${side}-veteran-tactic`} value={vm.veteran} onChange={(e) => ui.setVeteranTactic(side, e.target.value)}>
                             <option value="">（未选）</option>
-                            {teamPicker.chapterTactics.options.map((tactic) => <option key={tactic.id} value={tactic.id}>{tactic.label}</option>)}
+                            {teamPicker.chapterTactics.options.map((tactic) => <option key={tactic.id} value={tactic.id}>{zhText(tactic.label)}</option>)}
                           </select>
                         </label>
                       )}
@@ -207,7 +217,7 @@ export function EliminationShell() {
                       {teamPicker.equipment.options.map((option) => (
                         <label key={option.id} title={`${option.name}：${option.text}（${option.source}）`}>
                           <input type="checkbox" data-testid={`elimination-${side}-equipment-${option.id}`} checked={eq.selected.includes(option.id)} onChange={() => ui.toggleEquipment(side, option.id)} />
-                          {option.name}
+                          {zhText(option.name)}
                         </label>
                       ))}
                     </div>

@@ -129,7 +129,7 @@ describe("M6 架构：UI 与引擎之间只有 Action 一个入口（v4 §4.6）
       }
     }
     const page = readFileSync(join(APP_DIR, "page.tsx"), "utf8");
-    expect(page).toMatch(/from\s+["']\.\.\/ui\/EliminationShell["']/);
+    expect(page).toMatch(/from\s+["']\.\.\/ui\/ExpeditionRoot["']/);
     const legacy = readFileSync(join(APP_DIR, "legacy", "page.tsx"), "utf8");
     expect(legacy).toMatch(/from\s+["']\.\.\/\.\.\/ui\/GameShell["']/);
   });
@@ -202,7 +202,7 @@ describe("M6 架构：UI 与引擎之间只有 Action 一个入口（v4 §4.6）
           spec === "./gameStore" ||
           spec === "./gameController" ||
           spec === "./renderBoard" ||
-          /^\.\/(ActionPanel|AiPanel|ApprovedOpsPanel|BoardCanvas|EliminationBoard3D|EliminationShell|EventLog|GameShell|MeasurePanel|MissionPanel|OperativePanel|ReportPanel|StatusBars|eliminationBoard3DMath)$/.test(
+          /^\.\/(ActionPanel|AiPanel|ApprovedOpsPanel|BoardCanvas|EliminationBoard3D|EliminationShell|ExpeditionRoot|ExpeditionShell|EventLog|GameShell|MeasurePanel|MissionPanel|OperativePanel|ReportPanel|StatusBars|eliminationBoard3DMath|campaignStorage|zhTerms)$/.test(
             spec,
           );
         const threeRendererOnly = spec === "three" && name === "src/ui/EliminationBoard3D.tsx";

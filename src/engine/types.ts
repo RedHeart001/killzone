@@ -778,6 +778,20 @@ export interface OpticsEffectState {
   operativeId: string;
 }
 
+/** 远征单场战斗的固化来源；只出现在新远征全灭决斗，旧状态不写此键。 */
+export interface CampaignBattleContext {
+  version: 1;
+  chapterId: string;
+  nodeId: string;
+  battleId: string;
+  rank: number;
+  bonus: { wounds: number; weaponAttack: number; weaponHit: number };
+  /** 战斗中冻结的官方职责来源；引擎干员不保存 role，快照据此核对加值与甲型。 */
+  roles: Record<string, string>;
+  armor: Record<string, string>;
+  paint: string;
+}
+
 export interface GameState {
   /** 规则版本戳：第 3 版 + 官方更新批次号（N6）。 */
   edition: string;
@@ -795,6 +809,8 @@ export interface GameState {
   eliminationRules?: { version: 1 };
   /** 显式全灭决斗场。只有 eliminationRules 对局可带；省略仍是旧开放对战。 */
   eliminationArena?: EliminationArenaState;
+  /** 远征战斗来源及开局已固化到有效干员的加值说明；缺省为普通决斗。 */
+  campaign?: CampaignBattleContext;
   /**
    * Facing the Firing 随机确定的中立 killzone edge（仅 setup 规则启用时写入；旧状态不写键）。
    */

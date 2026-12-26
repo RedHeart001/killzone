@@ -1,5 +1,5 @@
-import { EliminationShell } from "../ui/EliminationShell";
+import { ExpeditionRoot } from "../ui/ExpeditionRoot";
 
 export default function Page() {
-  return <EliminationShell />;
+  return <ExpeditionRoot />;
 }

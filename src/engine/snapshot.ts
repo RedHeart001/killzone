@@ -3,6 +3,8 @@ import { auditState } from "./audit";
 import { validateApprovedOpsSnapshot } from "./approvedOpsSnapshot";
 import { canonicalize, hashJson, stateHash } from "./canonical";
 import { validateEliminationArena } from "./eliminationArena";
+import { campaignContextError } from "../data/expeditionRules";
+import { EXPEDITION_NODES } from "../data/expedition";
 import { CHAPTER_TACTIC_IDS, isChapterTacticId } from "./chapterTactics";
 import { KT3_PARAMS, type RuleParams } from "./params";
 import {
@@ -642,6 +644,25 @@ function validateState(raw: unknown, expectedEdition: string): GameState {
     }
   } else if ("eliminationArena" in state && state.eliminationArena !== undefined) {
     throw new SnapshotError("快照字段 state.eliminationArena 仅可用于有 eliminationRules 的全灭决斗");
+  }
+  if ("campaign" in state && state.campaign !== undefined) {
+    if (mode !== "open_play" || state.eliminationRules === undefined) {
+      throw new SnapshotError("快照字段 state.campaign 仅可用于远征全灭决斗");
+    }
+    const rawCampaign = state.campaign as Record<string, unknown>;
+    const frozenRoles = rawCampaign.roles && typeof rawCampaign.roles === "object" && !Array.isArray(rawCampaign.roles) ? rawCampaign.roles as Record<string, unknown> : {};
+    const alphaOps = Array.isArray(state.operatives)
+      ? state.operatives.filter((op): op is Record<string, unknown> => !!op && typeof op === "object" && !Array.isArray(op) && (op as Record<string, unknown>).team === "alpha").map((op) => String(op.id ?? ""))
+      : [];
+    const casualtyIds = Array.isArray(state.casualties) ? state.casualties.filter((id): id is string => typeof id === "string") : [];
+    // 已失能干员会离开 operatives 但仍保留在 casualties；用两者核对原始整队冻结来源。
+    if (alphaOps.some((id) => !Object.prototype.hasOwnProperty.call(frozenRoles, id)) || Object.keys(frozenRoles).some((id) => !alphaOps.includes(id) && !casualtyIds.includes(id))) {
+      throw new SnapshotError("快照远征干员名单与冻结职责配置不一致");
+    }
+    const campaignError = campaignContextError(state.campaign);
+    if (campaignError) throw new SnapshotError("快照远征来源无效：" + campaignError);
+    const source = state.campaign as { nodeId: string };
+    if (!EXPEDITION_NODES[source.nodeId as keyof typeof EXPEDITION_NODES]?.battle) throw new SnapshotError("快照远征节点不存在或并非战斗节点，拒绝恢复");
   }
   if ("massifBallistusEdge" in state && state.massifBallistusEdge !== undefined) {
     if (mode !== "mission") {

@@ -1,6 +1,7 @@
 import { KT3_PARAMS, assertComplete, type RuleParams } from "../engine/params";
 import { ELIMINATION_RULE_VERSION } from "../engine/elimination";
-import type { EliminationArenaState, GameState } from "../engine/types";
+import type { CampaignBattleContext, EliminationArenaState, GameState } from "../engine/types";
+import { campaignContextError } from "./expeditionRules";
 import { createNeutralDuelArena } from "./duelArena";
 import { cloneEliminationArena, validateEliminationArena } from "../engine/eliminationArena";
 import { normalizeEquipmentForTeam } from "./equipment";
@@ -52,6 +53,8 @@ export interface OpenPlaySetup<R extends string = string> {
   eliminationRules?: { version: number };
   /** 可选内嵌决斗场；eliminationRules 存在而本项省略时使用内置中立场。旧开放对战不可带。 */
   eliminationArena?: EliminationArenaState;
+  /** 可选远征战斗上下文；仅全灭决斗可带。加值在开局固化到有效干员，不修改官方数据。 */
+  campaign?: CampaignBattleContext;
 }
 
 export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySetup<R>): GameState {
@@ -88,6 +91,28 @@ export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySet
     baseRadiusIn: setup.baseRadiusIn,
     teams: registry,
   });
+  if (setup.campaign !== undefined) {
+    if (setup.eliminationRules === undefined) throw new Error("远征战斗必须使用全灭决斗规则");
+    if (setup.alpha.team !== "angels_of_death") throw new Error("首版远征仅支持 Angels of Death 小队");
+    const contextError = campaignContextError(setup.campaign, setup.alpha.operatives.map((op) => ({ id: op.id, role: op.role })));
+    if (contextError) throw new Error(contextError);
+    const bonus = setup.campaign.bonus;
+    for (const op of alphaOps) op.weapons = op.weapons.map((w) => ({ ...w }));
+    for (const op of alphaOps) {
+      op.woundsMax += bonus.wounds;
+      op.woundsCurrent = op.woundsMax;
+      const ranged = op.weapons.filter((w) => w.kind === "ranged");
+      // 每位干员自己的主武器：优先无射程上限的远程档案；只有手枪的岗位取射程最长者。
+      const main = ranged.find((w) => w.rangeIn === null) ?? [...ranged].sort((a, b) => (b.rangeIn ?? 0) - (a.rangeIn ?? 0))[0];
+      const primaryName = main?.name.replace(/\s*\([^)]*\)\s*$/, "");
+      if (!primaryName) continue;
+      for (const w of op.weapons) {
+        if (w.kind !== "ranged" || w.name.replace(/\s*\([^)]*\)\s*$/, "") !== primaryName) continue;
+        w.atk += bonus.weaponAttack;
+        w.hit = Math.max(2, w.hit - bonus.weaponHit);
+      }
+    }
+  }
   const betaOps = rosterToOperatives(setup.beta, "beta", {
     baseRadiusIn: setup.baseRadiusIn,
     teams: registry,
@@ -112,6 +137,7 @@ export function createOpenPlayGame<R extends string = string>(setup: OpenPlaySet
       ? {}
       : { eliminationRules: { version: ELIMINATION_RULE_VERSION } }),
     ...(eliminationArena === undefined ? {} : { eliminationArena }),
+    ...(setup.campaign === undefined ? {} : { campaign: structuredClone(setup.campaign) }),
     teams: ["alpha", "beta"],
     phase: "setup",
     tp: 0,

@@ -51,6 +51,7 @@ import {
   type AiControl,
   type AiLlmRecord,
   type AiTurnState,
+  type CampaignBattleContext,
   type DeployPreview,
   type GameState,
   type MeasureResult,
@@ -58,6 +59,7 @@ import {
   type MovePreviewKind,
   type Point,
   type ReplayFrame,
+  type SessionRosters,
   type Roster,
   type RosterSummary,
   type RuleParams,
@@ -1383,11 +1385,16 @@ export function exportSnapshotText(state: UiState): UiState {
   }
 }
 
+/** 进入干员主视角前，仅清理 UI 中的未提交预览/选择，不派发任何引擎动作。 */
+export function preparePovView(state: UiState): UiState {
+  return { ...state, activeTool: "select", selectedOperativeId: null, selectedTargetId: null, moveMode: null, measureResult: null, deployPreview: null, movePreview: null, error: null, notice: null };
+}
+
 /**
  * 从快照文本恢复会话（N6 跨版本/篡改由引擎拒绝）。
  * 成功则替换 session 并清空选择/预览，保留复盘面板为收起状态；失败原样保留当前对局。
  */
-export function importSnapshotText(state: UiState, raw: string): UiState {
+export function importSnapshotText(state: UiState, raw: string, rosters?: SessionRosters): UiState {
   if (raw.trim() === "") {
     const detail = "请先粘贴快照 JSON";
     return {
@@ -1398,7 +1405,7 @@ export function importSnapshotText(state: UiState, raw: string): UiState {
     };
   }
   try {
-    const session = restoreSessionSnapshot(raw, state.session.params);
+    const session = restoreSessionSnapshot(raw, state.session.params, rosters);
     const patch = appendLog(
       state,
       "info",
@@ -1534,6 +1541,24 @@ export function startEliminationDuelGame(
       aiLlmLast: null,
       notice: "3D 全灭决斗 · 唯一胜负：全灭 · 本地离线规则 AI（零 token）",
     };
+  } catch (error) {
+    return { ...state, error: error instanceof Error ? error.message : String(error), notice: null };
+  }
+}
+
+/** 远征战斗显式启动器：只接受战役层固化好的名册与有效值来源。 */
+export interface StartExpeditionBattleGameOptions {
+  seed: string;
+  alphaRoster: Roster<string>;
+  betaRoster: Roster<string>;
+  campaign: CampaignBattleContext;
+}
+export function startExpeditionBattleGame(state: UiState, options: StartExpeditionBattleGameOptions): UiState {
+  try {
+    const seed = options.seed.trim();
+    const session = createUiGame({ seed, alphaTeam: "angels_of_death", betaTeam: "legionaries", alphaRoster: options.alphaRoster, betaRoster: options.betaRoster, eliminationRules: { version: 1 }, campaign: options.campaign });
+    const next = uiStateForSession(session, seed, { alphaTeam: "angels_of_death", betaTeam: "legionaries" }, { ...EMPTY_TACTIC_SELECTION }, { ...EMPTY_TACTIC_SELECTION }, options.alphaRoster, options.betaRoster);
+    return { ...next, aiControl: "beta", aiLlmEnabled: false, aiLlmPendingTp: null, aiLlmLast: null, notice: "远征战斗开始 · 胜利后回舱图结算；负或平返回入口并保留长期进度" };
   } catch (error) {
     return { ...state, error: error instanceof Error ? error.message : String(error), notice: null };
   }

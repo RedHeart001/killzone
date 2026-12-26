@@ -372,7 +372,7 @@ describe("M8 架构：快照只增不改 / 采纳策略 / 数据表字段", () =
     const consoleSource = read("src/app/knowledge/KnowledgeConsole.tsx");
     expect(consoleSource).toMatch(/href="\/"/);
     const page = read("src/app/page.tsx");
-    expect(importSpecifiers(page)).toEqual(["../ui/EliminationShell"]);
+    expect(importSpecifiers(page)).toEqual(["../ui/ExpeditionRoot"]);
     const legacy = read("src/app/legacy/page.tsx");
     expect(importSpecifiers(legacy)).toEqual(["../../ui/GameShell"]);
     const layout = read("src/app/layout.tsx");

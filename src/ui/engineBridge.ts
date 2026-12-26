@@ -1,4 +1,5 @@
 import { enumerateCandidates } from "../ai/candidates";
+export type { CampaignBattleContext } from "../engine/types";
 import {
   chooseAiAction,
   createAiTurnState,
@@ -28,6 +29,16 @@ import {
   defaultRosterForTeam,
 } from "../data/defaultRosters";
 import { AOD_IMPLEMENTED_CHAPTER_TACTIC_IDS } from "../data/angelsOfDeath";
+export { AOD_DATASHEETS } from "../data/angelsOfDeath";
+export type { AngelOfDeathRole } from "../data/angelsOfDeath";
+export {
+  EXPEDITION_NODES, EXPEDITION_NODE_ORDER, armorForRoster, createExpeditionProfile,
+  expeditionEnemyRoster, expeditionRank, loadoutDisplay, parseExpeditionProfile, planExpeditionBattle, returnToEntry, roleDisplay,
+  setExpeditionPaint, settleExpeditionBattle, updateExpeditionRoster, visitExpeditionNode,
+} from "../data/expedition";
+export type { ExpeditionNodeId, ExpeditionOutcome, ExpeditionProfile } from "../data/expedition";
+export { ARMOR_NAMES, EXPEDITION_RANKS, PAINT_NAMES, ROLE_ARMOR, rankAtXp, roleUnlockedAt } from "../data/expeditionRules";
+export type { AstartesArmorClass } from "../data/expeditionRules";
 import type { PloyKind } from "../data/team";
 import { TEAM_CHAPTER_TACTICS, TEAM_REGISTRY } from "../data/teams";
 import { normalizeChapterTactics, type Roster } from "../data/roster";
@@ -91,6 +102,7 @@ import type {
   Action,
   ActionKind,
   ActionSpec,
+  CampaignBattleContext,
   Context,
   EliminationArenaState,
   GameState,
@@ -525,6 +537,8 @@ export interface CreateUiGameOptions {
   eliminationRules?: { version: 1 };
   /** ★仅全灭决斗：内嵌决斗场；省略由 createOpenPlayGame 使用中立决斗场。旧模式不能带。 */
   eliminationArena?: EliminationArenaState;
+  /** 远征全灭决斗的固化来源；省略时不写 state.campaign。 */
+  campaign?: CampaignBattleContext;
 }
 
 /** 建立一局无任务开放对战（默认双方 Legionaries 军表）与空回放日志。 */
@@ -579,6 +593,7 @@ export function createUiGame(options: CreateUiGameOptions = {}): UiGameSession {
       : {}),
     ...(options.eliminationRules !== undefined ? { eliminationRules: options.eliminationRules } : {}),
     ...(options.eliminationArena !== undefined ? { eliminationArena: options.eliminationArena } : {}),
+    ...(options.campaign !== undefined ? { campaign: options.campaign } : {}),
   });
   const replay = createReplay(seed, params.edition);
   return { state, replay, params, seed, initial: state, rosters: { alpha: alphaRoster, beta: betaRoster } };
@@ -1631,7 +1646,7 @@ export function exportSessionSnapshot(session: UiGameSession): string {
  * 若能按同种子重建初始状态并完整重放回放日志得到同一终局哈希，则带上 `initial`，
  * 使恢复后的会话也能出战报/逐步回放；否则不带 `initial`（战报退化为终局快照口径）。
  */
-export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PARAMS): UiGameSession {
+export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PARAMS, rosters?: SessionRosters): UiGameSession {
   const restored = importSnapshot(raw, params.edition, params);
   const seed = restored.state.rng.seed;
   const { alphaTeam, betaTeam } = inferTeamsFromState(restored.state);
@@ -1659,6 +1674,7 @@ export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PAR
       // 合成入口初始会记录双方已秘密选卡；无回放时也必须与实际初始状态一致，不能借用旧开放对战工厂。
       candidate = createApprovedOpsUiGame({ seed, critOpId: ao.critOpId, alphaTacOpId: ao.teams.alpha.tacOpId, betaTacOpId: ao.teams.beta.tacOpId }).state;
     } else {
+      const campaign = restored.state.campaign;
       candidate = createUiGame({
         seed,
         params,
@@ -1679,6 +1695,8 @@ export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PAR
                 : {}),
             }
           : {}),
+        ...(rosters ? { alphaRoster: rosters.alpha, betaRoster: rosters.beta } : {}),
+        ...(campaign ? { campaign } : {}),
       }).state;
     }
     const replayed = replayGame(candidate, restored.replay, params);
@@ -1692,6 +1710,7 @@ export function restoreSessionSnapshot(raw: string, params: RuleParams = KT3_PAR
     params,
     seed,
     ...(initial ? { initial } : {}),
+    ...(initial && rosters ? { rosters } : {}),
   };
 }
 

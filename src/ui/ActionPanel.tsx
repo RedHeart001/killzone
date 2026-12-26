@@ -140,7 +140,7 @@ export function ActionPanel({ view }: { view: GameView }) {
 
       {targetLabel !== null && (
         <div className="target-filter" data-testid="target-filter">
-          <span>{onslaughtActive ? "已选 Devastating Onslaught 目标" : "目标筛选"}：{targetLabel}</span>
+          <span>{onslaughtActive ? "已选毁灭猛攻目标" : "目标筛选"}：{targetLabel}</span>
           <button type="button" className="btn btn-small" onClick={() => selectTarget(null)}>
             {onslaughtActive ? "取消目标" : "显示全部目标"}
           </button>

@@ -10,10 +10,12 @@ import {
   FALLBACK_HEIGHT,
   FALLBACK_WIDTH,
   applyRigToCamera,
+  applyPovToCamera,
   arenaSignature,
   buildDefaultRig,
   buildFocusRig,
   buildFullRig,
+  buildPovView,
   clientToGroundInch,
   inchToWorldPoint,
   normalizeWheelDelta,
@@ -22,9 +24,12 @@ import {
   pickFocusPoint,
   polygonCentroid,
   shapePointsForOutline,
+  turnPov,
+  zoomPov,
   zoomRig,
   type ArenaExtents,
   type OrbitRig,
+  type PovView,
 } from "./eliminationBoard3DMath";
 
 /**
@@ -61,6 +66,8 @@ interface CameraDragState {
 
 interface Board3DWorld {
   updateView(view: GameView): void;
+  /** 进入头眼高度的本地观看视角；不合格时返回 false。null 退出并恢复原镜头。 */
+  setPov(operativeId: string | null): boolean;
   full(): void;
   focus(): void;
   reset(): void;
@@ -72,6 +79,7 @@ interface CreateBoardWorldOptions {
   mount: HTMLDivElement;
   getView: () => GameView;
   onPreset: (preset: CameraPreset) => void;
+  onPovChange: (operativeId: string | null) => void;
 }
 
 const MOVE_KIND_LABEL: Record<string, string> = {
@@ -281,7 +289,7 @@ function createTextSprite(text: string, accent: string): SpriteBundle | null {
 // ---------------------------------------------------------------------------
 
 function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
-  const { host, mount, getView, onPreset } = options;
+  const { host, mount, getView, onPreset, onPovChange } = options;
   let extents = extentsFromView(getView());
   let size = readHostSize(host);
   let aspect = size.width / size.height;
@@ -293,6 +301,11 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
   let dynamicGroup: THREE.Group | null = null;
   let dynamicOwned: Disposable[] = [];
   let disposed = false;
+  // 主视角只是本地渲染镜头：不写入 store、回放或快照。
+  let pov: PovView | null = null;
+  let savedRig: OrbitRig | null = null;
+  let savedPreset: CameraPreset = "full";
+  let povDrag: { pointerId: number; lastX: number; lastY: number } | null = null;
 
   // --- Renderer：只在 effect 内调用；构造失败（无 WebGL）会抛出，由组件捕获显示 fallback ---
   const canvas = document.createElement("canvas");
@@ -384,6 +397,7 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
     unitDisc: resources.geom("unitDisc", () => new THREE.CylinderGeometry(1, 1, 1, 36)),
     unitBody: resources.geom("unitBody", () => new THREE.CylinderGeometry(0.62, 1, 1, 20)),
     unitHead: resources.geom("unitHead", () => new THREE.SphereGeometry(1, 18, 12)),
+    unitCloak: resources.geom("unitCloak", () => new THREE.ConeGeometry(0.72, 1, 12)),
     unitRing: resources.geom("unitRing", () => {
       const g = new THREE.RingGeometry(0.88, 1, 56);
       g.rotateX(-Math.PI / 2);
@@ -488,6 +502,58 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
     setRig(buildDefaultRig(extents, aspect), "full");
   }
 
+  function eligiblePovOperative(view: GameView, id: string | null) {
+    if (id === null || view.session.state.phase === "game_end") return undefined;
+    const op = view.operatives.find((item) => item.id === id);
+    return op && op.deployed && op.alive ? op : undefined;
+  }
+
+  function applyPovCamera(view: GameView = getView()): boolean {
+    if (!pov) return false;
+    const op = eligiblePovOperative(view, pov.operativeId);
+    if (!op) return false;
+    applyPovToCamera(camera, pov, extents, op.position, aspect);
+    return true;
+  }
+
+  /** 退出只看镜头层：恢复进入前的旋转参数与预设，不改规则状态。 */
+  function leavePov(restore: boolean): void {
+    if (!pov) return;
+    pov = null;
+    povDrag = null;
+    if (restore && savedRig) {
+      rig = savedRig;
+      preset = savedPreset;
+      applyRigToCamera(camera, rig, aspect);
+      onPreset(savedPreset);
+      requestRender();
+    }
+    savedRig = null;
+  }
+
+  function setPov(operativeId: string | null): boolean {
+    if (disposed) return false;
+    if (operativeId === null) {
+      if (pov) {
+        leavePov(true);
+        updateView(getView());
+      }
+      return true;
+    }
+    if (!eligiblePovOperative(getView(), operativeId)) return false;
+    if (!pov) {
+      savedRig = { ...rig, target: { ...rig.target } };
+      savedPreset = preset;
+    }
+    const op = eligiblePovOperative(getView(), operativeId)!;
+    pov = buildPovView(operativeId, op.team);
+    drag = { mode: null, pointerId: null, measureFrom: null };
+    cameraDrag = null;
+    applyPovCamera();
+    updateView(getView());
+    return true;
+  }
+
   function handleResize(): void {
     if (disposed) return;
     const next = readHostSize(host);
@@ -495,6 +561,11 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
     size = next;
     aspect = size.width / size.height;
     renderer.setSize(size.width, size.height, false);
+    if (pov) {
+      applyPovCamera();
+      requestRender();
+      return;
+    }
     if (preset === "full") {
       rig = buildFullRig(extents, aspect, rig.yaw, rig.pitch, rig.fov);
     } else if (preset === "focus") {
@@ -612,7 +683,10 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
   // 动态层：范围、部署/移动提示、干员、预览、测距线与 3D 文字牌
   // -------------------------------------------------------------------------
 
-  function buildDynamicLayer(view: GameView): { group: THREE.Group; owned: Disposable[] } {
+  function buildDynamicLayer(
+    view: GameView,
+    povOperativeId: string | null,
+  ): { group: THREE.Group; owned: Disposable[] } {
     const owned: Disposable[] = [];
     const group = new THREE.Group();
     group.name = "board-3d-dynamic";
@@ -692,6 +766,53 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
       loop.renderOrder = renderOrder + 1;
       group.add(loop);
     };
+
+    // 主视角只保留其他干员的立体轮廓；隐藏自己、所有高亮、范围、骰子牌与预览线。
+    if (povOperativeId !== null) {
+      for (const op of operatives) {
+        if (!op.deployed || op.id === povOperativeId) continue;
+        const wpt = inchToWorldPoint(op.position, extents, 0);
+        const r = Math.max(0.22, op.baseRadius);
+        const base = new THREE.Mesh(
+          unitGeo.unitDisc,
+          op.alive ? standardMaterial(`pov-base|${op.color}`, { color: op.color, roughness: 0.5, metalness: 0.2 }) : matDeadBase,
+        );
+        base.position.set(wpt.x, 0.066, wpt.z);
+        base.scale.set(r, 0.12, r);
+        group.add(base);
+        if (op.alive) {
+          const bodyHeight = 1.15;
+          const body = new THREE.Mesh(
+            unitGeo.unitBody,
+            standardMaterial(`pov-body|${op.color}`, {
+              color: mixWithWhite(op.color, 0.24),
+              roughness: 0.42,
+              metalness: 0.22,
+              emissive: op.color,
+              emissiveIntensity: 0.12,
+            }),
+          );
+          body.position.set(wpt.x, 0.126 + bodyHeight / 2, wpt.z);
+          body.scale.set(r * 0.55, bodyHeight, r * 0.55);
+          group.add(body);
+          const headRadius = Math.max(0.16, r * 0.33);
+          const head = new THREE.Mesh(unitGeo.unitHead, matHead);
+          head.position.set(wpt.x, 0.126 + bodyHeight + headRadius * 0.72, wpt.z);
+          head.scale.setScalar(headRadius);
+          group.add(head);
+        } else {
+          const xMaterial = basicMaterial("#ff5a5a", 0.96);
+          for (const angle of [Math.PI / 4, -Math.PI / 4]) {
+            const arm = new THREE.Mesh(unitGeo.unitBox, xMaterial);
+            arm.position.set(wpt.x, 0.15, wpt.z);
+            arm.scale.set(r * 1.25, 0.04, 0.11);
+            arm.rotation.y = angle;
+            group.add(arm);
+          }
+        }
+      }
+      return { group, owned };
+    }
 
     // --- 1. 部署区 / 边选择区域（多边形用同一份英寸 outline） ---
     for (const zone of highlights.dropZones) {
@@ -817,24 +938,59 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
 
       if (op.alive) {
         addRing(wpt.x, wpt.z, r, mixWithWhite(op.color, 0.45), 0.9, 0.13, 3);
-        const bodyHeight = 1.15;
+        // 远征动力甲只是低模外观：甲型/涂装不改变基座、体积判定、射线或任何规则数值。
+        const expeditionCampaign = view.session.state.campaign;
+        const armor = expeditionCampaign?.armor[op.id] as "tacticus" | "phobos" | "gravis" | undefined;
+        const paint = expeditionCampaign?.paint ?? "ultramarine";
+        const paintColors: Record<string, [string, string]> = {
+          ultramarine: ["#2c63c7", "#e1b858"], blood_angel: ["#98263a", "#e3c77a"],
+          raven: ["#28303c", "#d5dce8"], salamander: ["#2c7650", "#e2b658"],
+        };
+        const [armorColor, trimColor] = paintColors[paint] ?? paintColors.ultramarine;
+        const bodyHeight = armor === "gravis" ? 1.27 : armor === "phobos" ? 1.2 : 1.15;
+        const bodyWidth = armor === "gravis" ? 0.73 : armor === "phobos" ? 0.43 : armor ? 0.56 : 0.55;
+        const headRadius = Math.max(0.16, r * (armor === "gravis" ? 0.29 : armor === "phobos" ? 0.3 : 0.33));
         const body = new THREE.Mesh(
           unitGeo.unitBody,
-          standardMaterial(`team-body|${op.color}`, {
-            color: mixWithWhite(op.color, 0.24),
+          standardMaterial(armor ? `exp-body|${paint}|${armor}` : `team-body|${op.color}`, {
+            color: armor ? armorColor : mixWithWhite(op.color, 0.24),
             roughness: 0.42,
-            metalness: 0.22,
-            emissive: op.color,
-            emissiveIntensity: 0.12,
+            metalness: armor ? 0.38 : 0.22,
+            emissive: armor ? armorColor : op.color,
+            emissiveIntensity: armor ? 0.06 : 0.12,
           }),
         );
         body.position.set(wpt.x, 0.126 + bodyHeight / 2, wpt.z);
-        body.scale.set(r * 0.55, bodyHeight, r * 0.55);
+        body.scale.set(r * bodyWidth, bodyHeight, r * bodyWidth);
         body.castShadow = true;
         body.receiveShadow = true;
         group.add(body);
-        const headRadius = Math.max(0.16, r * 0.33);
-        const head = new THREE.Mesh(unitGeo.unitHead, matHead);
+        const trimMaterial = standardMaterial(`exp-trim|${paint}|${armor}`, { color: trimColor, roughness: 0.32, metalness: 0.62 });
+        if (armor === "phobos") {
+          const cloak = new THREE.Mesh(unitGeo.unitCloak, standardMaterial(`exp-cloak|${paint}`, { color: mixWithWhite(armorColor, 0.12), roughness: 0.8, metalness: 0.05 }));
+          cloak.position.set(wpt.x, 0.126 + 0.44, wpt.z);
+          cloak.scale.set(r * 0.67, 0.88, r * 0.67);
+          cloak.castShadow = true;
+          group.add(cloak);
+        }
+        if (armor) {
+          const pad = armor === "gravis" ? [r * 0.35, r * 0.27, r * 0.46] : armor === "phobos" ? [r * 0.2, r * 0.17, r * 0.3] : [r * 0.28, r * 0.21, r * 0.34];
+          const spread = armor === "gravis" ? r * 0.69 : armor === "phobos" ? r * 0.43 : r * 0.55;
+          const padY = 0.126 + (armor === "gravis" ? bodyHeight * 0.83 : bodyHeight * 0.84);
+          for (const sign of [-1, 1]) {
+            const shoulder = new THREE.Mesh(unitGeo.unitHead, trimMaterial);
+            shoulder.position.set(wpt.x + sign * spread, padY, wpt.z);
+            shoulder.scale.set(pad[0]!, pad[1]!, pad[2]!);
+            shoulder.castShadow = true;
+            group.add(shoulder);
+          }
+          const torsoMark = new THREE.Mesh(unitGeo.unitBox, trimMaterial);
+          torsoMark.position.set(wpt.x, 0.126 + bodyHeight * 0.55, wpt.z + r * bodyWidth * 0.9);
+          torsoMark.scale.set(r * (armor === "gravis" ? 0.28 : 0.18), r * 0.13, 0.035);
+          group.add(torsoMark);
+        }
+        const headMaterial = armor ? standardMaterial(`exp-helmet|${paint}|${armor}`, { color: mixWithWhite(trimColor, 0.36), roughness: 0.35, metalness: 0.5 }) : matHead;
+        const head = new THREE.Mesh(unitGeo.unitHead, headMaterial);
         head.position.set(wpt.x, 0.126 + bodyHeight + headRadius * 0.72, wpt.z);
         head.scale.setScalar(headRadius);
         head.castShadow = true;
@@ -940,6 +1096,10 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
     const arena = view.session.state.eliminationArena;
     const signature = arenaSignature(arena ?? null);
     if (signature !== staticSignature) {
+      if (pov) {
+        leavePov(false);
+        onPovChange(null);
+      }
       staticSignature = signature;
       extents = extentsFromView(view);
       rebuildStatic(arena?.obstacles ?? []);
@@ -948,12 +1108,18 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
       onPreset("full");
       applyRigToCamera(camera, rig, aspect);
     }
+    if (pov) {
+      if (!applyPovCamera(view)) {
+        leavePov(true);
+        onPovChange(null);
+      }
+    }
     removeDynamic();
-    const built = buildDynamicLayer(view);
+    const built = buildDynamicLayer(view, pov?.operativeId ?? null);
     dynamicGroup = built.group;
     dynamicOwned = built.owned;
     scene.add(dynamicGroup);
-    canvas.style.cursor = cursorForView(view);
+    canvas.style.cursor = pov ? "grab" : cursorForView(view);
     requestRender();
   }
 
@@ -984,6 +1150,14 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
   }
 
   function onPointerDown(event: PointerEvent): void {
+    if (pov) {
+      // 主视角独占所有鼠标键/触摸：只转头，绝不触发选点、部署或移动。
+      event.preventDefault();
+      povDrag = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
+      capturePointer(event.pointerId);
+      canvas.style.cursor = "grabbing";
+      return;
+    }
     if (event.pointerType === "mouse") {
       if (event.button === 2) {
         event.preventDefault();
@@ -1048,6 +1222,20 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
   }
 
   function onPointerMove(event: PointerEvent): void {
+    if (pov) {
+      if (povDrag && povDrag.pointerId === event.pointerId) {
+        const dx = event.clientX - povDrag.lastX;
+        const dy = event.clientY - povDrag.lastY;
+        povDrag.lastX = event.clientX;
+        povDrag.lastY = event.clientY;
+        if (dx !== 0 || dy !== 0) {
+          pov = turnPov(pov, dx, dy);
+          applyPovCamera();
+          requestRender();
+        }
+      }
+      return;
+    }
     if (cameraDrag && cameraDrag.pointerId === event.pointerId) {
       const dx = event.clientX - cameraDrag.lastX;
       const dy = event.clientY - cameraDrag.lastY;
@@ -1113,6 +1301,14 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
   }
 
   function onPointerUp(event: PointerEvent): void {
+    if (pov) {
+      if (povDrag && povDrag.pointerId === event.pointerId) {
+        releasePointer(event.pointerId);
+        povDrag = null;
+        canvas.style.cursor = "grab";
+      }
+      return;
+    }
     if (cameraDrag && cameraDrag.pointerId === event.pointerId) {
       releasePointer(event.pointerId);
       cameraDrag = null;
@@ -1122,12 +1318,21 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
   }
 
   function onPointerCancel(event: PointerEvent): void {
+    if (pov) {
+      if (povDrag && povDrag.pointerId === event.pointerId) {
+        releasePointer(event.pointerId);
+        povDrag = null;
+        canvas.style.cursor = "grab";
+      }
+      return;
+    }
     if (cameraDrag && cameraDrag.pointerId === event.pointerId) cameraDrag = null;
     releasePointer(event.pointerId);
     drag = { mode: null, pointerId: null, measureFrom: null };
   }
 
   function onPointerLeave(): void {
+    if (pov) return;
     if (drag.mode !== null || cameraDrag !== null) return;
     const s = useGameStore.getState();
     if (s.deployPreview) s.clearDeployPreview();
@@ -1141,11 +1346,18 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
   function onWheel(event: WheelEvent): void {
     event.preventDefault();
     const delta = normalizeWheelDelta(event.deltaY, event.deltaMode);
+    if (pov) {
+      pov = zoomPov(pov, delta);
+      applyPovCamera();
+      requestRender();
+      return;
+    }
     const next = zoomRig(rig, delta);
     if (next.distance !== rig.distance) setRig(next, "custom");
   }
 
   function onDragOver(event: DragEvent): void {
+    if (pov) return;
     if (getView().session.state.phase !== "deploy") return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
@@ -1154,6 +1366,7 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
   }
 
   function onDrop(event: DragEvent): void {
+    if (pov) return;
     if (getView().session.state.phase !== "deploy") return;
     event.preventDefault();
     const point = pointFromEvent(event);
@@ -1204,6 +1417,8 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
       cameraDrag = null;
     }
     if (drag.pointerId !== null) releasePointer(drag.pointerId);
+    povDrag = null;
+    pov = null;
     drag = { mode: null, pointerId: null, measureFrom: null };
     removeDynamic();
     if (staticGroup) scene.remove(staticGroup);
@@ -1217,6 +1432,7 @@ function createBoardWorld(options: CreateBoardWorldOptions): Board3DWorld {
 
   return {
     updateView,
+    setPov,
     full: applyFull,
     focus: applyFocus,
     reset: applyReset,
@@ -1261,6 +1477,8 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
   const worldRef = useRef<Board3DWorld | null>(null);
   const [status, setStatus] = useState<Status>("loading");
   const [preset, setPreset] = useState<CameraPreset>("full");
+  const [povId, setPovId] = useState<string | null>(null);
+  const [povHint, setPovHint] = useState<string | null>(null);
 
   const arena = view.session.state.eliminationArena;
   const widthIn = arena?.widthIn ?? view.session.params.board.widthIn;
@@ -1277,6 +1495,10 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
         mount,
         getView: () => viewRef.current,
         onPreset: setPreset,
+        onPovChange: (id) => {
+          setPovId(id);
+          if (id === null) setPovHint(null);
+        },
       });
     } catch (error) {
       console.warn("[EliminationBoard3D] 3D 棋盘不可用，已显示 fallback。", error);
@@ -1295,6 +1517,7 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
     worldRef.current?.updateView(view);
   }, [view]);
 
+  const ready = status === "ready";
   const handleFull = () => {
     worldRef.current?.full();
   };
@@ -1305,8 +1528,39 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
     worldRef.current?.reset();
   };
 
+  const povCandidates = view.operatives.filter((op) => op.deployed && op.alive);
+  const canEnterPov = ready && view.session.state.phase !== "game_end";
+  const povOperative = povId ? view.operatives.find((op) => op.id === povId) : undefined;
+
+  const handlePovExit = () => {
+    worldRef.current?.setPov(null);
+    setPovId(null);
+    setPovHint(null);
+  };
+  const handlePovEnter = (id: string | null) => {
+    if (id === null || !povCandidates.some((op) => op.id === id)) {
+      setPovHint("请先在战场上选择一名已部署且存活的干员，或从下拉列表指定。");
+      return;
+    }
+    useGameStore.getState().preparePovView();
+    if (worldRef.current?.setPov(id)) {
+      setPovId(id);
+      setPovHint(null);
+    } else {
+      setPovHint("当前不能进入该干员的主视角。");
+    }
+  };
+
+  useEffect(() => {
+    if (!povId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") handlePovExit();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [povId]);
+
   const hudText = buildHudText(view);
-  const ready = status === "ready";
 
   return (
     <div
@@ -1389,6 +1643,8 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
           alignItems: "center",
           gap: 6,
           pointerEvents: "auto",
+          flexWrap: "wrap",
+          maxWidth: "calc(100% - 24px)",
         }}
       >
         <button
@@ -1397,12 +1653,12 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
           aria-label="全桌视角"
           aria-pressed={preset === "full"}
           title="全桌视角（适配整个棋盘）"
-          disabled={!ready}
+          disabled={!ready || povId !== null}
           onClick={handleFull}
           style={{
             ...BUTTON_BASE,
             ...(preset === "full" ? BUTTON_ACTIVE : null),
-            opacity: ready ? 1 : 0.4,
+            opacity: ready && !povId ? 1 : 0.4,
           }}
         >
           全桌
@@ -1413,12 +1669,12 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
           aria-label="聚焦当前干员"
           aria-pressed={preset === "focus"}
           title="聚焦当前选中或激活干员"
-          disabled={!ready}
+          disabled={!ready || povId !== null}
           onClick={handleFocus}
           style={{
             ...BUTTON_BASE,
             ...(preset === "focus" ? BUTTON_ACTIVE : null),
-            opacity: ready ? 1 : 0.4,
+            opacity: ready && !povId ? 1 : 0.4,
           }}
         >
           聚焦
@@ -1428,15 +1684,73 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
           data-testid="camera-reset"
           aria-label="重置视角"
           title="重置视角（默认俯视全桌）"
-          disabled={!ready}
+          disabled={!ready || povId !== null}
           onClick={handleReset}
           style={{ ...BUTTON_BASE, opacity: ready ? 1 : 0.4 }}
         >
           重置
         </button>
+        <button
+          type="button"
+          data-testid="pov-enter"
+          aria-label={povId ? "退出干员主视角" : "进入所选干员主视角"}
+          aria-pressed={povId !== null}
+          title={povId ? "回到进入主视角前的俯视镜头" : "站在所选干员眼睛高度观察对面；不是规则视线判定"}
+          disabled={!ready || (!povId && !canEnterPov)}
+          onClick={() => (povId ? handlePovExit() : handlePovEnter(view.selectedOperativeId))}
+          style={{
+            ...BUTTON_BASE,
+            ...(povId ? BUTTON_ACTIVE : null),
+            opacity: ready ? 1 : 0.4,
+          }}
+        >
+          {povId ? "退出主视角" : "干员主视角"}
+        </button>
+        <select
+          data-testid="pov-select"
+          aria-label="选择主视角干员"
+          title="选择任一已部署且存活的干员，立即进入其主视角"
+          disabled={!ready || povCandidates.length === 0}
+          value={povId ?? ""}
+          onChange={(event) => {
+            const id = event.target.value;
+            if (!id) handlePovExit();
+            else handlePovEnter(id);
+          }}
+          style={{ ...BUTTON_BASE, maxWidth: 190, opacity: ready ? 1 : 0.4 }}
+        >
+          <option value="">{povCandidates.length === 0 ? "暂无可用干员" : "选择干员主视角…"}</option>
+          {povCandidates.map((op) => (
+            <option key={op.id} value={op.id}>
+              {op.teamLabel} · {op.label}
+            </option>
+          ))}
+        </select>
       </div>
 
-      <div
+      {povHint && (
+        <div
+          data-testid="pov-hint"
+          role="status"
+          style={{
+            ...OVERLAY,
+            top: 54,
+            left: 12,
+            maxWidth: "min(520px, calc(100% - 24px))",
+            padding: "6px 10px",
+            borderRadius: 8,
+            pointerEvents: "auto",
+            background: "rgba(6, 15, 28, 0.94)",
+            border: "1px solid #48698f",
+            color: "#fde68a",
+            fontSize: 12,
+          }}
+        >
+          {povHint}
+        </div>
+      )}
+
+      {!povId && <div
         data-testid="board-3d-legend"
         aria-hidden="true"
         style={{
@@ -1455,11 +1769,11 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
       >
         <span>
           <i style={{ display: "inline-block", width: 9, height: 9, marginRight: 4, borderRadius: 2, background: "#7c88f2" }} />
-          Heavy 高掩体
+          重型掩体
         </span>
         <span>
           <i style={{ display: "inline-block", width: 9, height: 9, marginRight: 4, borderRadius: 2, background: "#f3b35b" }} />
-          Blocking 阻挡
+          完全阻挡
         </span>
         <span>
           <i style={{ display: "inline-block", width: 9, height: 9, marginRight: 4, borderRadius: 999, background: "#22d3ee" }} />
@@ -1469,7 +1783,7 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
           <i style={{ display: "inline-block", width: 9, height: 9, marginRight: 4, borderRadius: 999, background: "#fde047" }} />
           激活
         </span>
-      </div>
+      </div>}
 
       <div
         data-testid="board-3d-hud"
@@ -1495,7 +1809,9 @@ export function EliminationBoard3D({ view }: { view: GameView }) {
             overflowWrap: "anywhere",
           }}
         >
-          {hudText}
+          {povId
+            ? `主视角：${povOperative ? povOperative.label : "干员"} · 拖动转头，滚轮变焦，Esc 或「退出主视角」恢复原镜头（模型遮挡不等于规则视线）`
+            : hudText}
         </span>
       </div>
     </div>

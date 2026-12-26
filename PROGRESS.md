@@ -1,11 +1,25 @@
 # KillZone Local 项目进度记录
 
 > 更新时间：2026-12-26
-> 当前里程碑：Stage 71 · 默认入口改为 3D 全灭决斗（首版）；旧 Stage 70 是规则与任务实验台的历史基线
-> 最新代码提交：`685741a`（feat：实现 3D 全灭决斗与本地规则 AI，Stage 71，`feat/3d-elimination` 分支）；前序规则主线截至 Stage 70 `2b5148a`
+> 当前里程碑：Stage 72 · 3D 远征《静默舱段》第一版（废船分支探索、有限军阶成长、可选干员主视角与中文专名）；默认自由 3D 全灭决斗保留
+> 最新代码提交：Stage 72 feat 提交待回填（`feat/3d-elimination` 分支；上一提交 `8275bbc` 为 Stage 71 文档，功能 `685741a`）；规则主线截至 Stage 70 `2b5148a`
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
-## 最新完成：Stage 71（3D 全灭决斗，2026-12-26）
+## 最新完成：Stage 72（3D 远征《静默舱段》第一版，2026-12-26）
+
+> 按用户后续批准实现：在既有完整官方 KT3 全灭决斗上加入可选中文废船分支探索、长期军阶成长、职责合法甲型/武器解锁与干员主视角。唯一战斗胜负仍是全灭；不引入任务目标、VP 或随机地牢。仅 Angels of Death 为远征玩家队，Legionaries 以混沌星际战士身份作为当前敌军；泰伦虫族、基因窃取者、黑暗灵族等未接入，不换皮替代。
+
+- **默认入口与远征章节**：`src/app/page.tsx` 改由 `ExpeditionRoot` 承载，默认仍为自由 3D 全灭决斗，首页增加“远征·静默舱段”入口与旧实验台入口。`src/data/expedition.ts` 手写第一章 8 个中文房间：entry → cryo/archive 二选一 → junction → armory/medicae 二选一 → bridge → epilogue；3 个实际战斗节点（低温舱、旧档案室、舰桥守关）与两次路线分岔，不同路线敌军称号/文本不同。没有任务行动或任务计分，玩家选择进入战斗才创建正常 KT 战斗；胜利回图，负/平回远征入口且不清长期进度，可重试。
+- **原创军阶与官方数值分离**：`src/data/expeditionRules.ts` 为原创、带版本且未冒充圣典数值的有限成长：战功阈值 0/60/150/280/360，对应战斗修士、老兵修士、战术军士、资深军士、连长。R2 最大生命 +1，R3 主武器命中 +1，R4 累计最大生命 +2，R5 主武器攻击 +1；不改 APL、移动、豁免、射程、伤害、暴击阈值、骰子、基座或官方数据表。军阶解锁职责：R1 仲裁者战士/军士，R2 突击仲裁者战士/掷弹兵/军士，R3 歼灭者狙击手，R4 仲裁者枪手/重型仲裁者枪手，R5 星际战士连长；每个职责仍只可用其官方 `allowedLoadouts`，甲型与职责固定（战术甲 Tacticus、狙击手潜行甲 Phobos、重型仲裁者枪手重型甲 Gravis），不允许任意跨职责穿甲。涂装仅外观，提供蔚蓝与金色、深红与金色、黑曜与银白、翠绿与暗金。
+- **加值边界与冻结**：`GameState.campaign?: CampaignBattleContext` 仅在显式开启的 `open_play` + elimination 新战斗写入，含 version/chapterId/nodeId/battleId/rank/bonus/roles/armor/paint；`createOpenPlayGame` 创建时把军阶加值固化为 Alpha 干员当前战斗有效数值（所有主武器适用档案同步），原生 AOD 数据表和原官方流程值未改，自由决斗不带 context、不获得加值。快照校验版本、加值、职责/甲型一一对应及军阶合法性；重建候选时保留自定义远征名册和 campaign，恢复后重放初态哈希；篡改或未知值拒绝。
+- **版本化本机档案与一次结算**：新增 `src/ui/campaignStorage.ts`（`killzone-local.expedition.v1`）和 `src/ui/ExpeditionShell.tsx`；档案保存规则/章节版本、战功、当前位置、名册、涂装、访问/完成/已奖节点、已结算 battleId、尝试次数及 activeBattle（开战时即保存种子、说明与完整快照）。严格校验节点邻接、战功账目、奖励/完成集合和活动战斗；首胜才发对应一次性战功并自动进入路线，重试/刷新/重放/再进同一成功节点不重复发放；负/平不扣永久进度。刷新或重新打开页面能续同一活动战斗；坏档保留原文可导出并要求显式确认重建，未知版本/篡改不静默降级；战斗开始前/结束前均先落盘再更新界面状态。
+- **全中文与干员主视角**：新增 `src/ui/zhTerms.ts`，只在 UI/报告显示边界翻译两支小队职责、武器及多档案名、装备、能力、策略、部署提示与操作术语，内部 ID、规则判断、快照键与旧哈希不变；3D 棋盘、操作面板、报告、日志和远征界面共用中文显示。主视角是纯 UI：已部署存活双方干员均可选看（无选中只提示）；镜头置于干员头部高度并朝对手半场，拖动转头、滚轮变焦，无 pointer lock/自由飞行；进入前清除未提交预览并保存俯视镜头，主视角期间棋盘输入只控镜头，隐藏自身模型/操作叠层；退出/Esc、失能、撤退、结束或新局自动退出并恢复原镜头。镜头、POV、选中与涂装均不进入状态/存档哈希或 AI；POV 不是规则 LOS。
+- **3D 呈现**：`EliminationBoard3D.tsx` 为远征干员提供三种原创低模动力甲轮廓（标准战术甲、宽肩高厚重甲、带披风窄身潜行甲）、配件与涂装，纯显示不影响命中判定/基座/数值；原自由决斗呈现保持。回合、骰值、移动/射击/技能反馈继续走既有合法 Action 单入口；远征战斗标题和退出不重置战役。
+- **验证与真实浏览器验收**：`npm run typecheck`、`npm run build` 通过；`npm test -- --reporter=dot` **110 文件 / 1077 项全部通过**（新增 expeditionCampaign、expeditionPov、expeditionStorage、expeditionLocalization 共 15 项；既有 106/1062 全部回归）。其中固定种子 `exp-ai-probe-1` 的合法 AI 对局经真实规则到 `game_end` 全灭、fetch 零调用/LLM 日志空，导出恢复 campaign 且哈希/回放一致；另覆盖路线奖励与幂等、负/平保留、非法职责/装备/甲/快照拒绝、POV 数学/输入隔离/原镜头恢复及中文化。
+- **真实 UI 实测（非自动测试数量）**：本机隔离 Chrome SwiftShader WebGL2 + 最终生产构建；POV 选择 a-exp-0 后画面变化且退出恢复原构图；真实按钮/3D 指针完成远征部署、激活、移动、射击、结束至首场胜利并 R1→R2、编辑合法职责/装备/涂装、刷新不丢，R3 在舰桥以仅点击 Beta 的“AI 自动推演”交付本地 AI 自主决策、Alpha 由 UX 验收脚本点合法按钮，第 5 行动轮胜（Alpha 3 / Beta 0，战功 150→290，R4）；随后 R4 旧档案室 Alpha 仅结束激活、Beta 本地 AI 第 22 行动轮胜（Alpha 0 / Beta 6，战功 290 不变、长期进度保留）。败局回舱重试与中途刷新恢复同一 battleId/stateHash `18654b578cb05d1f19193eb639d492bc029858a8319586d811756936276b3e0b`、部署前/后快照及 6+6 有效数值均已核对；最终构建重启后同一 active battle 仍恢复到 deploy。首场低温舱胜局取证脚本初版曾代点部分 Beta 选项，只作界面/结算证据，不宣称该局完全由本地 AI 操盘。日志、档案和截图只在 gitignored `.workbuddy/expedition-check`。
+- **边界**：当前远征仅 AOD/军团战士、线性章节手写事件和 2 个分岔；不含随机地牢、新玩家队或泰伦/基因窃取者/黑暗灵族等敌队、新 LLM 或联网服务、自由军表编辑器、多层/门/窗/攀爬/Vantage/特殊地形、职业树或物品经济。继承 Stage71 的几何近似与单层实心 Heavy/Blocking 范围，不宣称完整核心书边界认证；军阶/加值/职责成长线是原创进度层，不冒充奥斯塔特圣典表格。
+
+## 前序完成：Stage 71（3D 全灭决斗，2026-12-26）
 
 > 本轮按新的产品决定交付：Warhammer 40,000 同人、Kill Team 第 3 版基础战斗、玩家整队对本地规则 AI；**唯一胜负是全灭，不做任务/任务行动/VP，不引入剧情、营地或成长**。旧开放对战、任务/Approved Ops 与旧 LLM 实验台留作规则实验能力，不再占据默认入口。
 
@@ -22,7 +36,7 @@
 - **明确边界**：首版不含原创剧情/营地/成长、新队、自由军表、完整官方地形层级/特殊规则、独立 3D 资源商城或联网对战；旧的通用装备整队选择/AO 任务等历史债务仍留在实验台/后续工作，不算本轮全灭主线完成。
 - **提交**：feat `685741a` 包含实现、测试、`rules-notes.md` §79 与本记录；随后 docs 提交仅回填哈希和本 header。尚未合入 `main`，本轮交付分支为 `feat/3d-elimination`。
 
-## 最新完成：Stage 70（Legionaries ICON BEARER / FAVOURED OF THE DARK GODS，2026-12-24）
+## 前序完成：Stage 70（Legionaries ICON BEARER / FAVOURED OF THE DARK GODS，2026-12-24）
 
 > 只接入官方 `[LG]` p.2 的 ICON BEARER 与 FAVOURED OF THE DARK GODS；GRISLY MARK 保持 `implemented:false`，不改真实地图、其它队伍或 Tac。口径与验收详见 [`rules-notes.md`](./rules-notes.md) §78。
 

@@ -1,6 +1,7 @@
 "use client";
 
 import type { UiLogEntry } from "./gameController";
+import { zhText } from "./zhTerms";
 
 export function EventLog({ log }: { log: UiLogEntry[] }) {
   const entries = [...log].reverse();
@@ -17,8 +18,8 @@ export function EventLog({ log }: { log: UiLogEntry[] }) {
               {entry.kind === "error" ? "拒绝" : entry.kind === "action" ? "动作" : "信息"}
             </span>
             <span className="log-text">
-              {entry.text}
-              {entry.detail ? <span className="log-detail"> · {entry.detail}</span> : null}
+              {zhText(entry.text)}
+              {entry.detail ? <span className="log-detail"> · {zhText(entry.detail)}</span> : null}
             </span>
           </li>
         ))}

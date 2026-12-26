@@ -3565,3 +3565,29 @@
 - **自动检查**：`pnpm typecheck`、`pnpm build` 通过；`pnpm test -- --reporter=dot` 为 106 文件 / 1062 项全部通过（Stage70 基线 102/1013，新增 4 文件 49 项：eliminationCore 18、elimination3dMath 27、eliminationGame 1、eliminationShellUi 3）。固定种子 `arena-probe-1` 的规则 AI 对局实际越过标准 TP4 到 `game_end`，winner beta、`basis:"elimination"`，回放末哈希与导出一致、fetch spy 零调用；历史开放冻结回放 hash 保持。
 - **真实浏览器实测**：Chrome SwiftShader WebGL2 打开默认页看到 3D 棋盘与七障碍、无 fallback/JS exception；表单开局、真实点选部署/激活、3D 地面坐标悬停/移动 Reposition 提交后 APL 减一；Alpha 实际操作与 Beta 本地 AI 步骤均走 UI。最终第 37 行动轮 Alpha 0 / Beta 6，`elimination-result` 显示本地 AI 获胜，战报刷新回放到 1203 步且显示 Beta 总伤害 85，无 VP 或 `/4 TP` 胜负文案。属手工证据而非新增自动浏览器 suite，测试局/截图/日志只保存在 gitignored `.workbuddy`，不进入仓库。
 - **首版边界**：无剧情/营地/成长，无新队/自由军表/完整任务包/官方地形生态，无新增 LLM/联网对战；旧实验台中的 AO、任务与通用装备历史债务不借此宣称完成。几何采样和遮蔽/掩体口径已诚实标为近似，未完成完整官方规则认证；任何未接入规则不用于暗中计分或判胜。
+
+## 80. Stage 72：3D 远征《静默舱段》第一版（2026-12-26）
+
+### 80.1 规则与数值：官方战斗基线 + 原创、有界、冻结的远征层
+
+- **范围**：保留 Stage 71 的完整 KT3 行动、响应/反击链和全灭唯一胜负；没有任务目标、任务行动或 VP。远征为玩家可选进入的章节体验，仅 AOD 为玩家队、Legionaries 为 CSM 敌军。新章节/事件/角色带队名均属同人原创文案，不宣称官方剧情；没有新增泰伦虫族、基因窃取者或黑暗灵族单位数据。
+- **显式规则/来源版本**：新局通过可选 `OpenPlaySetup.campaign` 与 `GameState.campaign` 关联 `CampaignBattleContext`，仅用于 `open_play` + elimination v1。版本、`chapterId/nodeId/battleId/rank/bonus/roles/armor/paint` 进入状态与哈希；自由决斗及旧状态不含该键、不获得成长加值。快照校验版本、有限军阶加值、角色合法解锁、职责与甲型一致以及名册引用（含已失能 id 的冻结 roles 核对），非法或未知值显式拒绝；不能通过重算哈希绕过。
+- **原创军阶表**：`src/data/expeditionRules.ts` 明记这是原创成长而非官方圣典数值表。战功阈值 0/60/150/280/360 对应战斗修士/老兵修士/战术军士/资深军士/连长；累计加值按 R1→R5：最大伤口 0/+1/+1/+2/+2，主武器命中修正 0/0/+1/+1/+1，主武器攻击修正 0/0/0/0/+1。只应用于 Alpha 的新局有效干员/选定主武器（无射程限制的 ranged 优先，否则最长射程；同一武器适用档案同步），不改原始 datasheet 或他队；APL、移动、豁免、武器其他属性、骰子、基座和行动规则不变。命中目标值下限沿用规则下限（2+）。
+- **职责、动力甲与武器**：R1 仲裁者战士/军士；R2 突击仲裁者战士/掷弹兵/军士；R3 歼灭者狙击手；R4 仲裁者枪手/重型仲裁者枪手；R5 连长。原铸职责固定对应甲型：突击/标准/枪手/连长为战术甲 Tacticus，歼灭者狙击手为潜行甲 Phobos，重型仲裁者枪手为重型甲 Gravis；不可随意全职责任意穿甲。编成仅从该职责官方 `allowedLoadouts` 枚举选择，必须保留六人、一领袖与唯一职责限制；职务解锁由军阶，未解锁/非法组合拒绝更新或开战。涂装只改变 3D 色板与甲型轮廓配件，不改规则数值、基座或判定。
+
+### 80.2 章节、成长账本与持久化幂等
+
+- **章节数据**：`src/data/expedition.ts` 的手写节点为 entry/断开的登船舱（初访 20）、cryo/低温舱（首胜 70）、archive/旧档案室（首胜 70）、junction/甲板十字枢纽（初访 30）、armory/废弃军械库（初访 30）、medicae/沉没的医务室（初访 30）、bridge/舰桥守关（首胜 140）、epilogue/第一章终幕。entry 分岔 cryo/archive 后都汇入 junction；junction 分岔 armory/medicae 后都通往 bridge；首次访问节点时加初访战功，首次胜利加一次胜利战功并自动前往该节点 winNext（也会给其首次初访）；例：entry20→低温舱胜并初访 junction 共 +100→120（R2）→armory +30→150（R3）→bridge +140→290（R4）。重走路线、败局后重试、刷新、重放、导入导出回看均不重发已奖节点；负/平不加战功不扣名册/军阶/奖励并 active 清空回 entry，胜则首奖后进 winNext。
+- **持久化与校验**：`src/ui/campaignStorage.ts` 使用本机键 `killzone-local.expedition.v1`；档案保存 version/rulesVersion/chapterId/merit/current/roster/paint/visited/completed/rewarded/completedBattles/attempts 及可选 activeBattle（battleId/nodeId/seed/createdRank/enemyName/full snapshot）。开战前写入完整快照与 battleId，原生存档在 setup、每一步与终局前更新；仅本地，无账户/联网同步。`assertProfile` 校验已知版本/节点、准确六人开局体系、军阶合法职责/官方配装、邻接路线、访问/完成/奖励集合和战功恒等式、battleId 与 attempts/seed 关联及 active 状态。未知/缺节点/坏档保留原文可导出，显式确认前不重建；未知规则/损坏 active 不降级为普通或合成局。
+- **一次结算与恢复**：`settleExpeditionBattle` 以 active battleId/节点及结果一次写入首胜奖励与完成 ledger；UI 先保存新档成功后才更新成功/失败结算界面，重渲染不再发奖。`startExpeditionBattleGame` 继续经 createOpenPlayGame→合法 open_play/elimination v1；恢复活动战从持久化快照导入并按远征自定义名册/敌方名册及 campaign 冻结字段重建初态校验哈希，恢复 UI 的 campaign、名册与同一 battleId。默认自由决斗、旧快照与旧回放路径不变。
+
+### 80.3 干员主视角与中文显示边界
+
+- **主视角纯本地 UI**：`eliminationBoard3DMath.ts` 的 `PovView` 仅 fov/operativeId/pitch/yaw；镜头位于活着已部署干员的头部高度，按 team/side 朝对手半场，拖动转头、滚轮调 FOV 并在范围 clamp。`preparePovView` 作为 store 入口清除未提交的选点/目标/移动/测距/部署/移动预览与错误提示，但不改 session、stateHash、replay、AI 或持久化。进入时保存原俯视 rig；视角输入独占左/右/中键及滚轮，只操作相机，隐藏自身 body/头与叠层，不能借此误触 Action。显式退出/Esc、失能/撤退、终局、新局或卸载自动退出并恢复缓存 rig（不会复位到默认镜头）。模型可见遮挡只是画面，不是规则 LOS 结论；双方均可看，不自动选择。
+- **中文专名仅显示边界**：`src/ui/zhTerms.ts` 的术语/多档案映射服务棋盘、干员操作、报告/日志、战报与远征；覆盖现有两队角色/装备/能力/策略/状态/行动与部署选项，并修正固定面板的指令/掩体/阻挡标签。内部英文 id、快照键、ActionSpec 及规则代码不翻译；纯展示副本用于战报以免污染输入。无统一官方译名者用常见译名并记作显示约定，名称翻译不改变规则的官方/二手/近似证据等级。
+
+### 80.4 验收、实测和边界
+
+- **自动检查（最终本地结果）**：`npm run typecheck` 与生产 `npm run build` 通过；`npm test -- --reporter=dot` **110 文件 / 1077 项全部通过**（新增 4 文件 15 项，旧 106/1062 全回归）。`expeditionCampaign.test.ts` 覆盖初始/合法路线/同级加值/幂等/负与平/非法档与输入；固定种子 `exp-ai-probe-1` 合法 AI 到全灭、fetch 0 调用、无 LLM 日志，导出恢复 campaign/哈希/回放一致并验证缺名册时不伪造可重放初态。`expeditionPov.test.ts` 验证 POV 相机/角度/FOV、display-only VM 及 preparePovView 不动 session/hash/replay。`expeditionStorage` 与 `expeditionLocalization` 覆盖本机档原子/坏档保留与术语不变规则。冻结旧开放回放仍 133 步/原哈希，自由决斗官方路径未改。
+- **真实 UI 实测（非自动套件）**：隔离 Chrome SwiftShader WebGL2 对最终生产构建；主视角实际切换/拖动/变焦/退出，截图差分及退出几乎原样。真实 DOM/3D 指针完成远征：首场低温舱胜（部分 Beta 选项初版脚本代点，仅作界面/结算证据）到 R2 并持久化修改职责/装备/涂装；R3 舰桥胜局中 Beta 所有可决选项仅通过 UI「AI 自动推演」由本地规则 AI 处理，Alpha 由验收脚本使用合法按钮/地面坐标操作，TP5 Alpha3/Beta0，150→290 到 R4；随后主动验收败局，Alpha 仅结束激活，Beta 仍本地 AI，TP22 Alpha0/Beta6，战功保持 290 回 entry，进度未扣且回舱刷新不重奖。败局重试用新 battleId，中途刷新恢复同 battleId、同 stateHash 与 deploy 阶段；最终构建重启后仍恢复同一 active battle。日志/档案/截图仅存 gitignored `.workbuddy/expedition-check`，不充当自动浏览器覆盖。
+- **边界/遗留**：继承 Stage 71 的单层封闭实心 Heavy/Blocking 地形与近似 LOS/掩体采样；尚无 Light 地形、门窗/高差/攀爬/特殊地形；未完成核心书全部边界认证。远征目前是手写线性两分岔而非随机地牢；新敌军数据包、多章节、自由军表、职业树/物品经济、联网/新 LLM 未做。官方既有数值债务（如历史 GRISLY MARK 未接入、通用装备整队选择等）不因本阶段视为已全部补齐。

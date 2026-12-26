@@ -189,7 +189,7 @@ export function OperativePanel({ view }: { view: GameView }) {
     <aside className="panel operatives-panel" aria-label="干员列表">
       <div className="panel-head">
         <h3>干员</h3>
-        <span className="panel-hint">APL / 状态 / Order / 伤口</span>
+        <span className="panel-hint">行动点 / 状态 / 指令 / 伤口</span>
       </div>
       {state.teams.map((team) => {
         const ops = view.operatives.filter((o) => o.team === team);

@@ -24,6 +24,75 @@ export interface OrbitRig {
   fov: number;
 }
 
+/** 纯界面主视角：站在干员眼睛高度，原地转头；不参与规则视线或状态哈希。 */
+export interface PovView {
+  operativeId: string;
+  yaw: number;
+  pitch: number;
+  fov: number;
+}
+
+export const POV_DEFAULT_FOV_DEG = 68;
+export const POV_MIN_FOV_DEG = 32;
+export const POV_MAX_FOV_DEG = 95;
+export const POV_MIN_PITCH = -1.05;
+export const POV_MAX_PITCH = 0.9;
+export const POV_EYE_HEIGHT_IN = 1.56;
+
+export function povYawForTeam(team: string): number {
+  // alpha 在棋盘低侧，默认朝北看对面半场；beta 在高侧朝南。
+  return team === "alpha" ? 0 : Math.PI;
+}
+
+export function buildPovView(operativeId: string, team: string): PovView {
+  return {
+    operativeId,
+    yaw: povYawForTeam(team),
+    pitch: -0.055,
+    fov: POV_DEFAULT_FOV_DEG,
+  };
+}
+
+export function applyPovToCamera(
+  camera: THREE.PerspectiveCamera,
+  pov: PovView,
+  extents: ArenaExtents,
+  eye: Point,
+  aspect: number,
+): void {
+  camera.fov = clamp(pov.fov, POV_MIN_FOV_DEG, POV_MAX_FOV_DEG);
+  camera.aspect = aspect;
+  camera.near = 0.05;
+  camera.far = 2000;
+  camera.up.set(0, 1, 0);
+  camera.position.set(
+    eye.x - extents.widthIn / 2,
+    POV_EYE_HEIGHT_IN,
+    extents.depthIn / 2 - eye.y,
+  );
+  const cp = Math.cos(pov.pitch);
+  camera.lookAt(
+    camera.position.x - Math.sin(pov.yaw) * cp,
+    camera.position.y + Math.sin(pov.pitch),
+    camera.position.z - Math.cos(pov.yaw) * cp,
+  );
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+}
+
+/** 拖动转头与滚轮视野仅改变本地 POV 参数，所有角度有界。 */
+export function turnPov(pov: PovView, dxPx: number, dyPx: number): PovView {
+  return {
+    ...pov,
+    yaw: normalizeAngle(pov.yaw - dxPx * 0.004),
+    pitch: clamp(pov.pitch - dyPx * 0.003, POV_MIN_PITCH, POV_MAX_PITCH),
+  };
+}
+
+export function zoomPov(pov: PovView, normalizedWheelDelta: number): PovView {
+  return { ...pov, fov: clamp(pov.fov + normalizedWheelDelta * 0.035, POV_MIN_FOV_DEG, POV_MAX_FOV_DEG) };
+}
+
 export interface ClientRectLike {
   left: number;
   top: number;

@@ -7,6 +7,7 @@ import {
   type BoardTool,
   type GameView,
 } from "./viewModel";
+import { zhText } from "./zhTerms";
 
 function toolLabel(tool: BoardTool): string {
   return tool === "measure" ? "测距" : "选择 / 操作";
@@ -109,7 +110,7 @@ export function MeasurePanel({ view }: { view: GameView }) {
                           key={weapon.weaponId}
                           className={`weapon-check ${weapon.inRange ? "is-ok" : "is-bad"}`}
                         >
-                          {weapon.name}（{weapon.rangeIn === null ? "无限制" : `${weapon.rangeIn}″`}）
+                          {zhText(weapon.name)}（{weapon.rangeIn === null ? "无限制" : `${weapon.rangeIn}″`}）
                           {weapon.inRange ? " ✓" : " ✗"}
                         </span>
                       ))
@@ -132,7 +133,7 @@ export function MeasurePanel({ view }: { view: GameView }) {
                           : "—"}
                   </span>
                 </div>
-                <div className="readout-row readout-status">{measure.statusText}</div>
+                <div className="readout-row readout-status">{zhText(measure.statusText)}</div>
               </>
             )}
           </div>
@@ -158,7 +159,7 @@ export function MeasurePanel({ view }: { view: GameView }) {
           data-testid="move-readout"
         >
           <strong>
-            {MOVE_KIND_LABELS[movePreview.kind]}：
+            {zhText(MOVE_KIND_LABELS[movePreview.kind])}：
             {movePreview.legal ? "可移动" : "不可移动"}
           </strong>
           <span>
@@ -200,7 +201,7 @@ export function MeasurePanel({ view }: { view: GameView }) {
         <span className="legend-sep" />
         {(Object.keys(MOVE_KIND_LABELS) as (keyof typeof MOVE_KIND_LABELS)[]).map((kind) => (
           <span key={kind} className="legend-item">
-            <i style={{ background: MOVE_KIND_COLORS[kind] }} /> {MOVE_KIND_LABELS[kind]}
+            <i style={{ background: MOVE_KIND_COLORS[kind] }} /> {zhText(MOVE_KIND_LABELS[kind])}
           </span>
         ))}
       </div>

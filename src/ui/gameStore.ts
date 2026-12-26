@@ -24,6 +24,7 @@ import {
   measureAt,
   prepareLlmIntentRequest,
   previewDeployAt,
+  preparePovView,
   previewMoveAt,
   refreshReport,
   rejectLlmIntentRequest,
@@ -31,6 +32,8 @@ import {
   replayStepBy,
   resetGame,
   startEliminationDuelGame,
+  startExpeditionBattleGame,
+  type StartExpeditionBattleGameOptions,
   startApprovedOpsGame,
   type StartEliminationDuelGameOptions,
   resumeFromReplay,
@@ -161,8 +164,12 @@ export interface GameActions {
   startApprovedOps: (options?: CreateApprovedOpsUiGameOptions) => void;
   /** 新开 3D 全灭决斗：玩家 Alpha，Beta 仅由本地同步规则 AI 操作，不调用 LLM。 */
   startEliminationDuel: (options?: StartEliminationDuelGameOptions) => void;
+  /** 从远征档案进入已固化名册与有效数值的全灭战斗；无 LLM。 */
+  startExpeditionBattle: (options: StartExpeditionBattleGameOptions) => void;
   updateSeedDraft: (value: string) => void;
   setTool: (tool: BoardTool) => void;
+  /** 主视角进入前的 UI 清理：取消未提交的预览/测距但不派发任何动作。 */
+  preparePovView: () => void;
   selectOperative: (id: string | null) => void;
   selectTarget: (id: string | null) => void;
   setMoveMode: (kind: MovePreviewKind | null) => void;
@@ -238,8 +245,14 @@ export const useGameStore = create<GameStore>()((set) => ({
     llmRunEpoch += 1;
     set((s) => startEliminationDuelGame(s, options));
   },
+  startExpeditionBattle: (options) => {
+    cancelLlmRequest();
+    llmRunEpoch += 1;
+    set((s) => startExpeditionBattleGame(s, options));
+  },
   updateSeedDraft: (value) => set((s) => setSeedDraft(s, value)),
   setTool: (tool) => set((s) => setActiveTool(s, tool)),
+  preparePovView: () => set((s) => preparePovView(s)),
   selectOperative: (id) => set((s) => selectOperative(s, id)),
   selectTarget: (id) => set((s) => selectTarget(s, id)),
   setMoveMode: (kind) => set((s) => setMoveMode(s, kind)),

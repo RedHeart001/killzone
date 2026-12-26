@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { replayLength, replayStepLabel, type BattleReport } from "./engineBridge";
 import { useGameStore } from "./gameStore";
+import { operativeZh, zhDeep, zhText } from "./zhTerms";
 import {
   massifBallistusEdgeText,
   missionActionLabel,
@@ -22,7 +23,7 @@ import {
  */
 
 function perTeam(record: Record<string, number>, teams: string[]): string {
-  return teams.map((t) => `${teamLabel(t)} ${record[t] ?? 0}`).join(" · ");
+  return teams.map((t) => `${zhText(teamLabel(t))} ${record[t] ?? 0}`).join(" · ");
 }
 
 function ReportBody({ report, elimination = false }: { report: BattleReport; elimination?: boolean }) {
@@ -46,10 +47,10 @@ function ReportBody({ report, elimination = false }: { report: BattleReport; eli
           {report.result
             ? elimination
               ? report.result.outcome === "win"
-                ? `全灭决胜：${teamLabel(report.result.winner)} 获胜（${report.result.basis} v${report.result.eliminationRuleVersion ?? 1}）`
+                ? `全灭决胜：${zhText(teamLabel(report.result.winner))} 获胜（${report.result.basis} v${report.result.eliminationRuleVersion ?? 1}）`
                 : `同时全灭 · 平局（${report.result.basis} v${report.result.eliminationRuleVersion ?? 1}）`
               : report.result.outcome === "win"
-                ? `${teamLabel(report.result.winner)} 获胜（${report.result.basis}）`
+                ? `${zhText(teamLabel(report.result.winner))} 获胜（${report.result.basis}）`
                 : `平局（${report.result.basis}）`
             : `未终局（${report.phase}${report.tp > 0 ? ` · TP${report.tp}` : ""}）`}
           {" · "}回放步数 {report.steps ?? "—"} · 存活来源 {report.survivalSource}
@@ -87,7 +88,7 @@ function ReportBody({ report, elimination = false }: { report: BattleReport; eli
             {` ｜ 传输中 objective：${mission.transmittingObjectives.length > 0 ? mission.transmittingObjectives.join("、") : "无"}`}
             {` ｜ Shockwave token：${
               mission.shockwaveOperatives.length > 0
-                ? mission.shockwaveOperatives.map((id) => operativeLabel(id)).join("、")
+                ? mission.shockwaveOperatives.map((id) => operativeZh(id)).join("、")
                 : "无"
             }`}
             {tpSchedule.length > 0
@@ -109,7 +110,7 @@ function ReportBody({ report, elimination = false }: { report: BattleReport; eli
                 .map((o) =>
                   mission
                     ? `${o.id}:${perTeam(o.controlledTps, teams)}（${
-                        o.controller ? `${teamLabel(o.controller)} 控制` : "未被控制"
+                        o.controller ? `${zhText(teamLabel(o.controller))} 控制` : "未被控制"
                       }${o.transmitting ? " · 传输中" : ""}）`
                     : `${o.id}:${perTeam(o.controlledTps, teams)}`,
                 )
@@ -123,7 +124,7 @@ function ReportBody({ report, elimination = false }: { report: BattleReport; eli
           {report.operatives
             .map(
               (o) =>
-                `${operativeLabel(o.id)}（${teamLabel(o.team)}）存活 ${o.survivedTps} TP${o.alive ? "" : " · 已失能"}`,
+                `${operativeZh(o.id)}（${zhText(teamLabel(o.team))}）存活 ${o.survivedTps} TP${o.alive ? "" : " · 已失能"}`,
             )
             .join(" ｜ ")}
         </span>
@@ -144,7 +145,7 @@ function ReportBody({ report, elimination = false }: { report: BattleReport; eli
           <span className="report-key">失能</span>
           <span>
             {report.casualties
-              .map((c) => `${operativeLabel(c.id)}（${c.team ? teamLabel(c.team) : "未知阵营"}）`)
+              .map((c) => `${operativeZh(c.id)}（${c.team ? zhText(teamLabel(c.team)) : "未知阵营"}）`)
               .join(" ｜ ")}
           </span>
         </div>
@@ -215,7 +216,7 @@ export function ReportPanel() {
                   {reportPanel.report.error}
                 </div>
               )}
-              <ReportBody report={reportPanel.report.report} elimination={elimination} />
+              <ReportBody report={zhDeep(reportPanel.report.report)} elimination={elimination} />
             </>
           ) : (
             <p className="empty-hint" data-testid="report-empty">
@@ -268,17 +269,17 @@ export function ReportPanel() {
                   第 {frame.index} 步后：{frame.phase}
                   {frame.tp > 0 ? ` · TP${frame.tp}` : ""}
                   {frame.subPhase ? ` · ${frame.subPhase}` : ""}
-                  {frame.activeTeam ? ` · 行动方 ${teamLabel(frame.activeTeam)}` : ""}
-                  {frame.activeOperativeId ? ` · 激活 ${operativeLabel(frame.activeOperativeId)}` : ""}
+                  {frame.activeTeam ? ` · 行动方 ${zhText(teamLabel(frame.activeTeam))}` : ""}
+                  {frame.activeOperativeId ? ` · 激活 ${operativeZh(frame.activeOperativeId)}` : ""}
                 </span>
                 <span className="replay-survivors">
                   在场：
                   {frame.operatives
                     .filter((o) => o.deployed && o.woundsCurrent > 0)
-                    .map((o) => `${operativeLabel(o.id)}=${o.woundsCurrent}`)
+                    .map((o) => `${operativeZh(o.id)}=${o.woundsCurrent}`)
                     .join("、") || "无"}
                   {frame.casualties.length > 0
-                    ? ` ｜ 失能：${frame.casualties.map((id) => operativeLabel(id)).join("、")}`
+                    ? ` ｜ 失能：${frame.casualties.map((id) => operativeZh(id)).join("、")}`
                     : ""}
                 </span>
               </div>
@@ -289,7 +290,7 @@ export function ReportPanel() {
             )}
             {frame && stepLabels[frame.index] && (
               <div className="replay-next-step" data-testid="replay-next-step">
-                下一步为：{stepLabels[frame.index]}
+                下一步为：{zhText(stepLabels[frame.index])}
               </div>
             )}
             <div className="replay-row replay-resume-row">

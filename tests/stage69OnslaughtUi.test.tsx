@@ -511,7 +511,7 @@ describe("Stage 69 Devastating Onslaught UI（jsdom）", () => {
       store().previewMoveAt(LEGAL_LANDING);
     });
     render(<ActionPanel view={viewNow()} />);
-    expect(screen.getByTestId("target-filter").textContent).toContain("已选 Devastating Onslaught 目标");
+    expect(screen.getByTestId("target-filter").textContent).toContain("已选毁灭猛攻目标");
     fireEvent.click(screen.getByRole("button", { name: "取消目标" }));
     const s = store();
     expect(s.selectedTargetId).toBeNull();
