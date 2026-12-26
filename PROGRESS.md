@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-26
 > 当前里程碑：Stage 72 · 3D 远征《静默舱段》第一版（废船分支探索、有限军阶成长、可选干员主视角与中文专名）；默认自由 3D 全灭决斗保留
-> 最新代码提交：Stage 72 feat 提交待回填（`feat/3d-elimination` 分支；上一提交 `8275bbc` 为 Stage 71 文档，功能 `685741a`）；规则主线截至 Stage 70 `2b5148a`
+> 最新代码提交：`5cba672`（feat：新增 3D 远征《静默舱段》、军阶成长、职责动力甲/武器与干员主视角，Stage 72，`feat/3d-elimination` 分支）；上一基线 `8275bbc` 为 Stage 71 文档（功能 `685741a`），规则主线截至 Stage 70 `2b5148a`
 > 规则与实现口径详情见 [`rules-notes.md`](./rules-notes.md)
 
 ## 最新完成：Stage 72（3D 远征《静默舱段》第一版，2026-12-26）
@@ -18,6 +18,7 @@
 - **验证与真实浏览器验收**：`npm run typecheck`、`npm run build` 通过；`npm test -- --reporter=dot` **110 文件 / 1077 项全部通过**（新增 expeditionCampaign、expeditionPov、expeditionStorage、expeditionLocalization 共 15 项；既有 106/1062 全部回归）。其中固定种子 `exp-ai-probe-1` 的合法 AI 对局经真实规则到 `game_end` 全灭、fetch 零调用/LLM 日志空，导出恢复 campaign 且哈希/回放一致；另覆盖路线奖励与幂等、负/平保留、非法职责/装备/甲/快照拒绝、POV 数学/输入隔离/原镜头恢复及中文化。
 - **真实 UI 实测（非自动测试数量）**：本机隔离 Chrome SwiftShader WebGL2 + 最终生产构建；POV 选择 a-exp-0 后画面变化且退出恢复原构图；真实按钮/3D 指针完成远征部署、激活、移动、射击、结束至首场胜利并 R1→R2、编辑合法职责/装备/涂装、刷新不丢，R3 在舰桥以仅点击 Beta 的“AI 自动推演”交付本地 AI 自主决策、Alpha 由 UX 验收脚本点合法按钮，第 5 行动轮胜（Alpha 3 / Beta 0，战功 150→290，R4）；随后 R4 旧档案室 Alpha 仅结束激活、Beta 本地 AI 第 22 行动轮胜（Alpha 0 / Beta 6，战功 290 不变、长期进度保留）。败局回舱重试与中途刷新恢复同一 battleId/stateHash `18654b578cb05d1f19193eb639d492bc029858a8319586d811756936276b3e0b`、部署前/后快照及 6+6 有效数值均已核对；最终构建重启后同一 active battle 仍恢复到 deploy。首场低温舱胜局取证脚本初版曾代点部分 Beta 选项，只作界面/结算证据，不宣称该局完全由本地 AI 操盘。日志、档案和截图只在 gitignored `.workbuddy/expedition-check`。
 - **边界**：当前远征仅 AOD/军团战士、线性章节手写事件和 2 个分岔；不含随机地牢、新玩家队或泰伦/基因窃取者/黑暗灵族等敌队、新 LLM 或联网服务、自由军表编辑器、多层/门/窗/攀爬/Vantage/特殊地形、职业树或物品经济。继承 Stage71 的几何近似与单层实心 Heavy/Blocking 范围，不宣称完整核心书边界认证；军阶/加值/职责成长线是原创进度层，不冒充奥斯塔特圣典表格。
+- **提交**：feat `5cba672` 包含实现、测试、规则笔记 §80 与本记录；随后 docs 提交仅回填 hash/header，推送 `origin/feat/3d-elimination`，未合入 `main`。
 
 ## 前序完成：Stage 71（3D 全灭决斗，2026-12-26）
 
